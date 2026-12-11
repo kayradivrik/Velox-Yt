@@ -1,0 +1,41 @@
+# Build & dependency caches
+build/
+media-engine/build/
+out/
+cmake-build-*/
+_deps/
+
+# Packaged installers & binaries
+dist/
+media-engine/dist/
+*.exe
+*.dll
+*.lib
+*.a
+*.so
+*.dylib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.zip
+
+# Runtime user config, queues, logs, checkpoints & cookies
+velox.json
+queue.json
+*.velox.part
+*.velox.meta
+*.velox.meta.tmp
+*.log
+*.log.*
+cookies.txt
+*.tmp.*
+
+# Editor / OS artifacts
+.vscode/
+.idea/
+.vs/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
