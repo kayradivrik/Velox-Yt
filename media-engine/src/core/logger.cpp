@@ -5,9 +5,12 @@
 #include <dbghelp.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <format>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 

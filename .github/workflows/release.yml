@@ -113,8 +113,8 @@ jobs:
           if [[ "$TAG" == "$GITHUB_REF_NAME" ]]; then TAG="2.0.0"; fi
           mkdir -p media-engine/dist
           tar -czf "media-engine/dist/VELOX-v${TAG}-linux-x64.tar.gz" \
-            -C media-engine/build velox \
-            -C ../.. README.md LICENSE THIRD_PARTY_LICENSES.md
+            -C "$PWD/media-engine/build" velox \
+            -C "$PWD" README.md LICENSE THIRD_PARTY_LICENSES.md
           (cd media-engine/dist && sha256sum "VELOX-v${TAG}-linux-x64.tar.gz" > SHA256SUMS-linux.txt)
 
       - name: Upload Linux artifacts

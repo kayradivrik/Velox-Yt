@@ -66,19 +66,23 @@ Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -CompressionLevel
 Write-Host "[OK] Portable archive created: $ZipPath" -ForegroundColor Green
 
 # Build Inno Setup Installer if ISCC.exe is installed
-$iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
-if (-not $iscc) {
+$isccPath = ""
+$isccCmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+if ($isccCmd -and $isccCmd.Source) {
+    $isccPath = $isccCmd.Source
+}
+if ([string]::IsNullOrWhiteSpace($isccPath)) {
     foreach ($candidate in @(
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         "C:\Program Files\Inno Setup 6\ISCC.exe",
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     )) {
-        if (Test-Path $candidate) { $iscc = Get-Item $candidate; break }
+        if (Test-Path $candidate) { $isccPath = $candidate; break }
     }
 }
-if ($iscc) {
-    Write-Host "[INNO] Compiling Windows Setup installer ($($iscc.FullName))..." -ForegroundColor Cyan
-    & $iscc.FullName "/DMyAppVersion=$Version" (Join-Path $Root "installer\velox.iss")
+if (-not [string]::IsNullOrWhiteSpace($isccPath)) {
+    Write-Host "[INNO] Compiling Windows Setup installer ($isccPath)..." -ForegroundColor Cyan
+    & $isccPath "/DMyAppVersion=$Version" (Join-Path $Root "installer\velox.iss")
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
     }

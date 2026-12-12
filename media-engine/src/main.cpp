@@ -9,6 +9,7 @@
 #include "core/stream_manifest.hpp"
 #include "core/updater.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <cstring>
 #include <filesystem>
