@@ -114,7 +114,7 @@ bool load_checkpoint(const std::filesystem::path& meta_path,
         c.end = item.value("end", 0ULL);
         if (c.end < c.start || c.end >= expected_total_size) return false;
         const std::uint64_t max_len = c.end - c.start + 1;
-        c.downloaded = std::min(item.value("downloaded", 0ULL), max_len);
+        c.downloaded = std::min<std::uint64_t>(item.value<std::uint64_t>("downloaded", 0), max_len);
         const bool comp = item.value("completed", false) || (c.downloaded >= max_len);
         c.state = comp ? ChunkState::Completed : ChunkState::Pending;
         if (comp) c.downloaded = max_len;
@@ -190,7 +190,7 @@ void TokenBucketLimiter::acquire(std::size_t bytes, std::stop_token stop) {
             }
             const double wait_sec = needed / static_cast<double>(rate_bps_);
             const auto wait_ms = static_cast<long long>(std::ceil(wait_sec * 1000.0));
-            sleep_dur = std::chrono::milliseconds(std::clamp(wait_ms, 5LL, 25LL));
+            sleep_dur = std::chrono::milliseconds(std::clamp<std::int64_t>(wait_ms, 5, 25));
         }
         std::this_thread::sleep_for(sleep_dur);
     }
