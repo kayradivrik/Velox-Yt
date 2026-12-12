@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.0.0-dc2626?style=flat-square" alt="Release v2.0.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.1.0-dc2626?style=flat-square" alt="Release v2.1.0" /></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-18181b?style=flat-square" alt="C++20" />
   <img src="https://img.shields.io/badge/UI-DirectX%2011%20%2B%20ImGui-18181b?style=flat-square" alt="DirectX 11 + ImGui" />
   <img src="https://img.shields.io/badge/tests-2%2C444%20assertions-16a34a?style=flat-square" alt="Tests Passing" />
@@ -39,7 +39,9 @@
 
 ---
 
-## Key Highlights (v2.0.0)
+## Key Highlights (v2.1.0)
+
+- **3-Layer Evergreen Self-Healing YouTube Engine:** Designed for multi-year longevity without recompilation — combines a remote hot-patchable [`clients.json`](clients.json) profile catalog (24h local cache + automatic emergency refresh on total failure), live `INNERTUBE_CLIENT_VERSION` auto-discovery directly from YouTube (`TVHTML5` + Watch Page `QuickJS-ng` `base.js`), and automatic `.m3u8` HLS zero-fail fallback.
 
 - **Pure Native C++20 Performance:** Compiled natively with DirectX 11 + Dear ImGui (~78 MB RAM at idle, ~0.1% idle CPU via smart idle frame pacing, static MinGW runtime with zero external C++ runtime DLL dependencies).
 - **Zero External Downloader Dependencies:** Built from the ground up with `libcurl` + `nghttp2` (HTTP/2 ALPN + Windows Schannel TLS 1.3), `nlohmann/json`, embedded `QuickJS-ng`, and direct FFmpeg `libavformat`/`libavcodec`/`libswresample` RAII wrappers.
@@ -106,7 +108,7 @@ velox --check-update
 ## Packaging a Windows Release
 
 ```powershell
-.\media-engine\scripts\package_release.ps1 -Version "2.0.0"
+.\media-engine\scripts\package_release.ps1 -Version "2.1.0"
 ```
 
 Produces `media-engine/dist/VELOX-v2.0.0-win64-portable.zip`, `media-engine/dist/SHA256SUMS.txt`, and `media-engine/dist/VELOX-Setup-v2.0.0-win64.exe` (via Inno Setup 6).

@@ -472,6 +472,59 @@ TEST_CASE("Logger exports a structured diagnostics report", "[logger]") {
     REQUIRE(std::filesystem::file_size(report) > 100);
 }
 
+TEST_CASE("YouTube self-healing profile parser and live ytcfg discovery work", "[extractor]") {
+    const auto defaults = YouTubeExtractor::builtin_client_profiles();
+    REQUIRE(defaults.size() >= 4);
+    REQUIRE(defaults[0].client_name == "VISIONOS");
+
+    const std::string sample_json = R"json({
+        "schema_version": 1,
+        "web_browse_version": "2.20290101.00.00",
+        "clients": [
+            {
+                "clientName": "VISIONOS",
+                "clientVersion": "2.10",
+                "clientId": "101",
+                "userAgent": "Mozilla/5.0 Test",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice18,1",
+                "osName": "visionOS",
+                "osVersion": "28.0"
+            },
+            {
+                "clientName": "INVALID_MISSING_UA",
+                "clientVersion": "1.0",
+                "clientId": "99"
+            },
+            {
+                "clientName": "ANDROID",
+                "clientVersion": "24.10.1",
+                "clientId": "3",
+                "userAgent": "com.google.android.youtube/24.10.1",
+                "androidSdkVersion": 34
+            }
+        ]
+    })json";
+
+    const auto parsed = YouTubeExtractor::parse_client_profiles_json(sample_json);
+    REQUIRE(parsed.size() == 2);
+    REQUIRE(parsed[0].client_name == "VISIONOS");
+    REQUIRE(parsed[0].client_version == "2.10");
+    REQUIRE(parsed[1].client_name == "ANDROID");
+    REQUIRE(parsed[1].android_sdk_version == 34);
+    REQUIRE(YouTubeExtractor::parse_client_profiles_json("{broken").empty());
+
+    const std::string fake_tv_html = R"html(<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"7.20290514.12.00"});</script>)html";
+    auto ver1 = YouTubeExtractor::extract_live_client_version(fake_tv_html);
+    REQUIRE(ver1.has_value());
+    REQUIRE(*ver1 == "7.20290514.12.00");
+
+    const std::string fake_web_html = R"html({"INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20300101.01.00"})html";
+    auto ver2 = YouTubeExtractor::extract_live_client_version(fake_web_html);
+    REQUIRE(ver2.has_value());
+    REQUIRE(*ver2 == "2.20300101.01.00");
+}
+
 TEST_CASE("MediaMuxer transcodes WAV to MP3 320k and FLAC with metadata", "[muxer][integration]") {
     ScopedTempDir tmp("muxer");
     const auto wav = tmp.path / "tone.wav";

@@ -1,11 +1,16 @@
 #include "core/extractor.hpp"
+#include "core/logger.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdlib>
 #include <format>
+#include <fstream>
 #include <functional>
+#include <mutex>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -757,16 +762,17 @@ Result<PlaylistInfo> YouTubeExtractor::extract_playlist(std::string_view url,
         }
     };
 
-    // 1. If we have a playlist ID, query InnerTube browse API directly
+    // 1. If we have a playlist ID, query InnerTube browse API directly using live/cached WEB client version
     if (auto list_id = extract_playlist_id(url)) {
         pl.id = *list_id;
         const std::string visitor = fetch_visitor_data(stop);
+        const std::string web_ver = active_web_browse_version(stop);
         json payload = {
             {"browseId", "VL" + *list_id},
             {"context", {
                 {"client", {
                     {"clientName", "WEB"},
-                    {"clientVersion", "2.20250925.01.00"},
+                    {"clientVersion", web_ver},
                     {"hl", "en"},
                     {"gl", "US"}
                 }}
@@ -780,7 +786,7 @@ Result<PlaylistInfo> YouTubeExtractor::extract_playlist(std::string_view url,
             payload.dump(),
             {
                 {"X-YouTube-Client-Name", "1"},
-                {"X-YouTube-Client-Version", "2.20250925.01.00"},
+                {"X-YouTube-Client-Version", web_ver},
                 {"Origin", "https://www.youtube.com"},
                 {"Referer", "https://www.youtube.com/"}
             },
@@ -1050,24 +1056,287 @@ Result<MediaInfo> YouTubeExtractor::parse_player_response(const std::string& jso
     return info;
 }
 
+// ============================================================================
+// Self-Healing Evergreen Client Profile Engine (Remote clients.json + 24h Cache + Live Discovery)
+// ============================================================================
+
+namespace {
+
+constexpr std::string_view kRemoteClientsManifestUrl =
+    "https://raw.githubusercontent.com/kayradivrik/Velox-Yt/main/clients.json";
+
+struct ProfileCacheState {
+    std::mutex mutex;
+    bool initialized{false};
+    std::vector<YouTubeClientProfile> profiles;
+    std::string web_browse_version{"2.20250925.01.00"};
+    std::string preferred_client;
+    std::chrono::steady_clock::time_point last_remote_attempt{};
+};
+
+ProfileCacheState& profile_cache() {
+    static ProfileCacheState state;
+    return state;
+}
+
+std::string parse_web_browse_version_from_json(std::string_view json_text) {
+    try {
+        auto j = json::parse(json_text);
+        if (j.is_object()) {
+            return j.value("web_browse_version", "");
+        }
+    } catch (...) {}
+    return {};
+}
+
+void write_cache_file_atomic(const std::filesystem::path& target, std::string_view content) {
+    std::error_code ec;
+    if (target.has_parent_path()) {
+        std::filesystem::create_directories(target.parent_path(), ec);
+    }
+    auto tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.flush();
+    }
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+        std::filesystem::remove(target, ec);
+        ec.clear();
+        std::filesystem::rename(tmp, target, ec);
+    }
+}
+
+void record_working_client(std::string_view client_name) {
+    if (client_name.empty()) return;
+    auto& st = profile_cache();
+    std::scoped_lock lock(st.mutex);
+    st.preferred_client = std::string(client_name);
+}
+
+} // namespace
+
+std::filesystem::path YouTubeExtractor::default_profiles_cache_path() {
+#ifdef _WIN32
+    if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata) {
+        return std::filesystem::path(appdata) / "VELOX" / "clients_cache.json";
+    }
+#else
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".config" / "velox" / "clients_cache.json";
+    }
+#endif
+    return std::filesystem::current_path() / "velox_clients_cache.json";
+}
+
+std::vector<YouTubeClientProfile> YouTubeExtractor::builtin_client_profiles() {
+    return {
+        YouTubeClientProfile{
+            "VISIONOS", "1.02", "101",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            "Apple", "RealityDevice17,1", "visionOS", "26.5.23O471", 0
+        },
+        YouTubeClientProfile{
+            "IOS_PRODUCER", "0.147.945", "92",
+            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0
+        },
+        YouTubeClientProfile{
+            "TVHTML5", "7.20250923.13.00", "7",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            "", "", "", "", 0
+        },
+        YouTubeClientProfile{
+            "IOS", "21.26.4", "5",
+            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0
+        },
+        YouTubeClientProfile{
+            "ANDROID", "21.26.364", "3",
+            "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+            "", "", "Android", "11", 30
+        }
+    };
+}
+
+std::vector<YouTubeClientProfile> YouTubeExtractor::parse_client_profiles_json(std::string_view json_text) {
+    std::vector<YouTubeClientProfile> out;
+    json root;
+    try {
+        root = json::parse(json_text);
+    } catch (...) {
+        return out;
+    }
+    if (!root.is_object() || !root.contains("clients") || !root["clients"].is_array()) {
+        return out;
+    }
+    for (const auto& item : root["clients"]) {
+        if (!item.is_object()) continue;
+        YouTubeClientProfile p;
+        p.client_name = item.value("clientName", "");
+        p.client_version = item.value("clientVersion", "");
+        p.client_id = item.value("clientId", "");
+        p.user_agent = item.value("userAgent", "");
+        p.device_make = item.value("deviceMake", "");
+        p.device_model = item.value("deviceModel", "");
+        p.os_name = item.value("osName", "");
+        p.os_version = item.value("osVersion", "");
+        p.android_sdk_version = item.value("androidSdkVersion", 0);
+        if (!p.client_name.empty() && !p.client_version.empty() &&
+            !p.client_id.empty() && !p.user_agent.empty()) {
+            out.push_back(std::move(p));
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> YouTubeExtractor::extract_live_client_version(std::string_view html) {
+    static const std::regex kPatterns[] = {
+        std::regex(R"re("INNERTUBE_CLIENT_VERSION"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)")re"),
+        std::regex(R"re("INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)")re"),
+        std::regex(R"re("clientVersion"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)")re")
+    };
+    const std::string s(html);
+    std::smatch m;
+    for (const auto& pat : kPatterns) {
+        if (std::regex_search(s, m, pat) && m.size() >= 2) {
+            return m[1].str();
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<YouTubeClientProfile> YouTubeExtractor::active_client_profiles(
+    bool force_remote_refresh,
+    std::stop_token stop) {
+    auto& st = profile_cache();
+    const auto now = std::chrono::steady_clock::now();
+
+    bool need_fetch = false;
+    {
+        std::scoped_lock lock(st.mutex);
+        if (!st.initialized) {
+            st.profiles = builtin_client_profiles();
+            // 1. Check 24-hour local disk cache first (zero network latency!)
+            const auto cache_path = default_profiles_cache_path();
+            std::error_code ec;
+            bool cache_fresh = false;
+            if (std::filesystem::exists(cache_path, ec)) {
+                const auto mtime = std::filesystem::last_write_time(cache_path, ec);
+                if (!ec) {
+                    const auto age = std::filesystem::file_time_type::clock::now() - mtime;
+                    cache_fresh = (age < std::chrono::hours(24));
+                }
+                std::ifstream in(cache_path, std::ios::binary);
+                if (in) {
+                    std::string body((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>());
+                    auto parsed = parse_client_profiles_json(body);
+                    if (!parsed.empty()) {
+                        st.profiles = std::move(parsed);
+                        if (auto wv = parse_web_browse_version_from_json(body); !wv.empty()) {
+                            st.web_browse_version = std::move(wv);
+                        }
+                    }
+                }
+            }
+            st.initialized = true;
+            need_fetch = !cache_fresh;
+        }
+        if (force_remote_refresh) {
+            const auto since_last = now - st.last_remote_attempt;
+            if (st.last_remote_attempt == std::chrono::steady_clock::time_point{} ||
+                since_last >= std::chrono::minutes(10)) {
+                need_fetch = true;
+            }
+        }
+    }
+
+    if (need_fetch && !stop.stop_requested()) {
+        {
+            std::scoped_lock lock(st.mutex);
+            st.last_remote_attempt = now;
+        }
+        HttpRequest req;
+        req.url = std::string(kRemoteClientsManifestUrl);
+        req.method = "GET";
+        req.timeout_ms = 3000; // Fast 3s timeout so offline use never stalls
+        req.send_cookies = false;
+        req.send_cookie_file = false;
+        if (auto res = http_.request(req, stop); res && res->status_code == 200 && !res->body.empty()) {
+            auto parsed = parse_client_profiles_json(res->body);
+            if (!parsed.empty()) {
+                Logger::instance().info("YouTube", "Loaded {} self-healing client profiles from remote clients.json",
+                                        parsed.size());
+                write_cache_file_atomic(default_profiles_cache_path(), res->body);
+                std::scoped_lock lock(st.mutex);
+                st.profiles = std::move(parsed);
+                if (auto wv = parse_web_browse_version_from_json(res->body); !wv.empty()) {
+                    st.web_browse_version = std::move(wv);
+                }
+            }
+        }
+    }
+
+    std::vector<YouTubeClientProfile> result;
+    std::string pref;
+    {
+        std::scoped_lock lock(st.mutex);
+        result = st.profiles;
+        pref = st.preferred_client;
+    }
+
+    // Move last-known working client to front so subsequent extractions succeed on attempt #1
+    if (!pref.empty() && result.size() > 1) {
+        auto it = std::find_if(result.begin(), result.end(),
+                               [&](const YouTubeClientProfile& p) { return p.client_name == pref; });
+        if (it != result.end() && it != result.begin()) {
+            std::rotate(result.begin(), it, it + 1);
+        }
+    }
+    return result;
+}
+
+std::string YouTubeExtractor::active_web_browse_version(std::stop_token stop) {
+    (void)active_client_profiles(false, stop);
+    auto& st = profile_cache();
+    std::scoped_lock lock(st.mutex);
+    return st.web_browse_version;
+}
+
 std::string YouTubeExtractor::fetch_visitor_data(std::stop_token stop) {
     if (!cached_visitor_data_.empty()) {
         return cached_visitor_data_;
     }
 
-    // 1. Fast native InnerTube visitor_id JSON endpoint (~300 bytes, ~80 ms)
-    {
+    // 1. Fast native InnerTube visitor_id JSON endpoint (~300 bytes, ~80 ms) using active profile
+    if (auto profiles = active_client_profiles(false, stop); !profiles.empty()) {
+        const auto& p = profiles.front();
+        json client_obj = {
+            {"clientName", p.client_name},
+            {"clientVersion", p.client_version},
+            {"hl", "en"},
+            {"gl", "US"}
+        };
+        if (!p.device_make.empty()) client_obj["deviceMake"] = p.device_make;
+        if (!p.device_model.empty()) client_obj["deviceModel"] = p.device_model;
+        if (!p.os_name.empty()) client_obj["osName"] = p.os_name;
+        if (!p.os_version.empty()) client_obj["osVersion"] = p.os_version;
+        if (p.android_sdk_version > 0) client_obj["androidSdkVersion"] = p.android_sdk_version;
+
         HttpRequest vreq;
         vreq.url = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false";
         vreq.method = "POST";
-        vreq.body = R"({"context":{"client":{"clientName":"VISIONOS","clientVersion":"1.02","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471","hl":"en","gl":"US"}}})";
-        vreq.user_agent_override =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        vreq.body = json{{"context", {{"client", std::move(client_obj)}}}}.dump();
+        vreq.user_agent_override = p.user_agent;
         vreq.send_cookies = false;
         vreq.headers = {
             {"Content-Type", "application/json"},
-            {"X-YouTube-Client-Name", "101"},
-            {"X-YouTube-Client-Version", "1.02"}
+            {"X-YouTube-Client-Name", p.client_id},
+            {"X-YouTube-Client-Version", p.client_version}
         };
         if (auto vres = http_.request(vreq, stop); vres && vres->status_code == 200) {
             try {
@@ -1097,9 +1366,14 @@ std::string YouTubeExtractor::fetch_visitor_data(std::stop_token stop) {
         }
     }
 
-    // 3. Fallback: YouTube homepage VISITOR_DATA
+    // 3. Fallback: YouTube homepage VISITOR_DATA (also refreshes live WEB browse version!)
     auto page = http_.get("https://www.youtube.com/", {{"Accept-Language", "en-US,en;q=0.9"}}, stop);
     if (page && page->status_code == 200) {
+        if (auto live_web = extract_live_client_version(page->body)) {
+            auto& st = profile_cache();
+            std::scoped_lock lock(st.mutex);
+            st.web_browse_version = *live_web;
+        }
         static const std::regex kVdPat(R"re("VISITOR_DATA"\s*:\s*"([^"]+)")re");
         std::smatch m;
         if (std::regex_search(page->body, m, kVdPat) && m.size() >= 2) {
@@ -1109,68 +1383,42 @@ std::string YouTubeExtractor::fetch_visitor_data(std::stop_token stop) {
     return cached_visitor_data_;
 }
 
-Result<MediaInfo> YouTubeExtractor::try_innertube_client(std::string_view video_id,
-                                                         std::string_view client_name,
-                                                         std::string_view client_version,
-                                                         std::string_view user_agent,
-                                                         std::string_view client_id_header,
-                                                         std::string_view visitor_data,
-                                                         std::stop_token stop) {
+Result<MediaInfo> YouTubeExtractor::try_innertube_profile(std::string_view video_id,
+                                                          const YouTubeClientProfile& p,
+                                                          std::string_view visitor_data,
+                                                          std::stop_token stop) {
+    json client_obj = {
+        {"clientName", p.client_name},
+        {"clientVersion", p.client_version},
+        {"userAgent", p.user_agent},
+        {"hl", "en"},
+        {"gl", "US"}
+    };
+    if (!visitor_data.empty()) client_obj["visitorData"] = visitor_data;
+    if (!p.device_make.empty()) client_obj["deviceMake"] = p.device_make;
+    if (!p.device_model.empty()) client_obj["deviceModel"] = p.device_model;
+    if (!p.os_name.empty()) client_obj["osName"] = p.os_name;
+    if (!p.os_version.empty()) client_obj["osVersion"] = p.os_version;
+    if (p.android_sdk_version > 0) client_obj["androidSdkVersion"] = p.android_sdk_version;
+
     json payload = {
         {"videoId", video_id},
         {"contentCheckOk", true},
         {"racyCheckOk", true},
-        {"context", {
-            {"client", {
-                {"clientName", client_name},
-                {"clientVersion", client_version},
-                {"hl", "en"},
-                {"gl", "US"}
-            }}
-        }}
+        {"context", {{"client", std::move(client_obj)}}}
     };
-
-    if (!visitor_data.empty()) {
-        payload["context"]["client"]["visitorData"] = visitor_data;
-    }
-
-    if (client_name == "VISIONOS") {
-        payload["context"]["client"]["deviceMake"] = "Apple";
-        payload["context"]["client"]["deviceModel"] = "RealityDevice17,1";
-        payload["context"]["client"]["osName"] = "visionOS";
-        payload["context"]["client"]["osVersion"] = "26.5.23O471";
-        payload["context"]["client"]["userAgent"] = user_agent;
-    } else if (client_name == "IOS_PRODUCER" || client_name == "IOS") {
-        payload["context"]["client"]["deviceMake"] = "Apple";
-        payload["context"]["client"]["deviceModel"] = "iPhone16,2";
-        payload["context"]["client"]["osName"] = "iPhone";
-        payload["context"]["client"]["osVersion"] = "18.3.2.22D82";
-        payload["context"]["client"]["userAgent"] = user_agent;
-    } else if (client_name == "ANDROID_VR") {
-        payload["context"]["client"]["deviceMake"] = "Oculus";
-        payload["context"]["client"]["deviceModel"] = "Quest 3";
-        payload["context"]["client"]["osName"] = "Android";
-        payload["context"]["client"]["osVersion"] = "12L";
-        payload["context"]["client"]["androidSdkVersion"] = 32;
-        payload["context"]["client"]["userAgent"] = user_agent;
-    } else if (client_name == "ANDROID") {
-        payload["context"]["client"]["osName"] = "Android";
-        payload["context"]["client"]["osVersion"] = "11";
-        payload["context"]["client"]["androidSdkVersion"] = 30;
-        payload["context"]["client"]["userAgent"] = user_agent;
-    }
 
     HttpRequest req;
     req.url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
     req.method = "POST";
     req.body = payload.dump();
-    req.user_agent_override = std::string(user_agent);
-    req.send_cookies = false;      // Never leak anonymous sw.js_data web cookies into mobile InnerTube
+    req.user_agent_override = p.user_agent;
+    req.send_cookies = false;      // Never leak anonymous sw.js_data web cookies into InnerTube
     req.send_cookie_file = true;   // Honor user-imported cookies.txt when configured in Settings
     req.headers = {
         {"Content-Type", "application/json"},
-        {"X-YouTube-Client-Name", std::string(client_id_header)},
-        {"X-YouTube-Client-Version", std::string(client_version)}
+        {"X-YouTube-Client-Name", p.client_id},
+        {"X-YouTube-Client-Version", p.client_version}
     };
     if (!visitor_data.empty()) {
         req.headers["X-Goog-Visitor-Id"] = std::string(visitor_data);
@@ -1182,11 +1430,51 @@ Result<MediaInfo> YouTubeExtractor::try_innertube_client(std::string_view video_
     }
     if (res->status_code != 200) {
         return make_error(ErrorCode::HttpError,
-                          std::format("InnerTube {} request failed", client_name),
+                          std::format("InnerTube {} ({}) request failed", p.client_name, p.client_version),
                           res->status_code);
     }
 
-    return parse_player_response(res->body, video_id, std::string(user_agent), stop);
+    return parse_player_response(res->body, video_id, p.user_agent, stop);
+}
+
+Result<MediaInfo> YouTubeExtractor::try_live_tv_discovery(std::string_view video_id,
+                                                          std::string_view visitor_data,
+                                                          std::stop_token stop) {
+    // Self-healing live discovery: fetch YouTube's Smart TV page directly to obtain the
+    // current live TVHTML5 clientVersion + base.js player without any hardcoded version strings!
+    constexpr const char* kTvUa = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
+    HttpRequest tv_req;
+    tv_req.url = "https://www.youtube.com/tv";
+    tv_req.method = "GET";
+    tv_req.timeout_ms = 6000;
+    tv_req.user_agent_override = kTvUa;
+    tv_req.headers = {{"Accept-Language", "en-US,en;q=0.9"}};
+
+    auto tv_page = http_.request(tv_req, stop);
+    if (!tv_page || tv_page->status_code != 200) {
+        return make_error(ErrorCode::ExtractionFailed, "Live TVHTML5 version discovery unavailable");
+    }
+
+    auto live_ver = extract_live_client_version(tv_page->body);
+    if (!live_ver) {
+        return make_error(ErrorCode::ParseError, "Could not locate live TVHTML5 INNERTUBE_CLIENT_VERSION");
+    }
+
+    // Prime QuickJS-ng decipherer with live player base.js if advertised on the TV page
+    static const std::regex kPlayerJsPat(R"(/s/player/[a-zA-Z0-9_-]+/player_[a-zA-Z0-9_]+\.vflset/[a-zA-Z_-]+/base\.js)");
+    std::smatch m;
+    if (std::regex_search(tv_page->body, m, kPlayerJsPat)) {
+        (void)ensure_player_loaded(m[0].str(), stop);
+    }
+
+    YouTubeClientProfile live_tv;
+    live_tv.client_name = "TVHTML5";
+    live_tv.client_version = *live_ver;
+    live_tv.client_id = "7";
+    live_tv.user_agent = kTvUa;
+
+    Logger::instance().info("YouTube", "Live TVHTML5 auto-discovery resolved version {}", *live_ver);
+    return try_innertube_profile(video_id, live_tv, visitor_data, stop);
 }
 
 Result<MediaInfo> YouTubeExtractor::try_watch_page(std::string_view video_id,
@@ -1205,6 +1493,13 @@ Result<MediaInfo> YouTubeExtractor::try_watch_page(std::string_view video_id,
     }
     if (res->status_code != 200) {
         return make_error(ErrorCode::HttpError, "Failed to load YouTube watch page", res->status_code);
+    }
+
+    // Update live WEB browse version opportunistically from ytcfg
+    if (auto live_web = extract_live_client_version(res->body)) {
+        auto& st = profile_cache();
+        std::scoped_lock lock(st.mutex);
+        st.web_browse_version = *live_web;
     }
 
     // Locate player base.js URL so QuickJS can decipher signatureCipher and `n` param
@@ -1240,72 +1535,52 @@ Result<MediaInfo> YouTubeExtractor::extract(std::string_view url, std::stop_toke
 
     std::string last_error;
 
-    // 1. Primary: InnerTube VISIONOS 1.02 (all 4K/1080p adaptive formats, zero PO Token / zero 403)
-    if (auto vis = try_innertube_client(
-            video_id,
-            "VISIONOS",
-            "1.02",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-            "101",
-            visitor_data,
-            stop)) {
-        return vis;
-    } else {
-        if (vis.error().code == ErrorCode::DrmProtected) return vis.error();
-        last_error = vis.error().to_string();
+    // Pass 1: Dynamic active profiles (24h cached / remote clients.json / built-in evergreen defaults)
+    const auto initial_profiles = active_client_profiles(false, stop);
+    for (const auto& p : initial_profiles) {
+        if (stop.stop_requested()) return make_error(ErrorCode::Cancelled, "Extraction cancelled");
+        if (auto res = try_innertube_profile(video_id, p, visitor_data, stop)) {
+            record_working_client(p.client_name);
+            return res;
+        } else {
+            if (res.error().code == ErrorCode::DrmProtected) return res.error();
+            last_error = res.error().to_string();
+        }
     }
 
-    // 2. Fallback: InnerTube IOS_PRODUCER 0.147.945 (handles Made-for-Kids + zero PO Token H.264/AAC)
-    if (auto prod = try_innertube_client(
-            video_id,
-            "IOS_PRODUCER",
-            "0.147.945",
-            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "92",
-            visitor_data,
-            stop)) {
-        return prod;
+    // Pass 2: Zero-Hardcode Live TVHTML5 Self-Discovery directly from youtube.com/tv
+    if (auto tv = try_live_tv_discovery(video_id, visitor_data, stop)) {
+        return tv;
     } else {
-        if (prod.error().code == ErrorCode::DrmProtected) return prod.error();
-        last_error = prod.error().to_string();
+        if (tv.error().code == ErrorCode::DrmProtected) return tv.error();
+        last_error = tv.error().to_string();
     }
 
-    // 3. Fallback: InnerTube IOS 21.26.4
-    if (auto ios = try_innertube_client(
-            video_id,
-            "IOS",
-            "21.26.4",
-            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "5",
-            visitor_data,
-            stop)) {
-        return ios;
-    } else {
-        if (ios.error().code == ErrorCode::DrmProtected) return ios.error();
-        last_error = ios.error().to_string();
-    }
-
-    // 4. Fallback: InnerTube ANDROID 21.26.364
-    if (auto android = try_innertube_client(
-            video_id,
-            "ANDROID",
-            "21.26.364",
-            "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
-            "3",
-            visitor_data,
-            stop)) {
-        return android;
-    } else {
-        if (android.error().code == ErrorCode::DrmProtected) return android.error();
-        last_error = android.error().to_string();
-    }
-
-    // 5. Fallback: Watch page HTML + QuickJS dynamic base.js deciphering
+    // Pass 3: Live Watch Page HTML + QuickJS-ng dynamic base.js deciphering
     if (auto web = try_watch_page(video_id, stop)) {
         return web;
     } else {
         if (web.error().code == ErrorCode::DrmProtected) return web.error();
         last_error = web.error().to_string();
+    }
+
+    // Pass 4: Emergency Remote Hot-Patch Refresh (fetches newest clients.json from GitHub if stale)
+    const auto refreshed_profiles = active_client_profiles(true, stop);
+    for (const auto& p : refreshed_profiles) {
+        if (stop.stop_requested()) return make_error(ErrorCode::Cancelled, "Extraction cancelled");
+        const bool already_tried = std::any_of(
+            initial_profiles.begin(), initial_profiles.end(),
+            [&](const YouTubeClientProfile& old) {
+                return old.client_name == p.client_name && old.client_version == p.client_version;
+            });
+        if (already_tried) continue;
+        if (auto res = try_innertube_profile(video_id, p, visitor_data, stop)) {
+            record_working_client(p.client_name);
+            return res;
+        } else {
+            if (res.error().code == ErrorCode::DrmProtected) return res.error();
+            last_error = res.error().to_string();
+        }
     }
 
     return make_error(ErrorCode::ExtractionFailed,
@@ -1329,31 +1604,9 @@ Result<MediaFormat> YouTubeExtractor::refresh_stream_format(std::string_view sou
     cached_visitor_data_.clear();
     const std::string visitor_data = fetch_visitor_data(stop);
 
-    struct ClientSpec {
-        const char* name;
-        const char* version;
-        const char* ua;
-        const char* id_hdr;
-    };
-    const ClientSpec vis_spec{
-        "VISIONOS", "1.02",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15", "101"
-    };
-    const ClientSpec prod_spec{
-        "IOS_PRODUCER", "0.147.945",
-        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", "92"
-    };
-    const ClientSpec ios_spec{
-        "IOS", "21.26.4",
-        "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", "5"
-    };
-
-    // Alternate VISIONOS <-> IOS_PRODUCER across refresh attempts
-    std::vector<ClientSpec> order;
-    if (attempt_index % 2 == 0) {
-        order = {vis_spec, prod_spec, ios_spec};
-    } else {
-        order = {prod_spec, vis_spec, ios_spec};
+    auto order = active_client_profiles(attempt_index >= 2, stop);
+    if (order.size() >= 2 && (attempt_index % 2 == 1)) {
+        std::swap(order[0], order[1]); // Alternate primary <-> secondary across refresh attempts
     }
 
     auto find_matching_format = [&](const MediaInfo& info) -> std::optional<MediaFormat> {
@@ -1380,17 +1633,18 @@ Result<MediaFormat> YouTubeExtractor::refresh_stream_format(std::string_view sou
     };
 
     std::string last_err = "No matching stream found during refresh";
-    for (const auto& c : order) {
-        auto res = try_innertube_client(video_id, c.name, c.version, c.ua, c.id_hdr, visitor_data, stop);
+    for (const auto& p : order) {
+        auto res = try_innertube_profile(video_id, p, visitor_data, stop);
         if (!res) {
             last_err = res.error().to_string();
             continue;
         }
         if (auto match = find_matching_format(*res)) {
+            record_working_client(p.client_name);
             return *match;
         }
         last_err = std::format("Client {} did not return matching itag {} (size {})",
-                               c.name, target_itag, expected_size);
+                               p.client_name, target_itag, expected_size);
     }
 
     return make_error(ErrorCode::ExtractionFailed,

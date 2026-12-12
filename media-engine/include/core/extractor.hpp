@@ -126,6 +126,18 @@ public:
                                                     std::stop_token stop = {}) = 0;
 };
 
+struct YouTubeClientProfile {
+    std::string client_name;
+    std::string client_version;
+    std::string client_id;
+    std::string user_agent;
+    std::string device_make;
+    std::string device_model;
+    std::string os_name;
+    std::string os_version;
+    int android_sdk_version{0};
+};
+
 class YouTubeExtractor final : public IExtractor {
 public:
     explicit YouTubeExtractor(const HttpClient& http);
@@ -140,6 +152,12 @@ public:
     [[nodiscard]] static bool is_playlist_or_channel_url(std::string_view url);
     [[nodiscard]] Result<PlaylistInfo> extract_playlist(std::string_view url,
                                                         std::stop_token stop = {});
+
+    // Self-healing evergreen client profile management (remote clients.json + 24h cache + live ytcfg discovery)
+    [[nodiscard]] static std::vector<YouTubeClientProfile> builtin_client_profiles();
+    [[nodiscard]] static std::vector<YouTubeClientProfile> parse_client_profiles_json(std::string_view json_text);
+    [[nodiscard]] static std::optional<std::string> extract_live_client_version(std::string_view html);
+    [[nodiscard]] static std::filesystem::path default_profiles_cache_path();
 
     // Obtain a fresh stream URL for an existing download after HTTP 403/410,
     // preferring exact itag / content_length match so byte-offset resume stays byte-accurate.
@@ -157,15 +175,17 @@ private:
     std::string cached_player_url_;
     std::string cached_visitor_data_;
 
+    std::vector<YouTubeClientProfile> active_client_profiles(bool force_remote_refresh, std::stop_token stop);
+    std::string active_web_browse_version(std::stop_token stop);
     std::string fetch_visitor_data(std::stop_token stop);
     Result<void> ensure_player_loaded(std::string_view player_url, std::stop_token stop);
-    Result<MediaInfo> try_innertube_client(std::string_view video_id,
-                                           std::string_view client_name,
-                                           std::string_view client_version,
-                                           std::string_view user_agent,
-                                           std::string_view client_id_header,
-                                           std::string_view visitor_data,
-                                           std::stop_token stop);
+    Result<MediaInfo> try_innertube_profile(std::string_view video_id,
+                                            const YouTubeClientProfile& profile,
+                                            std::string_view visitor_data,
+                                            std::stop_token stop);
+    Result<MediaInfo> try_live_tv_discovery(std::string_view video_id,
+                                            std::string_view visitor_data,
+                                            std::stop_token stop);
     Result<MediaInfo> try_watch_page(std::string_view video_id, std::stop_token stop);
     Result<MediaInfo> parse_player_response(const std::string& json_text,
                                             std::string_view video_id,
