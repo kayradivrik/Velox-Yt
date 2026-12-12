@@ -318,6 +318,9 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     VeloxConfig orig;
     orig.language = "tr";
     orig.theme = "crimson";
+    orig.use_custom_accent = true;
+    orig.custom_accent_hex = "#10B981";
+    orig.ui_scale = 1.15f;
     orig.bg_image_path = "C:/wallpapers/noir.jpg";
     orig.bg_image_opacity = 0.45f;
     orig.surface_opacity = 0.78f;
@@ -329,6 +332,10 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     orig.collision_policy = FileCollisionPolicy::SkipExisting;
     orig.smart_auto_download = true;
     orig.audio_format = "flac";
+    orig.preferred_codec = "av1";
+    orig.auto_subtitle_lang = "tr";
+    orig.launch_at_startup = true;
+    orig.start_minimized = false;
     orig.filename_template = "{channel} - {title} [{resolution}]";
     orig.post_queue_action = PostQueueAction::SleepPC;
     orig.total_downloads_completed = 42;
@@ -340,6 +347,9 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     REQUIRE(loaded.has_value());
     REQUIRE(loaded->language == "tr");
     REQUIRE(loaded->theme == "crimson");
+    REQUIRE(loaded->use_custom_accent == true);
+    REQUIRE(loaded->custom_accent_hex == "#10B981");
+    REQUIRE(loaded->ui_scale == Catch::Approx(1.15f));
     REQUIRE(loaded->bg_image_path == orig.bg_image_path);
     REQUIRE(loaded->bg_image_opacity == Catch::Approx(0.45f));
     REQUIRE(loaded->surface_opacity == Catch::Approx(0.78f));
@@ -351,6 +361,10 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     REQUIRE(loaded->collision_policy == FileCollisionPolicy::SkipExisting);
     REQUIRE(loaded->smart_auto_download == true);
     REQUIRE(loaded->audio_format == "flac");
+    REQUIRE(loaded->preferred_codec == "av1");
+    REQUIRE(loaded->auto_subtitle_lang == "tr");
+    REQUIRE(loaded->launch_at_startup == true);
+    REQUIRE(loaded->start_minimized == false);
     REQUIRE(loaded->filename_template == "{channel} - {title} [{resolution}]");
     REQUIRE(loaded->post_queue_action == PostQueueAction::SleepPC);
     REQUIRE(loaded->total_downloads_completed == 42);
@@ -523,6 +537,26 @@ TEST_CASE("YouTube self-healing profile parser and live ytcfg discovery work", "
     auto ver2 = YouTubeExtractor::extract_live_client_version(fake_web_html);
     REQUIRE(ver2.has_value());
     REQUIRE(*ver2 == "2.20300101.01.00");
+
+    // Verify preferred_codec stream selection (H.264 vs VP9 vs AV1 at 1080p)
+    MediaInfo m;
+    MediaFormat f_h264; f_h264.itag = 137; f_h264.height = 1080; f_h264.fps = 30; f_h264.has_video = true; f_h264.video_codec = "avc1.640028"; f_h264.container = "mp4"; f_h264.url = "https://x/1";
+    MediaFormat f_vp9;  f_vp9.itag = 248;  f_vp9.height = 1080;  f_vp9.fps = 30;  f_vp9.has_video = true;  f_vp9.video_codec = "vp9"; f_vp9.container = "webm"; f_vp9.url = "https://x/2";
+    MediaFormat f_av1;  f_av1.itag = 399;  f_av1.height = 1080;  f_av1.fps = 30;  f_av1.has_video = true;  f_av1.video_codec = "av01.0.08M.08"; f_av1.container = "mp4"; f_av1.url = "https://x/3";
+    MediaFormat f_aud;  f_aud.itag = 140;  f_aud.has_audio = true; f_aud.audio_codec = "mp4a.40.2"; f_aud.container = "m4a"; f_aud.bitrate = 128000; f_aud.url = "https://x/a";
+    m.formats = {f_h264, f_vp9, f_av1, f_aud};
+
+    auto sel_av1 = m.select_streams(QualityPreference::P1080, "av1");
+    REQUIRE(sel_av1.has_value());
+    REQUIRE(sel_av1->video->itag == 399);
+
+    auto sel_vp9 = m.select_streams(QualityPreference::P1080, "vp9");
+    REQUIRE(sel_vp9.has_value());
+    REQUIRE(sel_vp9->video->itag == 248);
+
+    auto sel_h264 = m.select_streams(QualityPreference::P1080, "h264");
+    REQUIRE(sel_h264.has_value());
+    REQUIRE(sel_h264->video->itag == 137);
 }
 
 TEST_CASE("MediaMuxer transcodes WAV to MP3 320k and FLAC with metadata", "[muxer][integration]") {

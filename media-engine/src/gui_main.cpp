@@ -149,8 +149,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdShow) {
     media::core::Logger::install_crash_handler();
+    const bool start_minimized_arg =
+        (lpCmdLine != nullptr &&
+         (wcsstr(lpCmdLine, L"--minimized") != nullptr || wcsstr(lpCmdLine, L"--tray") != nullptr));
     OleInitialize(nullptr);
     ImGui_ImplWin32_EnableDpiAwareness();
 
@@ -207,8 +210,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     // Sync initial Windows 11 titlebar, opacity & always-on-top with saved velox.json theme
     app->apply_visual_settings();
 
-    ShowWindow(hwnd, nCmdShow);
-    UpdateWindow(hwnd);
+    if (start_minimized_arg) {
+        ShowWindow(hwnd, SW_HIDE);
+    } else {
+        ShowWindow(hwnd, nCmdShow);
+        UpdateWindow(hwnd);
+    }
 
     ULONGLONG last_input_ms = GetTickCount64();
     bool running = true;

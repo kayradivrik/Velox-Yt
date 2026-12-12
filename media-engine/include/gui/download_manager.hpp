@@ -50,6 +50,8 @@ struct EnqueueOptions {
     std::filesystem::path output_dir;
     std::string custom_filename;
     std::string filename_template{"{title}"};
+    std::string preferred_codec{"auto"};
+    std::string auto_subtitle_lang;
     std::size_t threads{8};
     core::AudioOutputFormat audio_format{core::AudioOutputFormat::Original};
     core::FileCollisionPolicy collision{core::FileCollisionPolicy::AutoRename};

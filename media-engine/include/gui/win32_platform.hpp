@@ -61,6 +61,8 @@ public:
     static void play_completion_sound();
     static bool sleep_computer();
     static bool shutdown_computer();
+    static bool set_launch_at_startup(bool enabled, bool start_minimized);
+    [[nodiscard]] static bool is_launch_at_startup_enabled();
     [[nodiscard]] static std::filesystem::path default_downloads_dir();
 
 private:

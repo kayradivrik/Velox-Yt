@@ -367,7 +367,8 @@ std::string path_to_utf8(const std::filesystem::path& p) {
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
-Result<SelectedStreams> MediaInfo::select_streams(QualityPreference pref) const {
+Result<SelectedStreams> MediaInfo::select_streams(QualityPreference pref,
+                                                  std::string_view preferred_codec) const {
     if (formats.empty()) {
         return make_error(ErrorCode::NotFound, "No downloadable media formats found");
     }
@@ -456,9 +457,26 @@ Result<SelectedStreams> MediaInfo::select_streams(QualityPreference pref) const 
         filtered = video_candidates;
     }
 
+    const auto pref_codec_low = to_lower(preferred_codec);
+    auto preferred_codec_bonus = [&](const MediaFormat& f) -> int {
+        if (pref_codec_low == "h264" || pref_codec_low == "h.264" || pref_codec_low == "avc") {
+            return f.video_codec.starts_with("avc1") ? 100 : 0;
+        }
+        if (pref_codec_low == "vp9") {
+            return (f.video_codec.starts_with("vp9") || f.video_codec.starts_with("vp09")) ? 100 : 0;
+        }
+        if (pref_codec_low == "av1") {
+            return f.video_codec.starts_with("av01") ? 100 : 0;
+        }
+        return 0;
+    };
+
     auto best_it = std::max_element(filtered.begin(), filtered.end(),
-        [](const MediaFormat* a, const MediaFormat* b) {
+        [&](const MediaFormat* a, const MediaFormat* b) {
             if (a->height != b->height) return a->height < b->height;
+            const int pa = preferred_codec_bonus(*a);
+            const int pb = preferred_codec_bonus(*b);
+            if (pa != pb) return pa < pb;
             if (a->fps != b->fps) return a->fps < b->fps;
             const int ca = codec_preference_score(*a);
             const int cb = codec_preference_score(*b);
@@ -1305,6 +1323,42 @@ std::string YouTubeExtractor::active_web_browse_version(std::stop_token stop) {
     auto& st = profile_cache();
     std::scoped_lock lock(st.mutex);
     return st.web_browse_version;
+}
+
+Result<std::size_t> YouTubeExtractor::force_refresh_client_profiles(const HttpClient& http,
+                                                                    std::stop_token stop) {
+    HttpRequest req;
+    req.url = std::string(kRemoteClientsManifestUrl);
+    req.method = "GET";
+    req.timeout_ms = 6000;
+    req.send_cookies = false;
+    req.send_cookie_file = false;
+
+    auto res = http.request(req, stop);
+    if (!res) return res.error();
+    if (res->status_code != 200 || res->body.empty()) {
+        return make_error(ErrorCode::HttpError, "Failed to fetch remote clients.json", res->status_code);
+    }
+
+    auto parsed = parse_client_profiles_json(res->body);
+    if (parsed.empty()) {
+        return make_error(ErrorCode::ParseError, "Remote clients.json contained no valid client profiles");
+    }
+
+    const std::size_t count = parsed.size();
+    write_cache_file_atomic(default_profiles_cache_path(), res->body);
+    {
+        auto& st = profile_cache();
+        std::scoped_lock lock(st.mutex);
+        st.profiles = std::move(parsed);
+        st.initialized = true;
+        st.last_remote_attempt = std::chrono::steady_clock::now();
+        if (auto wv = parse_web_browse_version_from_json(res->body); !wv.empty()) {
+            st.web_browse_version = std::move(wv);
+        }
+    }
+    Logger::instance().info("YouTube", "Manually refreshed {} profiles from remote clients.json", count);
+    return count;
 }
 
 std::string YouTubeExtractor::fetch_visitor_data(std::stop_token stop) {

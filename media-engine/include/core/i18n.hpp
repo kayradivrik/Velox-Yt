@@ -188,6 +188,19 @@ enum class StrKey : std::uint16_t {
     CmdPaletteHint,
     CmdNoMatches,
 
+    // VELOX Studio v2.2 (Startup, Custom Accent, UI Scale, Codec/Sub Defaults, Refresh & Reset)
+    CustomAccentHeader,
+    ToggleCustomAccent,
+    UiScaleHeader,
+    PreferredCodecHeader,
+    AutoSubLangHeader,
+    ToggleLaunchStartup,
+    ToggleStartMinimized,
+    BtnRefreshProfiles,
+    BtnResetDefaults,
+    ProfilesRefreshed,
+    DefaultsRestored,
+
     Count
 };
 

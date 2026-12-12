@@ -176,6 +176,18 @@ constexpr Table kEn = {{
     "Peak Throughput",
     "Type a command (theme, language, speed, pause, batch...)",
     "No matching commands",
+
+    "CUSTOM ACCENT COLOR",
+    "Override theme accent with custom color",
+    "INTERFACE SCALE",
+    "PREFERRED VIDEO CODEC",
+    "AUTO-EMBED SUBTITLES",
+    "Start VELOX automatically with Windows",
+    "Start silently in System Tray on boot",
+    "Refresh Profiles",
+    "Reset Defaults",
+    "YouTube profiles updated",
+    "Factory defaults restored",
 }};
 
 constexpr Table kTr = {{
@@ -331,6 +343,18 @@ constexpr Table kTr = {{
     "Tepe Hız",
     "Komut yazın (tema, dil, hız sınırı, duraklat, toplu...)",
     "Eşleşen komut yok",
+
+    "ÖZEL VURGU RENGİ",
+    "Tema vurgu rengini özel renkle değiştir",
+    "ARAYÜZ ÖLÇEĞİ",
+    "TERCİH EDİLEN VİDEO KODEĞİ",
+    "OTOMATİK ALTYAZI DİLİ",
+    "Windows açılışında VELOX'u otomatik başlat",
+    "Açılışta Sistem Tepsisinde sessizce başlat",
+    "Profilleri Tazele",
+    "Ayarları Sıfırla",
+    "YouTube profilleri güncellendi",
+    "Fabrika ayarları geri yüklendi",
 }};
 
 constexpr Table kDe = {{
@@ -486,6 +510,18 @@ constexpr Table kDe = {{
     "Spitzengeschwindigkeit",
     "Befehl eingeben (Design, Sprache, Limit, Pause, Stapel...)",
     "Keine passenden Befehle",
+
+    "EIGENE AKZENTFARBE",
+    "Design-Akzent mit eigener Farbe überschreiben",
+    "OBERFLÄCHEN-SKALIERUNG",
+    "BEVORZUGTER VIDEO-CODEC",
+    "AUTO-UNTERTITEL",
+    "VELOX automatisch mit Windows starten",
+    "Beim Start leise im Infobereich minimieren",
+    "Profile laden",
+    "Zurücksetzen",
+    "YouTube-Profile aktualisiert",
+    "Standardeinstellungen wiederhergestellt",
 }};
 
 constexpr Table kEs = {{
@@ -641,6 +677,18 @@ constexpr Table kEs = {{
     "Velocidad pico",
     "Escribe un comando (tema, idioma, límite, pausa, lote...)",
     "Sin comandos coincidentes",
+
+    "COLOR DE ACENTO PERSONALIZADO",
+    "Usar color de acento personalizado",
+    "ESCALA DE INTERFAZ",
+    "CÓDEC DE VIDEO PREFERIDO",
+    "SUBTÍTULOS AUTOMÁTICOS",
+    "Iniciar VELOX automáticamente con Windows",
+    "Iniciar en silencio en la bandeja del sistema",
+    "Actualizar perfiles",
+    "Restablecer",
+    "Perfiles de YouTube actualizados",
+    "Valores predeterminados restaurados",
 }};
 
 constexpr Table kFr = {{
@@ -796,6 +844,18 @@ constexpr Table kFr = {{
     "Débit maximal",
     "Tapez une commande (thème, langue, débit, pause, lot...)",
     "Aucune commande correspondante",
+
+    "COULEUR D'ACCENT PERSONNALISÉE",
+    "Remplacer la couleur d'accent du thème",
+    "ÉCHELLE DE L'INTERFACE",
+    "CODEC VIDÉO PRÉFÉRÉ",
+    "SOUS-TITRES AUTOMATIQUES",
+    "Démarrer VELOX automatiquement avec Windows",
+    "Démarrer discrètement dans la zone de notification",
+    "Actualiser profils",
+    "Réinitialiser",
+    "Profils YouTube mis à jour",
+    "Paramètres par défaut restaurés",
 }};
 
 constexpr Table kPt = {{
@@ -951,6 +1011,18 @@ constexpr Table kPt = {{
     "Velocidade de pico",
     "Digite um comando (tema, idioma, limite, pausar, lote...)",
     "Nenhum comando encontrado",
+
+    "COR DE DESTAQUE PERSONALIZADA",
+    "Substituir cor de destaque do tema",
+    "ESCALA DA INTERFACE",
+    "CODEC DE VÍDEO PREFERIDO",
+    "LEGENDAS AUTOMÁTICAS",
+    "Iniciar o VELOX automaticamente com o Windows",
+    "Iniciar silenciosamente na bandeja do sistema",
+    "Atualizar perfis",
+    "Redefinir padrões",
+    "Perfis do YouTube atualizados",
+    "Padrões de fábrica restaurados",
 }};
 
 constexpr Table kIt = {{
@@ -1106,6 +1178,18 @@ constexpr Table kIt = {{
     "Velocità di picco",
     "Scrivi un comando (tema, lingua, limite, pausa, lotti...)",
     "Nessun comando trovato",
+
+    "COLORE ACCENTO PERSONALIZZATO",
+    "Sostituisci colore accento del tema",
+    "SCALA INTERFACCIA",
+    "CODEC VIDEO PREFERITO",
+    "SOTTOTITOLI AUTOMATICI",
+    "Avvia VELOX automaticamente con Windows",
+    "Avvia silenziosamente nella barra di sistema",
+    "Aggiorna profili",
+    "Ripristina default",
+    "Profili YouTube aggiornati",
+    "Impostazioni predefinite ripristinate",
 }};
 
 constexpr Table kRu = {{
@@ -1261,6 +1345,18 @@ constexpr Table kRu = {{
     "Пиковая скорость",
     "Введите команду (тема, язык, лимит, пауза, пакет...)",
     "Команды не найдены",
+
+    "СВОЙ АКЦЕНТНЫЙ ЦВЕТ",
+    "Заменить акцентный цвет темы на свой",
+    "МАСШТАБ ИНТЕРФЕЙСА",
+    "ПРЕДПОЧТИТЕЛЬНЫЙ ВИДЕОКОДЕК",
+    "АВТО-СУБТИТРЫ",
+    "Запускать VELOX вместе с Windows",
+    "Запускать свёрнутым в трей",
+    "Обновить профили",
+    "Сбросить всё",
+    "Профили YouTube обновлены",
+    "Настройки сброшены по умолчанию",
 }};
 
 constexpr std::array<const Table*, static_cast<std::size_t>(Language::Count)> kTables = {{

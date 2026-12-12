@@ -96,6 +96,12 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
 
     cfg.language = j.value("language", cfg.language);
     cfg.theme = j.value("theme", cfg.theme);
+    cfg.use_custom_accent = j.value("use_custom_accent", cfg.use_custom_accent);
+    cfg.custom_accent_hex = j.value("custom_accent_hex", cfg.custom_accent_hex);
+    if (cfg.custom_accent_hex.size() != 7 || cfg.custom_accent_hex[0] != '#') {
+        cfg.custom_accent_hex = "#DC2626";
+    }
+    cfg.ui_scale = std::clamp(j.value("ui_scale", cfg.ui_scale), 0.85f, 1.35f);
     if (const std::string od = j.value("output_dir", ""); !od.empty()) {
         cfg.output_dir = std::filesystem::path(od);
     }
@@ -107,6 +113,8 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     cfg.window_opacity = std::clamp(j.value("window_opacity", cfg.window_opacity), 0.50f, 1.0f);
     cfg.always_on_top = j.value("always_on_top", cfg.always_on_top);
     cfg.default_quality = j.value("default_quality", cfg.default_quality);
+    cfg.preferred_codec = j.value("preferred_codec", cfg.preferred_codec);
+    cfg.auto_subtitle_lang = j.value("auto_subtitle_lang", cfg.auto_subtitle_lang);
     cfg.audio_format = j.value("audio_format", cfg.audio_format);
     cfg.filename_template = j.value("filename_template", cfg.filename_template);
     if (cfg.filename_template.empty()) cfg.filename_template = "{title}";
@@ -125,6 +133,8 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     cfg.smart_auto_download = j.value("smart_auto_download", cfg.smart_auto_download);
     cfg.minimize_to_tray = j.value("minimize_to_tray", cfg.minimize_to_tray);
     cfg.notify_on_complete = j.value("notify_on_complete", cfg.notify_on_complete);
+    cfg.launch_at_startup = j.value("launch_at_startup", cfg.launch_at_startup);
+    cfg.start_minimized = j.value("start_minimized", cfg.start_minimized);
     cfg.total_downloads_completed = j.value("total_downloads_completed", cfg.total_downloads_completed);
     cfg.total_bytes_downloaded = j.value("total_bytes_downloaded", cfg.total_bytes_downloaded);
     cfg.github_repo = j.value("github_repo", cfg.github_repo);
@@ -142,6 +152,9 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"version", 1},
         {"language", language},
         {"theme", theme},
+        {"use_custom_accent", use_custom_accent},
+        {"custom_accent_hex", custom_accent_hex},
+        {"ui_scale", ui_scale},
         {"output_dir", output_dir.string()},
         {"bg_image_path", bg_image_path.string()},
         {"bg_image_opacity", bg_image_opacity},
@@ -149,6 +162,8 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"window_opacity", window_opacity},
         {"always_on_top", always_on_top},
         {"default_quality", default_quality},
+        {"preferred_codec", preferred_codec},
+        {"auto_subtitle_lang", auto_subtitle_lang},
         {"audio_format", audio_format},
         {"filename_template", filename_template},
         {"threads", threads},
@@ -165,6 +180,8 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"smart_auto_download", smart_auto_download},
         {"minimize_to_tray", minimize_to_tray},
         {"notify_on_complete", notify_on_complete},
+        {"launch_at_startup", launch_at_startup},
+        {"start_minimized", start_minimized},
         {"total_downloads_completed", total_downloads_completed},
         {"total_bytes_downloaded", total_bytes_downloaded},
         {"github_repo", github_repo}

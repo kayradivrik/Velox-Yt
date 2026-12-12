@@ -95,12 +95,17 @@ private:
     float bg_image_opacity_{0.35f};
     float surface_opacity_{0.86f};
     float window_opacity_{1.0f};
+    float ui_scale_{1.0f};
+    bool use_custom_accent_{false};
+    float custom_accent_rgb_[3]{0.863f, 0.149f, 0.149f};
     bool always_on_top_{false};
     int default_threads_{8};
     int max_concurrent_{3};
     int rate_limit_mbps_{0}; // 0 = unlimited
     int collision_policy_idx_{0}; // 0=AutoRename, 1=Overwrite, 2=Skip
     int smart_quality_idx_{0};    // 0=1080p, 1=Best/4K, 2=720p, 3=Audio
+    int preferred_codec_idx_{0};  // 0=Auto, 1=H.264, 2=VP9, 3=AV1
+    int auto_sub_lang_idx_{0};    // 0=None, 1=tr, 2=en, 3=auto
     int default_audio_fmt_idx_{0}; // 0=Original, 1=MP3, 2=FLAC, 3=OPUS
     int filename_template_idx_{0}; // 0={title}, 1={channel} - {title}, 2={title} [{resolution}], 3={channel} - {title} [{resolution}], 4={title} [{id}]
     char proxy_url_buf_[256]{};
@@ -111,6 +116,8 @@ private:
     bool smart_auto_download_{false};
     bool minimize_to_tray_{true};
     bool notify_on_complete_{true};
+    bool launch_at_startup_{false};
+    bool start_minimized_{true};
     int post_queue_action_idx_{0}; // 0=None, 1=PlaySound, 2=SleepPC, 3=ShutdownPC
     std::uint64_t total_downloads_completed_{0};
     std::uint64_t total_bytes_downloaded_{0};
@@ -197,10 +204,14 @@ private:
     void trigger_post_queue_action(core::PostQueueAction action);
     void start_async_update_check();
     void start_async_self_update();
+    void start_async_profiles_refresh();
+    void reset_to_defaults();
     void export_diagnostics_action();
     void rebuild_inspector_options();
     core::QualityPreference current_smart_pref() const;
     [[nodiscard]] std::string current_filename_template() const;
+    [[nodiscard]] std::string current_preferred_codec() const;
+    [[nodiscard]] std::string current_auto_sub_lang() const;
 
     // UI Sections
     void render_side_rail(float width, float height, const std::vector<DownloadJobSnapshot>& jobs);

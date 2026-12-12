@@ -109,7 +109,9 @@ struct MediaInfo {
     std::vector<SubtitleTrack> subtitles;
     std::vector<ChapterMark> chapters;
 
-    [[nodiscard]] Result<SelectedStreams> select_streams(QualityPreference pref) const;
+    [[nodiscard]] Result<SelectedStreams> select_streams(
+        QualityPreference pref,
+        std::string_view preferred_codec = "auto") const;
     [[nodiscard]] std::vector<QualityOption> build_quality_options(
         bool audio_only = false,
         std::string_view container_filter = "auto",
@@ -158,6 +160,9 @@ public:
     [[nodiscard]] static std::vector<YouTubeClientProfile> parse_client_profiles_json(std::string_view json_text);
     [[nodiscard]] static std::optional<std::string> extract_live_client_version(std::string_view html);
     [[nodiscard]] static std::filesystem::path default_profiles_cache_path();
+    [[nodiscard]] static Result<std::size_t> force_refresh_client_profiles(
+        const HttpClient& http,
+        std::stop_token stop = {});
 
     // Obtain a fresh stream URL for an existing download after HTTP 403/410,
     // preferring exact itag / content_length match so byte-offset resume stays byte-accurate.

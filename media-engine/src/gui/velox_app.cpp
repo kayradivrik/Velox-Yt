@@ -74,6 +74,30 @@ std::string to_lower_copy(std::string_view s) {
     return out;
 }
 
+void parse_hex_rgb(std::string_view hex, float out_rgb[3]) {
+    if (hex.size() == 7 && hex[0] == '#') {
+        auto hex_byte = [](char hi, char lo) -> int {
+            auto v = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+                if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+                return 0;
+            };
+            return (v(hi) << 4) | v(lo);
+        };
+        out_rgb[0] = static_cast<float>(hex_byte(hex[1], hex[2])) / 255.0f;
+        out_rgb[1] = static_cast<float>(hex_byte(hex[3], hex[4])) / 255.0f;
+        out_rgb[2] = static_cast<float>(hex_byte(hex[5], hex[6])) / 255.0f;
+    }
+}
+
+std::string format_hex_rgb(const float rgb[3]) {
+    const int r = std::clamp(static_cast<int>(std::round(rgb[0] * 255.0f)), 0, 255);
+    const int g = std::clamp(static_cast<int>(std::round(rgb[1] * 255.0f)), 0, 255);
+    const int b = std::clamp(static_cast<int>(std::round(rgb[2] * 255.0f)), 0, 255);
+    return std::format("#{:02X}{:02X}{:02X}", r, g, b);
+}
+
 } // namespace
 
 VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
@@ -170,8 +194,29 @@ bool VeloxApp::needs_high_fps() const {
 
 void VeloxApp::apply_visual_settings() {
     pal_ = get_palette(theme_);
+    if (use_custom_accent_) {
+        const float r = std::clamp(custom_accent_rgb_[0], 0.0f, 1.0f);
+        const float g = std::clamp(custom_accent_rgb_[1], 0.0f, 1.0f);
+        const float b = std::clamp(custom_accent_rgb_[2], 0.0f, 1.0f);
+        const float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+
+        pal_.accent_bg = ImVec4(r, g, b, 1.0f);
+        pal_.accent_bg_hover = ImVec4(
+            std::min(1.0f, r * 1.12f + 0.04f),
+            std::min(1.0f, g * 1.12f + 0.04f),
+            std::min(1.0f, b * 1.12f + 0.04f),
+            1.0f);
+        pal_.accent_fg = (luma > 0.56f)
+            ? ImVec4(0.035f, 0.035f, 0.043f, 1.0f)
+            : ImVec4(0.992f, 0.992f, 0.996f, 1.0f);
+        pal_.progress_fill = pal_.accent_bg;
+        pal_.sparkline_stroke = ImVec4(r, g, b, 0.95f);
+        pal_.sparkline_fill = ImVec4(r, g, b, 0.16f);
+    }
+
     const float eff_surface_alpha = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
     apply_imgui_theme(pal_, eff_surface_alpha);
+    ImGui::GetIO().FontGlobalScale = std::clamp(ui_scale_, 0.85f, 1.35f);
     platform_.set_titlebar_style(pal_.is_dark, pal_.win32_caption_rgb);
     platform_.set_window_opacity(window_opacity_);
     platform_.set_always_on_top(always_on_top_);
@@ -190,6 +235,10 @@ void VeloxApp::load_persistent_config() {
     else if (c.theme == "crimson") theme_ = ThemeId::Crimson;
     else theme_ = ThemeId::Obsidian;
 
+    use_custom_accent_ = c.use_custom_accent;
+    parse_hex_rgb(c.custom_accent_hex, custom_accent_rgb_);
+    ui_scale_ = std::clamp(c.ui_scale, 0.85f, 1.35f);
+
     bg_image_opacity_ = std::clamp(c.bg_image_opacity, 0.0f, 1.0f);
     surface_opacity_ = std::clamp(c.surface_opacity, 0.45f, 1.0f);
     window_opacity_ = std::clamp(c.window_opacity, 0.50f, 1.0f);
@@ -203,6 +252,16 @@ void VeloxApp::load_persistent_config() {
     else if (c.default_quality == "720p") smart_quality_idx_ = 2;
     else if (c.default_quality == "audio") smart_quality_idx_ = 3;
     else smart_quality_idx_ = 0;
+
+    if (c.preferred_codec == "h264") preferred_codec_idx_ = 1;
+    else if (c.preferred_codec == "vp9") preferred_codec_idx_ = 2;
+    else if (c.preferred_codec == "av1") preferred_codec_idx_ = 3;
+    else preferred_codec_idx_ = 0;
+
+    if (c.auto_subtitle_lang == "tr") auto_sub_lang_idx_ = 1;
+    else if (c.auto_subtitle_lang == "en") auto_sub_lang_idx_ = 2;
+    else if (c.auto_subtitle_lang == "auto") auto_sub_lang_idx_ = 3;
+    else auto_sub_lang_idx_ = 0;
 
     if (c.audio_format == "mp3") default_audio_fmt_idx_ = 1;
     else if (c.audio_format == "flac") default_audio_fmt_idx_ = 2;
@@ -229,6 +288,8 @@ void VeloxApp::load_persistent_config() {
     smart_auto_download_ = c.smart_auto_download;
     minimize_to_tray_ = c.minimize_to_tray;
     notify_on_complete_ = c.notify_on_complete;
+    launch_at_startup_ = c.launch_at_startup || Win32Platform::is_launch_at_startup_enabled();
+    start_minimized_ = c.start_minimized;
     post_queue_action_idx_ = std::clamp(static_cast<int>(c.post_queue_action), 0, 3);
     total_downloads_completed_ = c.total_downloads_completed;
     total_bytes_downloaded_ = c.total_bytes_downloaded;
@@ -255,6 +316,10 @@ void VeloxApp::save_persistent_config() const {
     else if (theme_ == ThemeId::Crimson) c.theme = "crimson";
     else c.theme = "obsidian";
 
+    c.use_custom_accent = use_custom_accent_;
+    c.custom_accent_hex = format_hex_rgb(custom_accent_rgb_);
+    c.ui_scale = std::clamp(ui_scale_, 0.85f, 1.35f);
+
     c.output_dir = output_dir_;
     c.bg_image_path = bg_image_path_;
     c.bg_image_opacity = bg_image_opacity_;
@@ -265,6 +330,8 @@ void VeloxApp::save_persistent_config() const {
     static constexpr const char* kQuals[] = {"1080p", "best", "720p", "audio"};
     static constexpr const char* kAf[] = {"original", "mp3", "flac", "opus"};
     c.default_quality = kQuals[std::clamp(smart_quality_idx_, 0, 3)];
+    c.preferred_codec = current_preferred_codec();
+    c.auto_subtitle_lang = current_auto_sub_lang();
     c.audio_format = kAf[std::clamp(default_audio_fmt_idx_, 0, 3)];
     c.filename_template = current_filename_template();
 
@@ -280,6 +347,8 @@ void VeloxApp::save_persistent_config() const {
     c.smart_auto_download = smart_auto_download_;
     c.minimize_to_tray = minimize_to_tray_;
     c.notify_on_complete = notify_on_complete_;
+    c.launch_at_startup = launch_at_startup_;
+    c.start_minimized = start_minimized_;
     c.post_queue_action = static_cast<core::PostQueueAction>(std::clamp(post_queue_action_idx_, 0, 3));
     c.total_downloads_completed = total_downloads_completed_;
     c.total_bytes_downloaded = total_bytes_downloaded_;
@@ -370,6 +439,16 @@ std::string VeloxApp::current_filename_template() const {
     return kTemplates[std::clamp(filename_template_idx_, 0, 4)];
 }
 
+std::string VeloxApp::current_preferred_codec() const {
+    static constexpr const char* kCodecs[] = {"auto", "h264", "vp9", "av1"};
+    return kCodecs[std::clamp(preferred_codec_idx_, 0, 3)];
+}
+
+std::string VeloxApp::current_auto_sub_lang() const {
+    static constexpr const char* kSubs[] = {"", "tr", "en", "auto"};
+    return kSubs[std::clamp(auto_sub_lang_idx_, 0, 3)];
+}
+
 EnqueueOptions VeloxApp::build_enqueue_options(std::string custom_name,
                                                core::AudioOutputFormat afmt,
                                                std::optional<core::SubtitleTrack> sub) const {
@@ -377,6 +456,8 @@ EnqueueOptions VeloxApp::build_enqueue_options(std::string custom_name,
     opts.output_dir = output_dir_;
     opts.custom_filename = std::move(custom_name);
     opts.filename_template = current_filename_template();
+    opts.preferred_codec = current_preferred_codec();
+    opts.auto_subtitle_lang = current_auto_sub_lang();
     opts.threads = static_cast<std::size_t>(default_threads_);
     opts.audio_format = afmt;
     opts.collision = static_cast<core::FileCollisionPolicy>(std::clamp(collision_policy_idx_, 0, 2));
@@ -686,6 +767,81 @@ void VeloxApp::start_async_self_update() {
         }
         update_busy_.store(false);
     });
+}
+
+void VeloxApp::start_async_profiles_refresh() {
+    if (update_busy_.exchange(true)) return;
+    if (update_thread_ && update_thread_->joinable()) {
+        update_thread_->join();
+    }
+    {
+        std::scoped_lock lock(update_mutex_);
+        update_status_text_ = "...";
+    }
+    update_thread_ = std::make_unique<std::jthread>([this](std::stop_token st) {
+        core::HttpClient h;
+        auto res = core::YouTubeExtractor::force_refresh_client_profiles(h, st);
+        {
+            std::scoped_lock lock(update_mutex_);
+            if (res) {
+                update_status_text_ = std::format("{} ({} clients.json)",
+                                                  core::tr(core::StrKey::ProfilesRefreshed), *res);
+            } else {
+                update_status_text_ = res.error().to_string();
+            }
+        }
+        update_busy_.store(false);
+    });
+}
+
+void VeloxApp::reset_to_defaults() {
+    core::I18n::instance().set_language(core::Language::En);
+    theme_ = ThemeId::Obsidian;
+    use_custom_accent_ = false;
+    custom_accent_rgb_[0] = 0.863f;
+    custom_accent_rgb_[1] = 0.149f;
+    custom_accent_rgb_[2] = 0.149f;
+    ui_scale_ = 1.0f;
+    bg_image_path_.clear();
+    bg_wallpaper_tex_.release();
+    bg_image_opacity_ = 0.35f;
+    surface_opacity_ = 0.86f;
+    window_opacity_ = 1.0f;
+    always_on_top_ = false;
+
+    output_dir_ = Win32Platform::default_downloads_dir();
+    default_threads_ = 8;
+    max_concurrent_ = 3;
+    manager_.set_max_concurrent(3);
+    rate_limit_mbps_ = 0;
+    manager_.set_rate_limit(0);
+    collision_policy_idx_ = 0;
+    smart_quality_idx_ = 0;
+    preferred_codec_idx_ = 0;
+    auto_sub_lang_idx_ = 0;
+    default_audio_fmt_idx_ = 0;
+    filename_template_idx_ = 0;
+    proxy_url_buf_[0] = '\0';
+    manager_.set_proxy_url({});
+    cookie_file_.clear();
+    loaded_cookie_count_ = 0;
+    manager_.set_cookie_file({});
+
+    embed_thumbnail_ = true;
+    embed_chapters_ = true;
+    enable_resume_ = true;
+    clipboard_watch_ = true;
+    smart_auto_download_ = false;
+    minimize_to_tray_ = true;
+    notify_on_complete_ = true;
+    launch_at_startup_ = false;
+    start_minimized_ = true;
+    post_queue_action_idx_ = 0;
+    Win32Platform::set_launch_at_startup(false, true);
+
+    apply_visual_settings();
+    save_persistent_config();
+    diag_status_text_ = core::tr(core::StrKey::DefaultsRestored);
 }
 
 void VeloxApp::export_diagnostics_action() {
@@ -2427,6 +2583,82 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(core::tr(core::StrKey::CustomAccentHeader));
+            ImGui::PopStyleColor();
+            if (draw_pill_toggle("##use_accent", &use_custom_accent_)) {
+                apply_visual_settings();
+                save_persistent_config();
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::TextUnformatted(core::tr(core::StrKey::ToggleCustomAccent));
+            if (use_custom_accent_) {
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                struct Swatch { const char* name; float r, g, b; };
+                static constexpr Swatch kSwatches[] = {
+                    {"Crimson", 0.863f, 0.149f, 0.149f},
+                    {"Emerald", 0.063f, 0.725f, 0.506f},
+                    {"Amber",   0.961f, 0.620f, 0.043f},
+                    {"Cobalt",  0.231f, 0.510f, 0.965f},
+                    {"Violet",  0.545f, 0.361f, 0.965f}
+                };
+                for (int si = 0; si < 5; ++si) {
+                    if (si > 0) ImGui::SameLine(0.0f, 6.0f);
+                    ImGui::PushID(si);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kSwatches[si].r, kSwatches[si].g, kSwatches[si].b, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(kSwatches[si].r, kSwatches[si].g, kSwatches[si].b, 0.85f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(kSwatches[si].r, kSwatches[si].g, kSwatches[si].b, 0.75f));
+                    if (ImGui::Button("##sw", ImVec2(26.0f, 26.0f))) {
+                        custom_accent_rgb_[0] = kSwatches[si].r;
+                        custom_accent_rgb_[1] = kSwatches[si].g;
+                        custom_accent_rgb_[2] = kSwatches[si].b;
+                        apply_visual_settings();
+                        save_persistent_config();
+                    }
+                    ImGui::PopStyleColor(3);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kSwatches[si].name);
+                    ImGui::PopID();
+                }
+                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::SetNextItemWidth(inner_w - 170.0f);
+                if (ImGui::ColorEdit3("##accent_pick", custom_accent_rgb_,
+                                      ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+                    apply_visual_settings();
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::PushFont(fonts_.mono);
+                ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+                const std::string hex_s = format_hex_rgb(custom_accent_rgb_);
+                ImGui::TextUnformatted(hex_s.c_str());
+                ImGui::PopStyleColor();
+                ImGui::PopFont();
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(core::tr(core::StrKey::UiScaleHeader));
+            ImGui::PopStyleColor();
+            static constexpr float kScales[] = {0.90f, 1.00f, 1.15f, 1.25f};
+            static constexpr const char* kScaleLabels[] = {"90%", "100%", "115%", "125%"};
+            for (int si = 0; si < 4; ++si) {
+                if (si > 0) ImGui::SameLine(0.0f, 6.0f);
+                const bool active = std::abs(ui_scale_ - kScales[si]) < 0.02f;
+                if (active ? draw_primary_button(kScaleLabels[si], ImVec2(58.0f, 28.0f))
+                           : draw_ghost_button(kScaleLabels[si], ImVec2(58.0f, 28.0f))) {
+                    ui_scale_ = kScales[si];
+                    apply_visual_settings();
+                    save_persistent_config();
+                }
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::SetNextItemWidth(std::max(120.0f, inner_w - 266.0f));
+            int scale_pct = static_cast<int>(std::round(ui_scale_ * 100.0f));
+            if (ImGui::SliderInt("##ui_scale", &scale_pct, 85, 135, "%d%%")) {
+                ui_scale_ = static_cast<float>(scale_pct) / 100.0f;
+                apply_visual_settings();
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 12.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
             ImGui::TextUnformatted(core::tr(core::StrKey::WallpaperHeader));
             ImGui::PopStyleColor();
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
@@ -2539,6 +2771,36 @@ void VeloxApp::render_settings_modal() {
             const char* def_af[] = {"Original (M4A/Opus)", "MP3 (320 kbps)", "FLAC (Lossless)", "OPUS (192 kbps)"};
             ImGui::SetNextItemWidth(half_w);
             ImGui::Combo("##def_af", &default_audio_fmt_idx_, def_af, 4);
+            ImGui::EndGroup();
+
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            ImGui::BeginGroup();
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(core::tr(core::StrKey::PreferredCodecHeader));
+            ImGui::PopStyleColor();
+            const char* pref_codecs[] = {
+                "Auto (Best Quality)",
+                "H.264 / MP4 (Max Compatibility)",
+                "VP9 (WebM)",
+                "AV1 (Smallest File Size)"
+            };
+            ImGui::SetNextItemWidth(half_w);
+            ImGui::Combo("##pref_codec", &preferred_codec_idx_, pref_codecs, 4);
+            ImGui::EndGroup();
+
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::BeginGroup();
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(core::tr(core::StrKey::AutoSubLangHeader));
+            ImGui::PopStyleColor();
+            const char* sub_langs[] = {
+                core::tr(core::StrKey::SubNone),
+                "Türkçe (tr)",
+                "English (en)",
+                "Auto (First Available)"
+            };
+            ImGui::SetNextItemWidth(half_w);
+            ImGui::Combo("##auto_sub", &auto_sub_lang_idx_, sub_langs, 4);
             ImGui::EndGroup();
 
             ImGui::Dummy(ImVec2(0.0f, 8.0f));
@@ -2661,6 +2923,27 @@ void VeloxApp::render_settings_modal() {
             ImGui::SameLine(0.0f, 10.0f);
             ImGui::TextUnformatted(core::tr(core::StrKey::ToggleNotifyDone));
 
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            if (draw_pill_toggle("##launch_startup", &launch_at_startup_)) {
+                Win32Platform::set_launch_at_startup(launch_at_startup_, start_minimized_);
+                save_persistent_config();
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::TextUnformatted(core::tr(core::StrKey::ToggleLaunchStartup));
+
+            if (launch_at_startup_) {
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 20.0f);
+                if (draw_pill_toggle("##start_min", &start_minimized_)) {
+                    Win32Platform::set_launch_at_startup(launch_at_startup_, start_minimized_);
+                    save_persistent_config();
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+                ImGui::TextUnformatted(core::tr(core::StrKey::ToggleStartMinimized));
+                ImGui::PopStyleColor();
+            }
+
             ImGui::Dummy(ImVec2(0.0f, 14.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
             ImGui::TextUnformatted(core::tr(core::StrKey::NightModeHeader));
@@ -2703,6 +2986,17 @@ void VeloxApp::render_settings_modal() {
                 start_async_update_check();
             }
             if (busy) ImGui::EndDisabled();
+
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            if (busy) ImGui::BeginDisabled();
+            if (draw_ghost_button(core::tr(core::StrKey::BtnRefreshProfiles), ImVec2(154.0f, 30.0f))) {
+                start_async_profiles_refresh();
+            }
+            if (busy) ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, 8.0f);
+            if (draw_ghost_button(core::tr(core::StrKey::BtnResetDefaults), ImVec2(142.0f, 30.0f))) {
+                reset_to_defaults();
+            }
 
             bool can_install = false;
             std::string status_copy;
@@ -3085,6 +3379,12 @@ void VeloxApp::render_command_palette() {
         }});
         all_cmds.push_back({"System", "Export Diagnostics Report", "", "diagnostics crash minidump logs teshis export", [this]() {
             export_diagnostics_action();
+        }});
+        all_cmds.push_back({"System", "Refresh YouTube Profiles (clients.json)", "", "refresh profiles clients youtube tazele", [this]() {
+            start_async_profiles_refresh();
+        }});
+        all_cmds.push_back({"System", "Reset Settings to Factory Defaults", "", "reset defaults factory sifirla", [this]() {
+            reset_to_defaults();
         }});
         all_cmds.push_back({"System", "Open Downloads Folder", "", "folder downloads directory open", [this]() {
             Win32Platform::open_folder(output_dir_);

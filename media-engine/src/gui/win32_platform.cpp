@@ -565,6 +565,53 @@ bool Win32Platform::shutdown_computer() {
     return ExitWindowsEx(EWX_SHUTDOWN | EWX_POWEROFF, SHTDN_REASON_MAJOR_APPLICATION) != FALSE;
 }
 
+bool Win32Platform::set_launch_at_startup(bool enabled, bool start_minimized) {
+    HKEY hKey = nullptr;
+    const LONG open_res = RegOpenKeyExW(
+        HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+        0, KEY_SET_VALUE, &hKey);
+    if (open_res != ERROR_SUCCESS || !hKey) {
+        return false;
+    }
+
+    bool ok = false;
+    if (!enabled) {
+        const LONG del_res = RegDeleteValueW(hKey, L"VELOXStudio");
+        ok = (del_res == ERROR_SUCCESS || del_res == ERROR_FILE_NOT_FOUND);
+    } else {
+        wchar_t exe_buf[MAX_PATH]{};
+        const DWORD len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            std::wstring cmd = L"\"";
+            cmd.append(exe_buf, len);
+            cmd += L"\"";
+            if (start_minimized) {
+                cmd += L" --minimized";
+            }
+            const DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+            ok = (RegSetValueExW(hKey, L"VELOXStudio", 0, REG_SZ,
+                                 reinterpret_cast<const BYTE*>(cmd.c_str()), bytes) == ERROR_SUCCESS);
+        }
+    }
+
+    RegCloseKey(hKey);
+    return ok;
+}
+
+bool Win32Platform::is_launch_at_startup_enabled() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS || !hKey) {
+        return false;
+    }
+    DWORD type = 0;
+    const bool exists = (RegQueryValueExW(hKey, L"VELOXStudio", nullptr, &type, nullptr, nullptr) == ERROR_SUCCESS);
+    RegCloseKey(hKey);
+    return exists;
+}
+
 std::filesystem::path Win32Platform::default_downloads_dir() {
     PWSTR path = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &path)) && path) {

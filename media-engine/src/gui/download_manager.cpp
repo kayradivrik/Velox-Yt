@@ -194,6 +194,8 @@ void DownloadManager::save_queue(const std::filesystem::path& path) const {
                 {"output_dir", j->opts.output_dir.string()},
                 {"custom_filename", j->opts.custom_filename},
                 {"filename_template", j->opts.filename_template},
+                {"preferred_codec", j->opts.preferred_codec},
+                {"auto_subtitle_lang", j->opts.auto_subtitle_lang},
                 {"threads", j->opts.threads},
                 {"quick_pref", static_cast<int>(j->quick_pref)},
                 {"audio_format", static_cast<int>(j->opts.audio_format)},
@@ -267,6 +269,8 @@ void DownloadManager::load_queue(const std::filesystem::path& path) {
         job->opts.output_dir = std::filesystem::path(item.value("output_dir", ""));
         job->opts.custom_filename = item.value("custom_filename", "");
         job->opts.filename_template = item.value("filename_template", "{title}");
+        job->opts.preferred_codec = item.value("preferred_codec", "auto");
+        job->opts.auto_subtitle_lang = item.value("auto_subtitle_lang", "");
         job->opts.threads = std::clamp<std::size_t>(item.value("threads", static_cast<std::size_t>(8)), 1, 64);
         job->quick_pref = static_cast<core::QualityPreference>(item.value("quick_pref", 0));
         job->opts.audio_format = static_cast<core::AudioOutputFormat>(item.value("audio_format", 0));
@@ -546,10 +550,27 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             return;
         }
 
-        auto sel = extracted->select_streams(job->quick_pref);
+        auto sel = extracted->select_streams(job->quick_pref, job->opts.preferred_codec);
         if (!sel) {
             set_failed(sel.error().to_string());
             return;
+        }
+
+        // Auto-select subtitle track if user configured a default subtitle language in Settings
+        if (!job->opts.subtitle_track.has_value() &&
+            !job->opts.auto_subtitle_lang.empty() &&
+            !extracted->subtitles.empty()) {
+            const core::SubtitleTrack* chosen = nullptr;
+            for (const auto& st : extracted->subtitles) {
+                if (job->opts.auto_subtitle_lang == "auto" ||
+                    st.lang_code.starts_with(job->opts.auto_subtitle_lang)) {
+                    chosen = &st;
+                    if (!st.is_auto_generated) break;
+                }
+            }
+            if (chosen) {
+                job->opts.subtitle_track = *chosen;
+            }
         }
 
         auto thumb = fetch_thumbnail(extracted->thumbnail_url, stop);

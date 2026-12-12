@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.1.0-dc2626?style=flat-square" alt="Release v2.1.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.2.0-dc2626?style=flat-square" alt="Release v2.2.0" /></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-18181b?style=flat-square" alt="C++20" />
   <img src="https://img.shields.io/badge/UI-DirectX%2011%20%2B%20ImGui-18181b?style=flat-square" alt="DirectX 11 + ImGui" />
   <img src="https://img.shields.io/badge/tests-2%2C444%20assertions-16a34a?style=flat-square" alt="Tests Passing" />
@@ -39,7 +39,7 @@
 
 ---
 
-## Key Highlights (v2.1.0)
+## Key Highlights (v2.2.0)
 
 - **3-Layer Evergreen Self-Healing YouTube Engine:** Designed for multi-year longevity without recompilation — combines a remote hot-patchable [`clients.json`](clients.json) profile catalog (24h local cache + automatic emergency refresh on total failure), live `INNERTUBE_CLIENT_VERSION` auto-discovery directly from YouTube (`TVHTML5` + Watch Page `QuickJS-ng` `base.js`), and automatic `.m3u8` HLS zero-fail fallback.
 
@@ -54,7 +54,7 @@
 - **Lossless Remuxing & Rich Metadata:** Lossless 4K/1080p MP4/MKV/WebM remuxing with `+faststart`, embedded cover art (`attached_pic`), chapter markers, WebVTT/SRT subtitles, and native MP3 320 kbps / FLAC / Opus transcoding — with full UTF-8/Unicode Windows filename support.
 - **VELOX Studio Desktop (`velox_gui.exe`):**
   - **Architectural Studio Workspace:** Slim left vector icon rail (`Queue`, `Batch`, `Stats`, `Theme`, `Settings`), drag-and-drop hero canvas, live per-chunk segment bar, and dedicated **Studio Telemetry & Lifetime Stats** dashboard.
-  - **4 Signature Themes:** *Obsidian* (Dark), *Alabaster* (Light), *Graphite* (Warm Dark), and *Crimson* (Red Noir), plus custom wallpaper & 3-layer glass/window opacity and *Always on Top*.
+  - **4 Signature Themes + Custom Accent Color & Live UI Scale (85%–135%):** *Obsidian*, *Alabaster*, *Graphite*, and *Crimson* (Red Noir), custom RGB accent picker with automatic WCAG contrast, custom wallpaper & 3-layer glass/window opacity, *Always on Top*, and silent **Launch at Windows Startup** (`--minimized`).
   - **In-App SHA-256 Verified Self-Updater:** Checks GitHub Releases asynchronously, downloads the installer, verifies its SHA-256 digest against `SHA256SUMS.txt` using a built-in FIPS 180-4 implementation, and launches setup in one click.
   - **Crash Minidump & Diagnostics Export:** Automatic Windows `MiniDumpWriteDump` unhandled exception capture (`%APPDATA%\VELOX\crashes\`) and 1-click diagnostic report bundle export.
   - **Raycast / Linear-Style Command Palette (`Ctrl+K`)**, **Batch Link Import (`Ctrl+B` / `.txt` drop)**, and **Night Mode** (Play Sound / Sleep PC / Shut Down PC with a cancelable 15s countdown).
@@ -108,7 +108,7 @@ velox --check-update
 ## Packaging a Windows Release
 
 ```powershell
-.\media-engine\scripts\package_release.ps1 -Version "2.1.0"
+.\media-engine\scripts\package_release.ps1 -Version "2.2.0"
 ```
 
 Produces `media-engine/dist/VELOX-v2.0.0-win64-portable.zip`, `media-engine/dist/SHA256SUMS.txt`, and `media-engine/dist/VELOX-Setup-v2.0.0-win64.exe` (via Inno Setup 6).
