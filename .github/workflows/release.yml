@@ -39,12 +39,23 @@ jobs:
       - name: Build velox.exe, velox_gui.exe, and velox_tests.exe
         shell: msys2 {0}
         run: |
-          cmake --build media-engine/build --target media_engine velox_gui velox_tests --parallel
+          cmake --build media-engine/build --target media_engine velox_gui velox_tests -j 4
 
       - name: Run Catch2 + CTest automated test suite
         shell: msys2 {0}
         run: |
+          export PATH="$PWD/media-engine/build:$PATH"
           ctest --test-dir media-engine/build --output-on-failure
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $found = (Get-Command iscc.exe -ErrorAction SilentlyContinue) -or
+                   (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -or
+                   (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
 
       - name: Package Portable ZIP & Inno Setup Installer
         shell: pwsh
@@ -52,13 +63,14 @@ jobs:
           WIN_SIGN_CERT_PFX_B64: ${{ secrets.WIN_SIGN_CERT_PFX_B64 }}
           WIN_SIGN_CERT_PASSWORD: ${{ secrets.WIN_SIGN_CERT_PASSWORD }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $Matches[1] } else { "1.0.0" }
-          $pfxPath = ""
-          if ($env:WIN_SIGN_CERT_PFX_B64) {
+          $tag = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $Matches[1] } else { "2.0.0" }
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_CERT_PFX_B64)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "velox_codesign.pfx"
             [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WIN_SIGN_CERT_PFX_B64))
+            .\media-engine\scripts\package_release.ps1 -Version $tag -PfxPath $pfxPath -PfxPassword "$($env:WIN_SIGN_CERT_PASSWORD)"
+          } else {
+            .\media-engine\scripts\package_release.ps1 -Version $tag
           }
-          .\media-engine\scripts\package_release.ps1 -Version $tag -PfxPath $pfxPath -PfxPassword $env:WIN_SIGN_CERT_PASSWORD
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -89,7 +101,7 @@ jobs:
           cmake -S media-engine -B media-engine/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DVELOX_BUILD_TESTS=ON
-          cmake --build media-engine/build --target media_engine velox_tests --parallel
+          cmake --build media-engine/build --target media_engine velox_tests -j 4
 
       - name: Run CTest Suite
         run: |
@@ -98,11 +110,11 @@ jobs:
       - name: Package Linux Tarball
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          if [[ "$TAG" == "$GITHUB_REF_NAME" ]]; then TAG="1.0.0"; fi
+          if [[ "$TAG" == "$GITHUB_REF_NAME" ]]; then TAG="2.0.0"; fi
           mkdir -p media-engine/dist
           tar -czf "media-engine/dist/VELOX-v${TAG}-linux-x64.tar.gz" \
             -C media-engine/build velox \
-            -C .. README.md
+            -C ../.. README.md LICENSE THIRD_PARTY_LICENSES.md
           (cd media-engine/dist && sha256sum "VELOX-v${TAG}-linux-x64.tar.gz" > SHA256SUMS-linux.txt)
 
       - name: Upload Linux artifacts

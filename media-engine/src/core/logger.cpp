@@ -1,9 +1,15 @@
 #include "core/logger.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <dbghelp.h>
+#endif
+
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
+#include <sstream>
 
 namespace media::core {
 
@@ -60,6 +66,116 @@ std::filesystem::path Logger::default_log_path() {
     }
 #endif
     return std::filesystem::current_path() / "velox.log";
+}
+
+std::filesystem::path Logger::crashes_dir() {
+    return default_log_path().parent_path().parent_path() / "crashes";
+}
+
+#ifdef _WIN32
+namespace {
+
+LONG WINAPI velox_unhandled_exception_filter(EXCEPTION_POINTERS* ep) {
+    std::error_code ec;
+    const auto dir = Logger::crashes_dir();
+    std::filesystem::create_directories(dir, ec);
+
+    const std::time_t tt = std::time(nullptr);
+    std::tm tm_buf{};
+    localtime_s(&tm_buf, &tt);
+    const std::string fname = std::format(
+        "velox_crash_{:04}{:02}{:02}_{:02}{:02}{:02}.dmp",
+        tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
+        tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
+    const auto dmp_path = dir / fname;
+
+    HANDLE hFile = CreateFileW(dmp_path.c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION mei{};
+        mei.ThreadId = GetCurrentThreadId();
+        mei.ExceptionPointers = ep;
+        mei.ClientPointers = FALSE;
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), hFile,
+                          MiniDumpWithThreadInfo, ep ? &mei : nullptr, nullptr, nullptr);
+        CloseHandle(hFile);
+    }
+
+    Logger::instance().error("Crash", "Unhandled exception captured — minidump written to {}",
+                             dmp_path.string());
+    Logger::instance().flush();
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+} // namespace
+#endif
+
+void Logger::install_crash_handler() {
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(velox_unhandled_exception_filter);
+#endif
+}
+
+std::filesystem::path Logger::export_diagnostics_report(const std::filesystem::path& output_dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(output_dir, ec);
+
+    const std::time_t tt = std::time(nullptr);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &tt);
+#else
+    localtime_r(&tt, &tm_buf);
+#endif
+    const auto report_path = output_dir / std::format(
+        "velox_diagnostics_{:04}{:02}{:02}_{:02}{:02}{:02}.txt",
+        tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
+        tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
+
+    Logger::instance().flush();
+    std::ofstream out(report_path, std::ios::binary | std::ios::trunc);
+    if (!out) return {};
+
+    out << "=== VELOX Media Engine Diagnostics Report ===\n";
+    out << "Timestamp: " << format_timestamp() << "\n";
+#ifdef _WIN32
+    out << "Platform : Windows x64 (DirectX 11 + Schannel TLS 1.3)\n";
+#else
+    out << "Platform : Linux/POSIX\n";
+#endif
+
+    // Crash dump inventory
+    out << "\n--- Crash Dumps (" << crashes_dir().string() << ") ---\n";
+    if (std::filesystem::exists(crashes_dir(), ec)) {
+        std::size_t count = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(crashes_dir(), ec)) {
+            if (entry.is_regular_file()) {
+                out << "  " << entry.path().filename().string()
+                    << " (" << entry.file_size(ec) << " bytes)\n";
+                ++count;
+            }
+        }
+        if (count == 0) out << "  None\n";
+    } else {
+        out << "  None\n";
+    }
+
+    // Tail of rotating log file (up to last 64 KiB)
+    const auto log_p = default_log_path();
+    out << "\n--- Recent Log (" << log_p.string() << ") ---\n";
+    if (std::ifstream in(log_p, std::ios::binary | std::ios::ate); in) {
+        const auto sz = in.tellg();
+        const std::streamoff tail = std::min<std::streamoff>(sz, 65536);
+        in.seekg(sz - tail);
+        std::string buf(static_cast<std::size_t>(tail), '\0');
+        in.read(buf.data(), tail);
+        out << buf << "\n";
+    } else {
+        out << "  (No log file yet)\n";
+    }
+
+    out.flush();
+    return report_path;
 }
 
 void Logger::configure(const LoggerConfig& cfg) {

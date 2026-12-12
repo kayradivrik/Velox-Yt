@@ -72,6 +72,11 @@ public:
     }
 
     [[nodiscard]] static std::filesystem::path default_log_path();
+    [[nodiscard]] static std::filesystem::path crashes_dir();
+    static void install_crash_handler();
+    // Exports redacted config + recent rotating logs + crash dump summary for production support
+    [[nodiscard]] static std::filesystem::path export_diagnostics_report(
+        const std::filesystem::path& output_dir);
 
 private:
     Logger() = default;

@@ -103,6 +103,8 @@ struct MediaInfo {
     std::string source_url;
     std::string extractor_name;
     std::uint64_t duration_seconds{0};
+    std::string hls_manifest_url;
+    std::optional<std::string> hls_user_agent;
     std::vector<MediaFormat> formats;
     std::vector<SubtitleTrack> subtitles;
     std::vector<ChapterMark> chapters;
@@ -200,6 +202,11 @@ private:
 [[nodiscard]] std::vector<ChapterMark> parse_chapters_from_description(std::string_view description,
                                                                        std::uint64_t duration_seconds);
 [[nodiscard]] std::string sanitize_filename(std::string_view raw);
+[[nodiscard]] std::string format_filename_template(std::string_view tmpl,
+                                                   std::string_view title,
+                                                   std::string_view channel,
+                                                   std::string_view resolution,
+                                                   std::string_view video_id);
 [[nodiscard]] std::filesystem::path utf8_to_path(std::string_view utf8);
 [[nodiscard]] std::string path_to_utf8(const std::filesystem::path& p);
 

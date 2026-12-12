@@ -92,6 +92,10 @@ VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
 }
 
 VeloxApp::~VeloxApp() {
+    if (update_thread_ && update_thread_->joinable()) {
+        update_thread_->request_stop();
+        update_thread_->join();
+    }
     save_persistent_config();
     bg_wallpaper_tex_.release();
     inspected_thumb_tex_.release();
@@ -159,7 +163,8 @@ void VeloxApp::prune_stale_job_textures(const std::vector<DownloadJobSnapshot>& 
 }
 
 bool VeloxApp::needs_high_fps() const {
-    return manager_.has_active_work() || show_inspector_modal_ || show_settings_modal_ ||
+    return manager_.has_active_work() || update_busy_.load() ||
+           show_inspector_modal_ || show_settings_modal_ ||
            show_batch_modal_ || show_cmd_palette_ || show_power_countdown_;
 }
 
@@ -203,6 +208,12 @@ void VeloxApp::load_persistent_config() {
     else if (c.audio_format == "flac") default_audio_fmt_idx_ = 2;
     else if (c.audio_format == "opus") default_audio_fmt_idx_ = 3;
     else default_audio_fmt_idx_ = 0;
+
+    if (c.filename_template == "{channel} - {title}") filename_template_idx_ = 1;
+    else if (c.filename_template == "{title} [{resolution}]") filename_template_idx_ = 2;
+    else if (c.filename_template == "{channel} - {title} [{resolution}]") filename_template_idx_ = 3;
+    else if (c.filename_template == "{title} [{id}]") filename_template_idx_ = 4;
+    else filename_template_idx_ = 0;
 
     default_threads_ = static_cast<int>(std::clamp<std::size_t>(c.threads, 1, 16));
     max_concurrent_ = static_cast<int>(std::clamp<std::size_t>(c.max_concurrent_downloads, 1, 6));
@@ -255,6 +266,7 @@ void VeloxApp::save_persistent_config() const {
     static constexpr const char* kAf[] = {"original", "mp3", "flac", "opus"};
     c.default_quality = kQuals[std::clamp(smart_quality_idx_, 0, 3)];
     c.audio_format = kAf[std::clamp(default_audio_fmt_idx_, 0, 3)];
+    c.filename_template = current_filename_template();
 
     c.threads = static_cast<std::size_t>(default_threads_);
     c.max_concurrent_downloads = static_cast<std::size_t>(max_concurrent_);
@@ -347,12 +359,24 @@ core::QualityPreference VeloxApp::current_smart_pref() const {
     }
 }
 
+std::string VeloxApp::current_filename_template() const {
+    static constexpr const char* kTemplates[] = {
+        "{title}",
+        "{channel} - {title}",
+        "{title} [{resolution}]",
+        "{channel} - {title} [{resolution}]",
+        "{title} [{id}]"
+    };
+    return kTemplates[std::clamp(filename_template_idx_, 0, 4)];
+}
+
 EnqueueOptions VeloxApp::build_enqueue_options(std::string custom_name,
                                                core::AudioOutputFormat afmt,
                                                std::optional<core::SubtitleTrack> sub) const {
     EnqueueOptions opts;
     opts.output_dir = output_dir_;
     opts.custom_filename = std::move(custom_name);
+    opts.filename_template = current_filename_template();
     opts.threads = static_cast<std::size_t>(default_threads_);
     opts.audio_format = afmt;
     opts.collision = static_cast<core::FileCollisionPolicy>(std::clamp(collision_policy_idx_, 0, 2));
@@ -554,6 +578,126 @@ void VeloxApp::draw_velox_mark(ImDrawList* dl, ImVec2 pos, float size) const {
         bg);
 }
 
+void VeloxApp::draw_rail_icon(ImDrawList* dl, ImVec2 c, int kind, ImU32 col) const {
+    const float t = 1.65f;
+    if (kind == 0) {
+        // Queue / Download Tray icon
+        dl->AddLine(ImVec2(c.x, c.y - 7.0f), ImVec2(c.x, c.y + 3.0f), col, t);
+        dl->AddLine(ImVec2(c.x - 4.0f, c.y - 1.0f), ImVec2(c.x, c.y + 3.5f), col, t);
+        dl->AddLine(ImVec2(c.x + 4.0f, c.y - 1.0f), ImVec2(c.x, c.y + 3.5f), col, t);
+        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 4.0f), ImVec2(c.x - 7.0f, c.y + 7.0f), col, t);
+        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 7.0f), ImVec2(c.x + 7.0f, c.y + 7.0f), col, t);
+        dl->AddLine(ImVec2(c.x + 7.0f, c.y + 7.0f), ImVec2(c.x + 7.0f, c.y + 4.0f), col, t);
+    } else if (kind == 1) {
+        // Batch / Stacked List icon
+        for (int i = -1; i <= 1; ++i) {
+            const float y = c.y + static_cast<float>(i) * 5.0f;
+            dl->AddCircleFilled(ImVec2(c.x - 6.0f, y), 1.3f, col, 8);
+            dl->AddLine(ImVec2(c.x - 2.0f, y), ImVec2(c.x + 7.0f, y), col, t);
+        }
+    } else if (kind == 2) {
+        // Stats / Pulse Bar Chart icon
+        dl->AddRectFilled(ImVec2(c.x - 7.0f, c.y + 1.0f), ImVec2(c.x - 4.0f, c.y + 7.0f), col, 1.0f);
+        dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y - 6.0f), ImVec2(c.x + 1.5f, c.y + 7.0f), col, 1.0f);
+        dl->AddRectFilled(ImVec2(c.x + 4.0f, c.y - 2.0f), ImVec2(c.x + 7.0f, c.y + 7.0f), col, 1.0f);
+    } else if (kind == 3) {
+        // Settings / Architectural Sliders icon
+        const float ys[3] = {c.y - 5.0f, c.y, c.y + 5.0f};
+        const float ks[3] = {c.x - 2.5f, c.x + 3.0f, c.x - 1.0f};
+        for (int i = 0; i < 3; ++i) {
+            dl->AddLine(ImVec2(c.x - 7.0f, ys[i]), ImVec2(c.x + 7.0f, ys[i]), col, 1.4f);
+            dl->AddCircleFilled(ImVec2(ks[i], ys[i]), 2.4f, col, 12);
+        }
+    }
+}
+
+void VeloxApp::start_async_update_check() {
+    if (update_busy_.exchange(true)) return;
+    if (update_thread_ && update_thread_->joinable()) {
+        update_thread_->join();
+    }
+    {
+        std::scoped_lock lock(update_mutex_);
+        update_status_text_ = "...";
+    }
+    const std::string repo = github_repo_;
+    update_thread_ = std::make_unique<std::jthread>([this, repo](std::stop_token st) {
+        core::HttpClient upd_http;
+        core::UpdateChecker checker(upd_http);
+        auto up = checker.check_github_release(repo, core::kVeloxVersion, st);
+        {
+            std::scoped_lock lock(update_mutex_);
+            if (!up) {
+                update_status_text_ = core::tr(core::StrKey::UpdateUnavailable);
+                update_release_url_.clear();
+                latest_update_ = {};
+            } else if (up->update_available) {
+                latest_update_ = *up;
+                update_status_text_ = std::format("{}: v{}", core::tr(core::StrKey::UpdateAvailable), up->latest_version);
+                update_release_url_ = up->release_url;
+            } else {
+                latest_update_ = *up;
+                update_status_text_ = std::format("v{} — {}", core::kVeloxVersion, core::tr(core::StrKey::UpdateUpToDate));
+                update_release_url_.clear();
+            }
+        }
+        update_busy_.store(false);
+    });
+}
+
+void VeloxApp::start_async_self_update() {
+    core::UpdateCheckResult target;
+    {
+        std::scoped_lock lock(update_mutex_);
+        target = latest_update_;
+    }
+    if (!target.update_available || target.asset_download_url.empty()) return;
+    if (update_busy_.exchange(true)) return;
+    if (update_thread_ && update_thread_->joinable()) {
+        update_thread_->join();
+    }
+    update_progress_.store(0.0f);
+    {
+        std::scoped_lock lock(update_mutex_);
+        update_status_text_ = core::tr(core::StrKey::UpdateDownloading);
+    }
+    update_thread_ = std::make_unique<std::jthread>([this, target](std::stop_token st) {
+        core::HttpClient upd_http;
+        core::UpdateChecker checker(upd_http);
+        const auto dest_dir = std::filesystem::temp_directory_path() / "VELOX_Update";
+        auto res = checker.download_and_verify_update(
+            target, dest_dir,
+            [this](std::uint64_t done, std::uint64_t total) {
+                if (total > 0) {
+                    update_progress_.store(std::clamp(
+                        static_cast<float>(static_cast<double>(done) / static_cast<double>(total)),
+                        0.0f, 1.0f));
+                }
+            },
+            st);
+        {
+            std::scoped_lock lock(update_mutex_);
+            if (!res) {
+                update_status_text_ = res.error().to_string();
+            } else {
+                update_status_text_ = core::tr(core::StrKey::UpdateVerified);
+                pending_installer_to_launch_ = *res;
+            }
+        }
+        update_busy_.store(false);
+    });
+}
+
+void VeloxApp::export_diagnostics_action() {
+    auto res = core::Logger::export_diagnostics_report(output_dir_);
+    if (!res.empty()) {
+        diag_status_text_ = std::format("Exported: {}", res.filename().string());
+        Win32Platform::reveal_in_explorer(res);
+    } else {
+        diag_status_text_ = "Failed to export diagnostics report";
+    }
+}
+
 bool VeloxApp::draw_pill_toggle(const char* id, bool* v) const {
     const float height = 22.0f;
     const float width = 40.0f;
@@ -740,7 +884,22 @@ void VeloxApp::render() {
         }
     }
 
-    // Full-viewport architectural root window
+    // Launch verified self-update installer on main UI thread if ready
+    {
+        std::filesystem::path to_launch;
+        {
+            std::scoped_lock lock(update_mutex_);
+            if (!pending_installer_to_launch_.empty()) {
+                to_launch = std::move(pending_installer_to_launch_);
+                pending_installer_to_launch_.clear();
+            }
+        }
+        if (!to_launch.empty()) {
+            Win32Platform::open_file(to_launch);
+        }
+    }
+
+    // Full-viewport architectural root window (zero padding & zero item spacing -> zero bottom-bar clipping!)
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -748,8 +907,11 @@ void VeloxApp::render() {
     constexpr ImGuiWindowFlags kRootFlags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoBringToFrontOnFocus;
+        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##velox_root", nullptr, kRootFlags);
 
@@ -758,19 +920,49 @@ void VeloxApp::render() {
 
     const float W = vp->Size.x;
     const float H = vp->Size.y;
-    const float top_h = 66.0f;
-    const float filter_h = 44.0f;
-    const float banner_h = show_clipboard_banner_ ? 50.0f : 0.0f;
-    const float dock_h = 58.0f;
-    const float queue_h = std::max(120.0f, H - top_h - filter_h - banner_h - dock_h);
+    const float rail_w = 64.0f;
+    const float main_w = std::max(320.0f, W - rail_w);
 
-    render_top_bar(W);
-    render_filter_strip(W, jobs);
-    if (show_clipboard_banner_) {
-        render_clipboard_banner(W);
+    // 1. Left Studio Architectural Icon Rail
+    render_side_rail(rail_w, H, jobs);
+
+    // 2. Main Studio Column (exact height sum == H to 0.0px precision)
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+    ImGui::BeginChild("##studio_main", ImVec2(main_w, H), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    const float top_h = 64.0f;
+    const float dock_h = 52.0f;
+
+    render_top_bar(main_w);
+
+    if (active_page_ == StudioPage::Queue) {
+        const float filter_h = 44.0f;
+        const float banner_h = show_clipboard_banner_ ? 50.0f : 0.0f;
+        const float queue_h = std::max(100.0f, H - top_h - filter_h - banner_h - dock_h);
+
+        render_filter_strip(main_w, jobs);
+        if (show_clipboard_banner_) {
+            render_clipboard_banner(main_w);
+        }
+        render_queue_area(main_w, queue_h, jobs);
+    } else {
+        const float stats_h = std::max(100.0f, H - top_h - dock_h);
+        render_stats_view(main_w, stats_h);
     }
-    render_queue_area(W, queue_h, jobs);
-    render_telemetry_dock(W);
+
+    render_telemetry_dock(main_w);
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    // Restore normal modal spacing before rendering popups
+    ImGui::PopStyleVar(2);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 8.0f));
 
     if (show_inspector_modal_) {
         render_inspector_modal();
@@ -788,12 +980,139 @@ void VeloxApp::render() {
         render_power_countdown_modal();
     }
 
+    ImGui::PopStyleVar();
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
 // ============================================================================
-// Top Command Bar
+// Left Architectural Icon Rail (VELOX Studio v2.0)
+// ============================================================================
+
+void VeloxApp::render_side_rail(float width,
+                                float height,
+                                const std::vector<DownloadJobSnapshot>& jobs) {
+    const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                          ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+    ImGui::BeginChild("##side_rail", ImVec2(width, height), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+
+    // Top VELOX geometric prism mark
+    draw_velox_mark(dl, ImVec2(wp.x + 15.0f, wp.y + 15.0f), 34.0f);
+
+    // Subtle hairline separator under brand mark
+    dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + 63.0f), ImVec2(wp.x + width - 14.0f, wp.y + 63.0f),
+                to_u32(pal_.border), 1.0f);
+
+    std::size_t active_jobs = 0;
+    for (const auto& j : jobs) {
+        if (j.state == JobState::DownloadingVideo || j.state == JobState::DownloadingAudio ||
+            j.state == JobState::Extracting || j.state == JobState::Muxing ||
+            j.state == JobState::Transcoding || j.state == JobState::Queued) {
+            ++active_jobs;
+        }
+    }
+
+    auto rail_item = [&](const char* id, int icon_kind, const char* tooltip,
+                         float y, bool active, std::size_t badge_count = 0) -> bool {
+        const float btn_s = 44.0f;
+        const float bx = (width - btn_s) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(bx, y));
+        ImGui::InvisibleButton(id, ImVec2(btn_s, btn_s));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool clicked = ImGui::IsItemClicked();
+
+        const ImVec2 p0(wp.x + bx, wp.y + y);
+        const ImVec2 p1(p0.x + btn_s, p0.y + btn_s);
+        if (active) {
+            dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface_hover), 10.0f);
+            dl->AddRectFilled(ImVec2(wp.x, p0.y + 10.0f), ImVec2(wp.x + 3.0f, p1.y - 10.0f),
+                              to_u32(pal_.accent_bg), 2.0f);
+        } else if (hovered) {
+            dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 10.0f);
+        }
+
+        const ImU32 icon_col = active
+            ? to_u32(pal_.accent_bg)
+            : to_u32(hovered ? pal_.text_primary : pal_.text_muted);
+        draw_rail_icon(dl, ImVec2(p0.x + btn_s * 0.5f, p0.y + btn_s * 0.5f), icon_kind, icon_col);
+
+        if (badge_count > 0) {
+            const std::string btxt = badge_count > 9 ? "9+" : std::to_string(badge_count);
+            ImGui::PushFont(fonts_.mono);
+            const ImVec2 bsz = ImGui::CalcTextSize(btxt.c_str());
+            const ImVec2 c(p1.x - 6.0f, p0.y + 7.0f);
+            dl->AddCircleFilled(c, 8.5f, to_u32(pal_.accent_bg), 16);
+            dl->AddText(ImVec2(c.x - bsz.x * 0.5f, c.y - bsz.y * 0.5f),
+                        to_u32(pal_.accent_fg), btxt.c_str());
+            ImGui::PopFont();
+        }
+
+        if (hovered && tooltip) {
+            ImGui::SetTooltip("%s", tooltip);
+        }
+        return clicked;
+    };
+
+    if (rail_item("##rail_queue", 0, core::tr(core::StrKey::NavQueue), 78.0f,
+                  active_page_ == StudioPage::Queue, active_jobs)) {
+        active_page_ = StudioPage::Queue;
+    }
+    if (rail_item("##rail_batch", 1, core::tr(core::StrKey::BatchTitle), 132.0f,
+                  show_batch_modal_)) {
+        open_batch_modal();
+    }
+    if (rail_item("##rail_stats", 2, core::tr(core::StrKey::NavStats), 186.0f,
+                  active_page_ == StudioPage::Stats)) {
+        active_page_ = StudioPage::Stats;
+    }
+
+    // Bottom cluster: Theme Swatch Cycler + Settings
+    const float theme_y = std::max(260.0f, height - 118.0f);
+    {
+        const float btn_s = 40.0f;
+        const float bx = (width - btn_s) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(bx, theme_y));
+        ImGui::InvisibleButton("##rail_theme", ImVec2(btn_s, btn_s));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            const int next = (static_cast<int>(theme_) + 1) % 4;
+            set_theme(static_cast<ThemeId>(next));
+            save_persistent_config();
+        }
+        const ImVec2 p0(wp.x + bx, wp.y + theme_y);
+        const ImVec2 p1(p0.x + btn_s, p0.y + btn_s);
+        if (hovered) dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 10.0f);
+        const ImVec2 cc(p0.x + btn_s * 0.5f, p0.y + btn_s * 0.5f);
+        dl->AddCircleFilled(cc, 7.5f, to_u32(pal_.accent_bg), 20);
+        dl->AddCircle(cc, 10.5f, to_u32(hovered ? pal_.text_primary : pal_.border_strong), 24, 1.2f);
+        if (hovered) {
+            ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
+        }
+    }
+
+    if (rail_item("##rail_settings", 3, core::tr(core::StrKey::NavSettings),
+                  std::max(308.0f, height - 66.0f), show_settings_modal_)) {
+        show_settings_modal_ = true;
+    }
+
+    // Right architectural hairline divider
+    dl->AddLine(ImVec2(wp.x + width - 1.0f, wp.y), ImVec2(wp.x + width - 1.0f, wp.y + height),
+                to_u32(pal_.border), 1.0f);
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+}
+
+// ============================================================================
+// Top Studio Omnibar (64px)
 // ============================================================================
 
 void VeloxApp::render_top_bar(float width) {
@@ -802,21 +1121,31 @@ void VeloxApp::render_top_bar(float width) {
                           ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::BeginChild("##top_bar", ImVec2(width, 66.0f), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##top_bar", ImVec2(width, 64.0f), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
 
-    // Brand emblem + wordmark
-    draw_velox_mark(dl, ImVec2(wp.x + 20.0f, wp.y + 18.0f), 30.0f);
-    ImGui::SetCursorPos(ImVec2(58.0f, 22.0f));
+    // Studio Wordmark + version chip
+    ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
     ImGui::PushFont(fonts_.title);
     ImGui::TextUnformatted("VELOX");
     ImGui::PopFont();
 
+    ImGui::PushFont(fonts_.mono);
+    const std::string ver_tag = std::format("v{}", core::kVeloxVersion);
+    const ImVec2 vsz = ImGui::CalcTextSize(ver_tag.c_str());
+    const ImVec2 vp0(wp.x + 92.0f, wp.y + 22.0f);
+    const ImVec2 vp1(vp0.x + vsz.x + 12.0f, vp0.y + 20.0f);
+    dl->AddRectFilled(vp0, vp1, to_u32(pal_.badge_bg), 5.0f);
+    dl->AddText(ImVec2(vp0.x + 6.0f, vp0.y + 3.0f), to_u32(pal_.badge_fg), ver_tag.c_str());
+    ImGui::PopFont();
+
     // Primary Paste Link CTA
-    ImGui::SetCursorPos(ImVec2(140.0f, 15.0f));
-    if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(124.0f, 36.0f))) {
+    const float paste_x = 158.0f;
+    ImGui::SetCursorPos(ImVec2(paste_x, 14.0f));
+    if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(128.0f, 36.0f))) {
         if (std::strlen(quick_url_buf_) > 0) {
             auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
             if (urls.size() >= 2) {
@@ -836,63 +1165,56 @@ void VeloxApp::render_top_bar(float width) {
         }
     }
 
-    // Batch Import button (Ctrl+B / multi-URL / .txt drop)
-    ImGui::SetCursorPos(ImVec2(272.0f, 15.0f));
-    if (draw_ghost_button("Batch", ImVec2(72.0f, 36.0f))) {
-        open_batch_modal();
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Batch Link Import (Ctrl+B) — paste 20-50 links or drop a .txt file");
-    }
-
-    // Inline Quick URL input
-    const float right_cluster_w = 355.0f;
-    const float input_x = 354.0f;
+    // Wide Inline URL Omnibar
+    const float right_cluster_w = 216.0f;
+    const float input_x = paste_x + 138.0f;
     const float input_w = std::max(140.0f, width - input_x - right_cluster_w);
 
-    ImGui::SetCursorPos(ImVec2(input_x, 15.0f));
+    ImGui::SetCursorPos(ImVec2(input_x, 14.0f));
     ImGui::SetNextItemWidth(input_w);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 9.0f));
     if (ImGui::InputTextWithHint("##quick_url", core::tr(core::StrKey::QuickUrlHint),
                                  quick_url_buf_, sizeof(quick_url_buf_),
                                  ImGuiInputTextFlags_EnterReturnsTrue)) {
-        if (auto u = Win32Platform::extract_first_url(quick_url_buf_)) {
-            open_inspector_for_url(*u);
+        auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
+        if (urls.size() >= 2) {
+            open_batch_modal(urls);
+            quick_url_buf_[0] = '\0';
+        } else if (urls.size() == 1) {
+            open_inspector_for_url(std::move(urls[0]));
             quick_url_buf_[0] = '\0';
         }
     }
     ImGui::PopStyleVar();
 
-    // Right cluster: Clipboard Watcher Toggle + Theme Switcher + Settings
-    float rx = width - right_cluster_w + 14.0f;
-    ImGui::SetCursorPos(ImVec2(rx, 22.0f));
+    // Right cluster: Clipboard Watch toggle + Ctrl+K pill
+    const float rx = width - right_cluster_w + 14.0f;
+    ImGui::SetCursorPos(ImVec2(rx, 21.0f));
     draw_pill_toggle("##clip_watch", &clipboard_watch_);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", core::tr(core::StrKey::WatchTooltip));
     }
 
-    ImGui::SetCursorPos(ImVec2(rx + 48.0f, 24.0f));
+    ImGui::SetCursorPos(ImVec2(rx + 46.0f, 23.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, clipboard_watch_ ? pal_.text_primary : pal_.text_muted);
     ImGui::TextUnformatted(core::tr(core::StrKey::WatchLabel));
     ImGui::PopStyleColor();
 
-    // Theme cycler button (cycles Obsidian -> Alabaster -> Graphite -> Crimson)
-    ImGui::SetCursorPos(ImVec2(rx + 108.0f, 16.0f));
-    const std::string theme_btn = std::format("{}: {}", core::tr(core::StrKey::ThemePrefix), pal_.name);
-    if (draw_ghost_button(theme_btn.c_str(), ImVec2(134.0f, 34.0f))) {
-        const int next = (static_cast<int>(theme_) + 1) % 4;
-        set_theme(static_cast<ThemeId>(next));
-        save_persistent_config();
+    ImGui::SetCursorPos(ImVec2(width - 96.0f, 16.0f));
+    ImGui::PushFont(fonts_.mono);
+    if (draw_ghost_button("Ctrl+K", ImVec2(76.0f, 32.0f))) {
+        show_cmd_palette_ = true;
+        cmd_palette_just_opened_ = true;
+        cmd_search_buf_[0] = '\0';
+        cmd_selected_idx_ = 0;
     }
-
-    // Settings button
-    ImGui::SetCursorPos(ImVec2(rx + 250.0f, 16.0f));
-    if (draw_ghost_button(core::tr(core::StrKey::SettingsBtn), ImVec2(86.0f, 34.0f))) {
-        show_settings_modal_ = true;
+    ImGui::PopFont();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", core::tr(core::StrKey::CmdPaletteHint));
     }
 
     // Bottom hairline rule
-    dl->AddLine(ImVec2(wp.x, wp.y + 65.0f), ImVec2(wp.x + width, wp.y + 65.0f),
+    dl->AddLine(ImVec2(wp.x, wp.y + 63.0f), ImVec2(wp.x + width, wp.y + 63.0f),
                 to_u32(pal_.border), 1.0f);
 
     ImGui::EndChild();
@@ -1077,37 +1399,82 @@ void VeloxApp::render_queue_area(float width,
     }
 
     if (visible.empty()) {
-        // Minimalist architectural empty state
-        const float cx = width * 0.5f;
-        const float cy = height * 0.45f;
+        // VELOX Studio v2.0 Architectural Hero Dropzone Empty State
+        const float box_w = std::min(560.0f, width - 64.0f);
+        const float box_h = 248.0f;
+        const float bx = (width - box_w) * 0.5f;
+        const float by = std::max(28.0f, (height - box_h) * 0.44f);
+
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 p0(wp.x + bx, wp.y + by);
+        const ImVec2 p1(p0.x + box_w, p0.y + box_h);
 
-        draw_velox_mark(dl, ImVec2(wp.x + cx - 26.0f, wp.y + cy - 68.0f), 52.0f);
+        const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 0.75f;
+        dl->AddRectFilled(p0, p1,
+                          to_u32(ImVec4(pal_.bg_surface.x, pal_.bg_surface.y, pal_.bg_surface.z, glass_a)),
+                          14.0f);
+        dl->AddRect(p0, p1, to_u32(pal_.border_strong), 14.0f, 0, 1.0f);
+
+        // Subtle architectural corner brackets inside dropzone
+        const float m = 12.0f;
+        const float arm = 14.0f;
+        const ImU32 brk = to_u32(pal_.accent_bg);
+        dl->AddLine(ImVec2(p0.x + m, p0.y + m), ImVec2(p0.x + m + arm, p0.y + m), brk, 1.5f);
+        dl->AddLine(ImVec2(p0.x + m, p0.y + m), ImVec2(p0.x + m, p0.y + m + arm), brk, 1.5f);
+        dl->AddLine(ImVec2(p1.x - m, p0.y + m), ImVec2(p1.x - m - arm, p0.y + m), brk, 1.5f);
+        dl->AddLine(ImVec2(p1.x - m, p0.y + m), ImVec2(p1.x - m, p0.y + m + arm), brk, 1.5f);
+        dl->AddLine(ImVec2(p0.x + m, p1.y - m), ImVec2(p0.x + m + arm, p1.y - m), brk, 1.5f);
+        dl->AddLine(ImVec2(p0.x + m, p1.y - m), ImVec2(p0.x + m, p1.y - m - arm), brk, 1.5f);
+        dl->AddLine(ImVec2(p1.x - m, p1.y - m), ImVec2(p1.x - m - arm, p1.y - m), brk, 1.5f);
+        dl->AddLine(ImVec2(p1.x - m, p1.y - m), ImVec2(p1.x - m, p1.y - m - arm), brk, 1.5f);
+
+        const float cx = bx + box_w * 0.5f;
+        draw_velox_mark(dl, ImVec2(wp.x + cx - 24.0f, wp.y + by + 32.0f), 48.0f);
 
         const char* heading = jobs.empty() ? core::tr(core::StrKey::EmptyTitle)
                                            : core::tr(core::StrKey::EmptyNoMatch);
         ImGui::PushFont(fonts_.title);
         const ImVec2 hsz = ImGui::CalcTextSize(heading);
-        ImGui::SetCursorPos(ImVec2(cx - hsz.x * 0.5f, cy));
+        ImGui::SetCursorPos(ImVec2(cx - hsz.x * 0.5f, by + 96.0f));
         ImGui::TextUnformatted(heading);
         ImGui::PopFont();
 
         const char* sub = core::tr(core::StrKey::EmptySubtitle);
         const ImVec2 ssz = ImGui::CalcTextSize(sub);
-        ImGui::SetCursorPos(ImVec2(cx - ssz.x * 0.5f, cy + 30.0f));
+        ImGui::SetCursorPos(ImVec2(std::max(bx + 20.0f, cx - ssz.x * 0.5f), by + 128.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
         ImGui::TextUnformatted(sub);
         ImGui::PopStyleColor();
 
-        ImGui::SetCursorPos(ImVec2(cx - 86.0f, cy + 68.0f));
-        if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(172.0f, 38.0f))) {
+        // Quick-Action Pill Row: [+ Paste Link]  [Batch Import]  [Ctrl+K]
+        const float btn1_w = 150.0f;
+        const float btn2_w = 136.0f;
+        const float btn3_w = 88.0f;
+        const float row_w = btn1_w + btn2_w + btn3_w + 18.0f;
+        const float row_x = cx - row_w * 0.5f;
+
+        ImGui::SetCursorPos(ImVec2(row_x, by + 172.0f));
+        if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(btn1_w, 36.0f))) {
             if (auto clip = Win32Platform::read_clipboard_text()) {
-                if (auto u = Win32Platform::extract_first_url(*clip)) {
-                    open_inspector_for_url(*u);
-                }
+                auto urls = Win32Platform::extract_all_urls(*clip);
+                if (urls.size() >= 2) open_batch_modal(urls);
+                else if (urls.size() == 1) open_inspector_for_url(std::move(urls[0]));
             }
         }
+        ImGui::SameLine(0.0f, 9.0f);
+        if (draw_ghost_button(core::tr(core::StrKey::BatchTitle), ImVec2(btn2_w, 36.0f))) {
+            open_batch_modal();
+        }
+        ImGui::SameLine(0.0f, 9.0f);
+        ImGui::PushFont(fonts_.mono);
+        if (draw_ghost_button("Ctrl+K", ImVec2(btn3_w, 36.0f))) {
+            show_cmd_palette_ = true;
+            cmd_palette_just_opened_ = true;
+            cmd_search_buf_[0] = '\0';
+            cmd_selected_idx_ = 0;
+        }
+        ImGui::PopFont();
     } else {
         const float pad = 20.0f;
         const float card_w = width - pad * 2.0f - 8.0f;
@@ -1125,6 +1492,183 @@ void VeloxApp::render_queue_area(float width,
     ImGui::PopStyleColor();
 }
 
+// ============================================================================
+// Studio Telemetry & Lifetime Stats Page (VELOX Studio v2.0)
+// ============================================================================
+
+void VeloxApp::render_stats_view(float width, float height) {
+    const auto t = manager_.telemetry();
+    const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f));
+    ImGui::BeginChild("##stats_scroll", ImVec2(width, height), false);
+
+    const float pad = 24.0f;
+    const float inner_w = width - pad * 2.0f - 8.0f;
+    ImGui::SetCursorPos(ImVec2(pad, 20.0f));
+
+    ImGui::PushFont(fonts_.title);
+    ImGui::TextUnformatted(core::tr(core::StrKey::StatsTitle));
+    ImGui::PopFont();
+
+    // 3 Architectural KPI Cards
+    const float kpi_gap = 12.0f;
+    const float kpi_w = (inner_w - kpi_gap * 2.0f) / 3.0f;
+    const float kpi_h = 92.0f;
+
+    auto draw_kpi = [&](const char* id, const char* label, const std::string& val, const std::string& sub) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                              ImVec4(pal_.bg_surface.x, pal_.bg_surface.y, pal_.bg_surface.z, glass_a));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+        ImGui::BeginChild(id, ImVec2(kpi_w, kpi_h), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::SetCursorPos(ImVec2(16.0f, 14.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+        ImGui::TextUnformatted(label);
+        ImGui::PopStyleColor();
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 38.0f));
+        ImGui::PushFont(fonts_.title);
+        ImGui::TextUnformatted(val.c_str());
+        ImGui::PopFont();
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 66.0f));
+        ImGui::PushFont(fonts_.mono);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::TextUnformatted(sub.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+    };
+
+    ImGui::SetCursorPosX(pad);
+    draw_kpi("##kpi_files",
+             core::tr(core::StrKey::StatsTotalFiles),
+             std::to_string(total_downloads_completed_),
+             std::format("{} {}", t.active_count, core::tr(core::StrKey::ActiveLabel)));
+    ImGui::SameLine(0.0f, kpi_gap);
+    draw_kpi("##kpi_vol",
+             core::tr(core::StrKey::StatsTotalVolume),
+             total_bytes_downloaded_ > 0 ? fmt_bytes(total_bytes_downloaded_) : "0 MB",
+             current_filename_template());
+    ImGui::SameLine(0.0f, kpi_gap);
+    draw_kpi("##kpi_peak",
+             core::tr(core::StrKey::StatsPeakSpeed),
+             std::format("{:.2f} MB/s", t.peak_mbps),
+             std::format("{:.2f} MB/s live", t.current_mbps));
+
+    // Large 60-Second Studio Throughput Graph Card
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    ImGui::SetCursorPosX(pad);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                          ImVec4(pal_.bg_surface.x, pal_.bg_surface.y, pal_.bg_surface.z, glass_a));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::BeginChild("##stats_chart", ImVec2(inner_w, 186.0f), true, ImGuiWindowFlags_NoScrollbar);
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 cp = ImGui::GetWindowPos();
+        ImGui::SetCursorPos(ImVec2(16.0f, 14.0f));
+        ImGui::PushFont(fonts_.semibold);
+        ImGui::TextUnformatted("LIVE THROUGHPUT (60s WINDOW)");
+        ImGui::PopFont();
+        ImGui::SameLine(inner_w - 130.0f);
+        ImGui::PushFont(fonts_.mono);
+        ImGui::Text("%.2f MB/s", t.current_mbps);
+        ImGui::PopFont();
+        draw_sparkline(dl, ImVec2(cp.x + 16.0f, cp.y + 44.0f),
+                       ImVec2(inner_w - 32.0f, 126.0f),
+                       t.speed_mbps_history, t.peak_mbps);
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    // Diagnostics, Crash Minidump & Self-Updater Panel
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    ImGui::SetCursorPosX(pad);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                          ImVec4(pal_.bg_surface.x, pal_.bg_surface.y, pal_.bg_surface.z, glass_a));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::BeginChild("##stats_diag", ImVec2(inner_w, 152.0f), true, ImGuiWindowFlags_NoScrollbar);
+    {
+        ImGui::SetCursorPos(ImVec2(16.0f, 14.0f));
+        ImGui::PushFont(fonts_.semibold);
+        ImGui::TextUnformatted(core::tr(core::StrKey::DiagnosticsHeader));
+        ImGui::PopFont();
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 40.0f));
+        ImGui::PushFont(fonts_.mono);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::Text("VELOX Studio v%s  ·  C++20 / DirectX 11  ·  libcurl + nghttp2 HTTP/2  ·  QuickJS-ng  ·  FFmpeg 8.1",
+                    core::kVeloxVersion.data());
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 70.0f));
+        if (draw_ghost_button(core::tr(core::StrKey::BtnExportDiag), ImVec2(166.0f, 34.0f))) {
+            export_diagnostics_action();
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (draw_ghost_button(core::tr(core::StrKey::BtnOpenLogs), ImVec2(130.0f, 34.0f))) {
+            Win32Platform::open_folder(core::Logger::default_log_path().parent_path());
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        const bool busy = update_busy_.load();
+        if (busy) ImGui::BeginDisabled();
+        if (draw_ghost_button(core::tr(core::StrKey::BtnCheckUpdates), ImVec2(148.0f, 34.0f))) {
+            start_async_update_check();
+        }
+        if (busy) ImGui::EndDisabled();
+
+        bool can_install = false;
+        std::string status_copy;
+        {
+            std::scoped_lock lock(update_mutex_);
+            can_install = latest_update_.update_available && !latest_update_.asset_download_url.empty();
+            status_copy = update_status_text_;
+        }
+        if (can_install) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (busy) ImGui::BeginDisabled();
+            if (draw_primary_button(core::tr(core::StrKey::BtnInstallUpdate), ImVec2(168.0f, 34.0f))) {
+                start_async_self_update();
+            }
+            if (busy) ImGui::EndDisabled();
+        }
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 114.0f));
+        ImGui::PushFont(fonts_.mono);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+        if (!status_copy.empty()) {
+            if (busy && update_progress_.load() > 0.0f) {
+                ImGui::Text("%s  (%.0f%%)", status_copy.c_str(), update_progress_.load() * 100.0f);
+            } else {
+                ImGui::TextUnformatted(status_copy.c_str());
+            }
+        } else if (!diag_status_text_.empty()) {
+            ImGui::TextUnformatted(diag_status_text_.c_str());
+        } else {
+            ImGui::Text("Crash Minidump Guard: Active  ·  SHA-256 Self-Updater: Ready");
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+}
+
 void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width) {
     const float card_h = 104.0f;
     ImGui::PushID(static_cast<int>(job.id));
@@ -1138,6 +1682,21 @@ void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width)
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 cp = ImGui::GetWindowPos();
+
+    // Subtle architectural 3px left status indicator bar on card
+    {
+        ImU32 strip_col = to_u32(pal_.border);
+        if (job.state == JobState::Failed) strip_col = to_u32(pal_.danger_fg);
+        else if (job.state == JobState::Completed ||
+                 job.state == JobState::DownloadingVideo ||
+                 job.state == JobState::DownloadingAudio ||
+                 job.state == JobState::Muxing ||
+                 job.state == JobState::Transcoding) {
+            strip_col = to_u32(pal_.accent_bg);
+        }
+        dl->AddRectFilled(ImVec2(cp.x + 1.0f, cp.y + 12.0f),
+                          ImVec2(cp.x + 4.0f, cp.y + card_h - 12.0f), strip_col, 2.0f);
+    }
 
     // 1. Live 16:9 Video Thumbnail (136 x 76)
     const ImVec2 t0(cp.x + 14.0f, cp.y + 14.0f);
@@ -1306,11 +1865,11 @@ void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width)
         }
     } else {
         ImGui::SetCursorPos(ImVec2(rx + 6.0f, 54.0f));
-        if (draw_primary_button("Retry", ImVec2(86.0f, 32.0f))) {
+        if (draw_primary_button(core::tr(core::StrKey::BtnRetry), ImVec2(92.0f, 32.0f))) {
             manager_.resume_job(job.id);
         }
         ImGui::SameLine(0.0f, 6.0f);
-        if (draw_ghost_button(core::tr(core::StrKey::BtnRemove), ImVec2(90.0f, 32.0f))) {
+        if (draw_ghost_button(core::tr(core::StrKey::BtnRemove), ImVec2(88.0f, 32.0f))) {
             manager_.remove_job(job.id);
         }
     }
@@ -1333,25 +1892,26 @@ void VeloxApp::render_telemetry_dock(float width) {
                           ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::BeginChild("##telemetry_dock", ImVec2(width, 58.0f), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##telemetry_dock", ImVec2(width, 52.0f), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
     dl->AddLine(ImVec2(wp.x, wp.y), ImVec2(wp.x + width, wp.y), to_u32(pal_.border), 1.0f);
 
-    // Live 60s Throughput Sparkline Graph
-    draw_sparkline(dl, ImVec2(wp.x + 20.0f, wp.y + 12.0f), ImVec2(200.0f, 34.0f),
+    // Live 60s Throughput Sparkline Graph (fits cleanly inside 52px dock)
+    draw_sparkline(dl, ImVec2(wp.x + 20.0f, wp.y + 10.0f), ImVec2(180.0f, 32.0f),
                    t.speed_mbps_history, t.peak_mbps);
 
     ImGui::PushFont(fonts_.mono);
-    ImGui::SetCursorPos(ImVec2(236.0f, 13.0f));
+    ImGui::SetCursorPos(ImVec2(214.0f, 10.0f));
     const std::string speed_line = std::format("{:.2f} MB/s", t.current_mbps);
     ImGui::TextUnformatted(speed_line.c_str());
 
-    ImGui::SetCursorPos(ImVec2(236.0f, 32.0f));
+    ImGui::SetCursorPos(ImVec2(214.0f, 28.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
     const std::string stats_bytes = total_bytes_downloaded_ > 0 ? fmt_bytes(total_bytes_downloaded_) : "0 MB";
-    const std::string peak_line = std::format("{} {:.1f} MB/s  ·  {} {}  ·  {} saved ({})",
+    const std::string peak_line = std::format("{} {:.1f} MB/s  ·  {} {}  ·  {} ({})",
                                               core::tr(core::StrKey::PeakLabel),
                                               t.peak_mbps, t.active_count,
                                               core::tr(core::StrKey::ActiveLabel),
@@ -1359,36 +1919,22 @@ void VeloxApp::render_telemetry_dock(float width) {
     ImGui::TextUnformatted(peak_line.c_str());
     ImGui::PopStyleColor();
 
-    // Right side: engine architecture tag + Ctrl+K Command Palette trigger pill
-    const float cmd_btn_w = 76.0f;
+    // Right side: engine architecture badge (no overlap, zero clipping)
     const std::string right_info = (rate_limit_mbps_ > 0)
         ? std::format("{} {}  ·  {} {} MB/s  ·  HTTP/2",
                       default_threads_, core::tr(core::StrKey::ThreadsLabel),
                       core::tr(core::StrKey::CapLabel), rate_limit_mbps_)
-        : std::format("{} {}  ·  HTTP/2 · QuickJS",
+        : std::format("{} {}  ·  HTTP/2 · QuickJS · FFmpeg 8.1",
                       default_threads_, core::tr(core::StrKey::ThreadsLabel));
     const ImVec2 rsz = ImGui::CalcTextSize(right_info.c_str());
-    const float cmd_x = width - cmd_btn_w - 20.0f;
-    if (cmd_x - rsz.x - 16.0f > 560.0f) {
-        ImGui::SetCursorPos(ImVec2(cmd_x - rsz.x - 16.0f, 21.0f));
+    const float rx = width - rsz.x - 20.0f;
+    if (rx > 520.0f) {
+        ImGui::SetCursorPos(ImVec2(rx, 19.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
         ImGui::TextUnformatted(right_info.c_str());
         ImGui::PopStyleColor();
     }
     ImGui::PopFont();
-
-    ImGui::SetCursorPos(ImVec2(cmd_x, 15.0f));
-    ImGui::PushFont(fonts_.mono);
-    if (draw_ghost_button("Ctrl+K", ImVec2(cmd_btn_w, 28.0f))) {
-        show_cmd_palette_ = true;
-        cmd_palette_just_opened_ = true;
-        cmd_search_buf_[0] = '\0';
-        cmd_selected_idx_ = 0;
-    }
-    ImGui::PopFont();
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Open Command Palette & Download Stats (Ctrl+K)");
-    }
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -1818,8 +2364,12 @@ void VeloxApp::render_settings_modal() {
         }
         ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
-        // 3 Clean Tab Buttons: Appearance | Engine & Network | Behavior & Updates
-        const char* tab_names[] = {"Appearance & Glass", "Engine & Network", "Behavior & System"};
+        // 3 Clean Tab Buttons: Appearance & Glass | Engine & Network | Behavior & Data
+        const char* tab_names[] = {
+            core::tr(core::StrKey::TabAppearance),
+            core::tr(core::StrKey::TabEngine),
+            core::tr(core::StrKey::TabBehavior)
+        };
         const float tab_w = (inner_w - 16.0f) / 3.0f;
         for (int ti = 0; ti < 3; ++ti) {
             if (ti > 0) ImGui::SameLine(0.0f, 8.0f);
@@ -1877,16 +2427,16 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("CUSTOM BACKGROUND WALLPAPER");
+            ImGui::TextUnformatted(core::tr(core::StrKey::WallpaperHeader));
             ImGui::PopStyleColor();
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
             if (bg_image_path_.empty()) {
-                ImGui::TextUnformatted("None — using solid theme canvas");
+                ImGui::TextUnformatted(core::tr(core::StrKey::SubNone));
             } else {
                 ImGui::TextUnformatted(bg_image_path_.filename().string().c_str());
             }
             ImGui::PopStyleColor();
-            if (draw_ghost_button("Choose Photo...", ImVec2(148.0f, 32.0f))) {
+            if (draw_ghost_button(core::tr(core::StrKey::BtnChoosePhoto), ImVec2(148.0f, 32.0f))) {
                 if (auto img = platform_.pick_image_file()) {
                     bg_image_path_ = *img;
                     load_wallpaper_texture(bg_image_path_);
@@ -1896,7 +2446,7 @@ void VeloxApp::render_settings_modal() {
             }
             if (!bg_image_path_.empty()) {
                 ImGui::SameLine(0.0f, 8.0f);
-                if (draw_ghost_button("Clear Photo", ImVec2(106.0f, 32.0f))) {
+                if (draw_ghost_button(core::tr(core::StrKey::BtnClear), ImVec2(106.0f, 32.0f))) {
                     bg_image_path_.clear();
                     bg_wallpaper_tex_.release();
                     apply_visual_settings();
@@ -1906,7 +2456,7 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 10.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("WALLPAPER BRIGHTNESS / VISIBILITY");
+            ImGui::TextUnformatted(core::tr(core::StrKey::WallpaperOpacity));
             ImGui::PopStyleColor();
             ImGui::SetNextItemWidth(inner_w);
             int bg_pct = static_cast<int>(std::round(bg_image_opacity_ * 100.0f));
@@ -1916,7 +2466,7 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("GLASS PANEL OPACITY (OVER WALLPAPER)");
+            ImGui::TextUnformatted(core::tr(core::StrKey::GlassOpacity));
             ImGui::PopStyleColor();
             ImGui::SetNextItemWidth(inner_w);
             int surf_pct = static_cast<int>(std::round(surface_opacity_ * 100.0f));
@@ -1927,7 +2477,7 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("WINDOW TRANSPARENCY (DESKTOP OVERLAY)");
+            ImGui::TextUnformatted(core::tr(core::StrKey::WindowOpacity));
             ImGui::PopStyleColor();
             ImGui::SetNextItemWidth(inner_w);
             int win_pct = static_cast<int>(std::round(window_opacity_ * 100.0f));
@@ -1942,7 +2492,7 @@ void VeloxApp::render_settings_modal() {
                 save_persistent_config();
             }
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::TextUnformatted("Keep VELOX window Always on Top");
+            ImGui::TextUnformatted(core::tr(core::StrKey::ToggleAlwaysOnTop));
         } else if (settings_tab_ == 1) {
             // --- TAB 1: ENGINE, CONCURRENCY, PROXY, QUALITY & COOKIES ---
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
@@ -1958,9 +2508,23 @@ void VeloxApp::render_settings_modal() {
             }
 
             ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(core::tr(core::StrKey::FilenameTemplateHeader));
+            ImGui::PopStyleColor();
+            const char* fn_tmpls[] = {
+                "{title}",
+                "{channel} - {title}",
+                "{title} [{resolution}]",
+                "{channel} - {title} [{resolution}]",
+                "{title} [{id}]"
+            };
+            ImGui::SetNextItemWidth(inner_w);
+            ImGui::Combo("##fn_tmpl", &filename_template_idx_, fn_tmpls, 5);
+
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::BeginGroup();
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("SMART DEFAULT QUALITY");
+            ImGui::TextUnformatted(core::tr(core::StrKey::SmartQualityHeader));
             ImGui::PopStyleColor();
             const char* smart_q[] = {"1080p (Recommended)", "Best / 4K Max", "720p HD", "Audio Only"};
             ImGui::SetNextItemWidth(half_w);
@@ -1970,7 +2534,7 @@ void VeloxApp::render_settings_modal() {
             ImGui::SameLine(0.0f, 12.0f);
             ImGui::BeginGroup();
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("DEFAULT AUDIO FORMAT");
+            ImGui::TextUnformatted(core::tr(core::StrKey::AudioFormatHeader));
             ImGui::PopStyleColor();
             const char* def_af[] = {"Original (M4A/Opus)", "MP3 (320 kbps)", "FLAC (Lossless)", "OPUS (192 kbps)"};
             ImGui::SetNextItemWidth(half_w);
@@ -1980,10 +2544,11 @@ void VeloxApp::render_settings_modal() {
             ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::BeginGroup();
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("MAX CONCURRENT JOBS");
+            ImGui::TextUnformatted(core::tr(core::StrKey::MaxConcurrentHeader));
             ImGui::PopStyleColor();
             ImGui::SetNextItemWidth(half_w);
-            if (ImGui::SliderInt("##max_conc", &max_concurrent_, 1, 6, "%d active")) {
+            const std::string conc_fmt = std::format("%d {}", core::tr(core::StrKey::ActiveLabel));
+            if (ImGui::SliderInt("##max_conc", &max_concurrent_, 1, 6, conc_fmt.c_str())) {
                 manager_.set_max_concurrent(static_cast<std::size_t>(max_concurrent_));
             }
             ImGui::EndGroup();
@@ -2026,7 +2591,7 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("HTTP / SOCKS5 PROXY URL (OPTIONAL)");
+            ImGui::TextUnformatted(core::tr(core::StrKey::ProxyHeader));
             ImGui::PopStyleColor();
             ImGui::SetNextItemWidth(inner_w);
             if (ImGui::InputTextWithHint("##proxy_in", "e.g. http://127.0.0.1:8080 or socks5://127.0.0.1:1080",
@@ -2079,7 +2644,7 @@ void VeloxApp::render_settings_modal() {
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
             draw_pill_toggle("##enable_res", &enable_resume_);
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::TextUnformatted("Persistent Checkpoint Resume (.velox.part / .velox.meta)");
+            ImGui::TextUnformatted(core::tr(core::StrKey::ToggleResume));
 
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
             draw_pill_toggle("##smart_auto", &smart_auto_download_);
@@ -2094,17 +2659,17 @@ void VeloxApp::render_settings_modal() {
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
             draw_pill_toggle("##notify_done", &notify_on_complete_);
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::TextUnformatted("Show Windows notification when downloads complete");
+            ImGui::TextUnformatted(core::tr(core::StrKey::ToggleNotifyDone));
 
             ImGui::Dummy(ImVec2(0.0f, 14.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("WHEN QUEUE FINISHES (NIGHT MODE)");
+            ImGui::TextUnformatted(core::tr(core::StrKey::NightModeHeader));
             ImGui::PopStyleColor();
             const char* post_actions[] = {
-                "Do Nothing",
-                "Play Notification Sound",
-                "Sleep Computer (15s warning)",
-                "Shut Down Computer (15s warning)"
+                core::tr(core::StrKey::NightNone),
+                core::tr(core::StrKey::NightSound),
+                core::tr(core::StrKey::NightSleep),
+                core::tr(core::StrKey::NightShutdown)
             };
             ImGui::SetNextItemWidth(inner_w);
             if (ImGui::Combo("##post_queue_act", &post_queue_action_idx_, post_actions, 4)) {
@@ -2113,51 +2678,60 @@ void VeloxApp::render_settings_modal() {
 
             ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("LIFETIME DOWNLOAD STATISTICS");
-            ImGui::PopStyleColor();
-            ImGui::PushFont(fonts_.mono);
-            const std::string life_str = std::format("{} videos/tracks saved  ·  {} total transferred",
-                                                     total_downloads_completed_,
-                                                     total_bytes_downloaded_ > 0 ? fmt_bytes(total_bytes_downloaded_) : "0 MB");
-            ImGui::TextUnformatted(life_str.c_str());
-            ImGui::PopFont();
-
-            ImGui::Dummy(ImVec2(0.0f, 14.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("DIAGNOSTICS & UPDATES");
+            ImGui::TextUnformatted(core::tr(core::StrKey::DiagnosticsHeader));
             ImGui::PopStyleColor();
             ImGui::PushFont(fonts_.mono);
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
-            ImGui::Text("VELOX Media Engine v%s  ·  C++20 / DirectX 11", core::kVeloxVersion.data());
+            ImGui::Text("VELOX Studio v%s  ·  C++20 / DirectX 11", core::kVeloxVersion.data());
             ImGui::TextUnformatted("Core: libcurl + nghttp2 HTTP/2 · QuickJS-ng · FFmpeg 8.1");
             ImGui::PopStyleColor();
             ImGui::PopFont();
 
             ImGui::Dummy(ImVec2(0.0f, 10.0f));
-            if (draw_ghost_button("Open Logs Folder", ImVec2(150.0f, 32.0f))) {
+            if (draw_ghost_button(core::tr(core::StrKey::BtnOpenLogs), ImVec2(126.0f, 32.0f))) {
                 const auto log_dir = core::Logger::default_log_path().parent_path();
                 Win32Platform::open_folder(log_dir);
             }
             ImGui::SameLine(0.0f, 8.0f);
-            if (draw_ghost_button(core::tr(core::StrKey::BtnCheckUpdates), ImVec2(148.0f, 32.0f))) {
-                core::HttpClient upd_http;
-                core::UpdateChecker checker(upd_http);
-                auto up = checker.check_github_release(github_repo_, core::kVeloxVersion);
-                if (!up) {
-                    update_status_text_ = core::tr(core::StrKey::UpdateUnavailable);
-                    update_release_url_.clear();
-                } else if (up->update_available) {
-                    update_status_text_ = std::format("{}: v{}", core::tr(core::StrKey::UpdateAvailable), up->latest_version);
-                    update_release_url_ = up->release_url;
-                } else {
-                    update_status_text_ = std::format("v{} — {}", core::kVeloxVersion, core::tr(core::StrKey::UpdateUpToDate));
-                    update_release_url_.clear();
-                }
+            if (draw_ghost_button(core::tr(core::StrKey::BtnExportDiag), ImVec2(154.0f, 32.0f))) {
+                export_diagnostics_action();
             }
-            if (!update_status_text_.empty()) {
+            ImGui::SameLine(0.0f, 8.0f);
+            const bool busy = update_busy_.load();
+            if (busy) ImGui::BeginDisabled();
+            if (draw_ghost_button(core::tr(core::StrKey::BtnCheckUpdates), ImVec2(142.0f, 32.0f))) {
+                start_async_update_check();
+            }
+            if (busy) ImGui::EndDisabled();
+
+            bool can_install = false;
+            std::string status_copy;
+            {
+                std::scoped_lock lock(update_mutex_);
+                can_install = latest_update_.update_available && !latest_update_.asset_download_url.empty();
+                status_copy = update_status_text_;
+            }
+            if (can_install) {
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                if (busy) ImGui::BeginDisabled();
+                if (draw_primary_button(core::tr(core::StrKey::BtnInstallUpdate), ImVec2(190.0f, 32.0f))) {
+                    start_async_self_update();
+                }
+                if (busy) ImGui::EndDisabled();
+            }
+            if (!status_copy.empty()) {
                 ImGui::Dummy(ImVec2(0.0f, 6.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
-                ImGui::TextUnformatted(update_status_text_.c_str());
+                if (busy && update_progress_.load() > 0.0f) {
+                    ImGui::Text("%s (%.0f%%)", status_copy.c_str(), update_progress_.load() * 100.0f);
+                } else {
+                    ImGui::TextUnformatted(status_copy.c_str());
+                }
+                ImGui::PopStyleColor();
+            } else if (!diag_status_text_.empty()) {
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+                ImGui::TextUnformatted(diag_status_text_.c_str());
                 ImGui::PopStyleColor();
             }
         }
@@ -2214,7 +2788,7 @@ void VeloxApp::render_batch_modal() {
         }
 
         ImGui::PushFont(fonts_.title);
-        ImGui::TextUnformatted("Batch Link Import");
+        ImGui::TextUnformatted(core::tr(core::StrKey::BatchTitle));
         ImGui::PopFont();
         ImGui::SameLine(modal_sz.x - 56.0f);
         if (draw_ghost_button("X", ImVec2(32.0f, 30.0f))) {
@@ -2223,12 +2797,12 @@ void VeloxApp::render_batch_modal() {
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
-        ImGui::TextUnformatted("Paste multiple YouTube or web video URLs (one per line) or load a .txt file.");
+        ImGui::TextUnformatted(core::tr(core::StrKey::BatchSubtitle));
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
         // Toolbar: Load .txt | Paste Clipboard | Clear
-        if (draw_ghost_button("Load .txt File...", ImVec2(142.0f, 30.0f))) {
+        if (draw_ghost_button(core::tr(core::StrKey::BtnLoadTxt), ImVec2(142.0f, 30.0f))) {
             if (auto path = platform_.pick_text_file()) {
                 std::ifstream in(*path, std::ios::binary);
                 if (in) {
@@ -2248,7 +2822,7 @@ void VeloxApp::render_batch_modal() {
             }
         }
         ImGui::SameLine(0.0f, 8.0f);
-        if (draw_ghost_button("Paste Clipboard", ImVec2(132.0f, 30.0f))) {
+        if (draw_ghost_button(core::tr(core::StrKey::BtnPasteClip), ImVec2(142.0f, 30.0f))) {
             if (auto clip = Win32Platform::read_clipboard_text()) {
                 std::string existing(batch_text_buf_);
                 if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
@@ -2258,7 +2832,7 @@ void VeloxApp::render_batch_modal() {
             }
         }
         ImGui::SameLine(0.0f, 8.0f);
-        if (draw_ghost_button("Clear", ImVec2(72.0f, 30.0f))) {
+        if (draw_ghost_button(core::tr(core::StrKey::BtnClear), ImVec2(82.0f, 30.0f))) {
             batch_text_buf_[0] = '\0';
         }
 
@@ -2286,7 +2860,7 @@ void VeloxApp::render_batch_modal() {
         const float half_w = (inner_w - 12.0f) * 0.5f;
         ImGui::BeginGroup();
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-        ImGui::TextUnformatted("TARGET QUALITY & FORMAT");
+        ImGui::TextUnformatted(core::tr(core::StrKey::QualityFormatHeader));
         ImGui::PopStyleColor();
         const char* batch_quals[] = {
             "1080p Full HD (Recommended)",
@@ -2303,7 +2877,7 @@ void VeloxApp::render_batch_modal() {
         ImGui::SameLine(0.0f, 12.0f);
         ImGui::BeginGroup();
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-        ImGui::TextUnformatted("OUTPUT DIRECTORY");
+        ImGui::TextUnformatted(core::tr(core::StrKey::DownloadDirHeader));
         ImGui::PopStyleColor();
         std::string dir_disp = output_dir_.string();
         if (dir_disp.size() > 30) dir_disp = "..." + dir_disp.substr(dir_disp.size() - 27);
@@ -2323,8 +2897,8 @@ void VeloxApp::render_batch_modal() {
         }
 
         const std::string queue_lbl = detected.empty()
-            ? std::string("Queue All")
-            : std::format("Queue All ({})", detected.size());
+            ? std::string(core::tr(core::StrKey::BatchQueueAll))
+            : std::format("{} ({})", core::tr(core::StrKey::BatchQueueAll), detected.size());
         ImGui::SameLine(inner_w - 166.0f);
         if (detected.empty()) ImGui::BeginDisabled();
         if (draw_primary_button(queue_lbl.c_str(), ImVec2(166.0f, 34.0f)) && !detected.empty()) {
@@ -2415,7 +2989,7 @@ void VeloxApp::render_command_palette() {
         ImGui::SetNextItemWidth(inner_w);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
         ImGui::InputTextWithHint("##cmd_search",
-                                 "Type a command (theme, language, rate limit, pause, batch, night mode...)",
+                                 core::tr(core::StrKey::CmdPaletteHint),
                                  cmd_search_buf_, sizeof(cmd_search_buf_));
         ImGui::PopStyleVar();
 
@@ -2506,6 +3080,12 @@ void VeloxApp::render_command_palette() {
             platform_.set_always_on_top(always_on_top_);
             save_persistent_config();
         }});
+        all_cmds.push_back({"System", "Open Studio Telemetry & Stats", "", "stats telemetry metrics dashboard istatistik", [this]() {
+            active_page_ = StudioPage::Stats;
+        }});
+        all_cmds.push_back({"System", "Export Diagnostics Report", "", "diagnostics crash minidump logs teshis export", [this]() {
+            export_diagnostics_action();
+        }});
         all_cmds.push_back({"System", "Open Downloads Folder", "", "folder downloads directory open", [this]() {
             Win32Platform::open_folder(output_dir_);
         }});
@@ -2566,7 +3146,7 @@ void VeloxApp::render_command_palette() {
         if (filtered.empty()) {
             ImGui::SetCursorPos(ImVec2(14.0f, 14.0f));
             ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-            ImGui::TextUnformatted("No matching commands.");
+            ImGui::TextUnformatted(core::tr(core::StrKey::CmdNoMatches));
             ImGui::PopStyleColor();
         } else {
             for (std::size_t fi = 0; fi < filtered.size(); ++fi) {
@@ -2702,14 +3282,14 @@ void VeloxApp::render_power_countdown_modal() {
             }
         };
 
-        if (draw_primary_button("Cancel (Esc)", ImVec2(148.0f, 36.0f)) ||
+        if (draw_primary_button(core::tr(core::StrKey::NightCancel), ImVec2(148.0f, 36.0f)) ||
             ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             show_power_countdown_ = false;
             pending_power_action_ = core::PostQueueAction::None;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(modal_sz.x - 48.0f - 128.0f);
-        if (draw_ghost_button(is_shutdown ? "Shut Down Now" : "Sleep Now", ImVec2(128.0f, 36.0f))) {
+        if (draw_ghost_button(core::tr(core::StrKey::NightRunNow), ImVec2(128.0f, 36.0f))) {
             execute_now();
         } else if (remaining <= 0.0) {
             execute_now();

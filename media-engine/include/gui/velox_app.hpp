@@ -11,11 +11,14 @@
 #include <d3d11.h>
 #include <imgui.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace media::gui {
@@ -71,6 +74,11 @@ private:
         Completed
     };
 
+    enum class StudioPage : std::uint8_t {
+        Queue = 0,
+        Stats = 1
+    };
+
     ID3D11Device* device_{nullptr};
     Win32Platform& platform_;
     DownloadManager manager_;
@@ -94,6 +102,7 @@ private:
     int collision_policy_idx_{0}; // 0=AutoRename, 1=Overwrite, 2=Skip
     int smart_quality_idx_{0};    // 0=1080p, 1=Best/4K, 2=720p, 3=Audio
     int default_audio_fmt_idx_{0}; // 0=Original, 1=MP3, 2=FLAC, 3=OPUS
+    int filename_template_idx_{0}; // 0={title}, 1={channel} - {title}, 2={title} [{resolution}], 3={channel} - {title} [{resolution}], 4={title} [{id}]
     char proxy_url_buf_[256]{};
     bool embed_thumbnail_{true};
     bool embed_chapters_{true};
@@ -108,7 +117,15 @@ private:
     std::string github_repo_{"kayradivrik/Velox-Yt"};
     std::string update_status_text_;
     std::string update_release_url_;
+    core::UpdateCheckResult latest_update_;
+    mutable std::mutex update_mutex_;
+    std::atomic<bool> update_busy_{false};
+    std::atomic<float> update_progress_{0.0f};
+    std::filesystem::path pending_installer_to_launch_;
+    std::unique_ptr<std::jthread> update_thread_;
+    std::string diag_status_text_;
     int settings_tab_{0}; // 0=Appearance, 1=Engine & Network, 2=Behavior & Updates
+    StudioPage active_page_{StudioPage::Queue};
 
     Texture2D bg_wallpaper_tex_;
 
@@ -178,14 +195,20 @@ private:
     void open_inspector_for_url(std::string url);
     void open_batch_modal(const std::vector<std::string>& initial_urls = {});
     void trigger_post_queue_action(core::PostQueueAction action);
+    void start_async_update_check();
+    void start_async_self_update();
+    void export_diagnostics_action();
     void rebuild_inspector_options();
     core::QualityPreference current_smart_pref() const;
+    [[nodiscard]] std::string current_filename_template() const;
 
     // UI Sections
+    void render_side_rail(float width, float height, const std::vector<DownloadJobSnapshot>& jobs);
     void render_top_bar(float width);
     void render_filter_strip(float width, const std::vector<DownloadJobSnapshot>& jobs);
     void render_clipboard_banner(float width);
     void render_queue_area(float width, float height, const std::vector<DownloadJobSnapshot>& jobs);
+    void render_stats_view(float width, float height);
     void render_job_card(const DownloadJobSnapshot& job, float card_width);
     void render_telemetry_dock(float width);
     void render_inspector_modal();
@@ -196,6 +219,7 @@ private:
 
     // Bespoke monochrome vector primitives
     void draw_velox_mark(ImDrawList* dl, ImVec2 pos, float size) const;
+    void draw_rail_icon(ImDrawList* dl, ImVec2 center, int kind, ImU32 col) const;
     bool draw_pill_toggle(const char* id, bool* v) const;
     bool draw_primary_button(const char* label, ImVec2 size = ImVec2(0, 0)) const;
     bool draw_ghost_button(const char* label, ImVec2 size = ImVec2(0, 0)) const;

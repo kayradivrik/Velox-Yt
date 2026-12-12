@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     VELOX Media Engine — Production Release Packager (Portable ZIP + SHA256 + Inno Setup + Optional Signing)
 .EXAMPLE
@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+$RepoRoot = Split-Path -Parent $Root
 $BuildDir = Join-Path $Root "build"
 $DistDir = Join-Path $Root "dist"
 $StageDir = Join-Path $DistDir "VELOX-v$Version-win64"
@@ -28,13 +29,17 @@ Remove-Item -Recurse -Force $StageDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "assets") | Out-Null
 
-# Copy executables, FFmpeg LGPL DLLs, icon, and README
+# Copy executables, FFmpeg LGPL DLLs, icon, README, and licenses
 Copy-Item (Join-Path $BuildDir "velox.exe") $StageDir
 Copy-Item (Join-Path $BuildDir "velox_gui.exe") $StageDir
-Copy-Item (Join-Path $BuildDir "*.dll") $StageDir
+Get-ChildItem (Join-Path $BuildDir "*.dll") -ErrorAction SilentlyContinue | Copy-Item -Destination $StageDir
 Copy-Item (Join-Path $Root "assets\velox.ico") (Join-Path $StageDir "assets")
-if (Test-Path (Join-Path $Root "README.md")) {
-    Copy-Item (Join-Path $Root "README.md") $StageDir
+foreach ($doc in @(
+    (Join-Path $RepoRoot "README.md"),
+    (Join-Path $RepoRoot "LICENSE"),
+    (Join-Path $RepoRoot "THIRD_PARTY_LICENSES.md")
+)) {
+    if (Test-Path $doc) { Copy-Item $doc $StageDir }
 }
 
 function Invoke-VeloxSign([string]$TargetFile) {
@@ -74,6 +79,9 @@ if (-not $iscc) {
 if ($iscc) {
     Write-Host "[INNO] Compiling Windows Setup installer ($($iscc.FullName))..." -ForegroundColor Cyan
     & $iscc.FullName "/DMyAppVersion=$Version" (Join-Path $Root "installer\velox.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
+    }
     $SetupExe = Join-Path $DistDir "VELOX-Setup-v$Version-win64.exe"
     if (Test-Path $SetupExe) {
         Invoke-VeloxSign $SetupExe

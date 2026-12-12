@@ -49,6 +49,7 @@ struct InspectionResult {
 struct EnqueueOptions {
     std::filesystem::path output_dir;
     std::string custom_filename;
+    std::string filename_template{"{title}"};
     std::size_t threads{8};
     core::AudioOutputFormat audio_format{core::AudioOutputFormat::Original};
     core::FileCollisionPolicy collision{core::FileCollisionPolicy::AutoRename};
@@ -165,6 +166,9 @@ private:
         EnqueueOptions opts;
         core::QualityPreference quick_pref{core::QualityPreference::P1080};
         bool needs_extraction{false};
+        std::string video_id;
+        std::string hls_fallback_url;
+        std::optional<std::string> hls_fallback_ua;
         std::vector<std::uint8_t> thumbnail_bytes;
         bool thumbnail_taken{false};
         std::stop_source stop_source;
@@ -196,6 +200,7 @@ private:
 
     bool acquire_download_slot(std::stop_token stop);
     void release_download_slot();
+    [[nodiscard]] std::optional<std::uint64_t> find_active_duplicate_locked(std::string_view url) const;
 
     void run_job(std::shared_ptr<JobInternal> job);
     std::vector<std::uint8_t> fetch_thumbnail(std::string_view url, std::stop_token stop) const;

@@ -193,6 +193,7 @@ void DownloadManager::save_queue(const std::filesystem::path& path) const {
                 {"output_path", j->snap.output_path.string()},
                 {"output_dir", j->opts.output_dir.string()},
                 {"custom_filename", j->opts.custom_filename},
+                {"filename_template", j->opts.filename_template},
                 {"threads", j->opts.threads},
                 {"quick_pref", static_cast<int>(j->quick_pref)},
                 {"audio_format", static_cast<int>(j->opts.audio_format)},
@@ -265,6 +266,7 @@ void DownloadManager::load_queue(const std::filesystem::path& path) {
 
         job->opts.output_dir = std::filesystem::path(item.value("output_dir", ""));
         job->opts.custom_filename = item.value("custom_filename", "");
+        job->opts.filename_template = item.value("filename_template", "{title}");
         job->opts.threads = std::clamp<std::size_t>(item.value("threads", static_cast<std::size_t>(8)), 1, 64);
         job->quick_pref = static_cast<core::QualityPreference>(item.value("quick_pref", 0));
         job->opts.audio_format = static_cast<core::AudioOutputFormat>(item.value("audio_format", 0));
@@ -376,10 +378,40 @@ void DownloadManager::clear_inspection(std::uint64_t req_id) {
     std::erase_if(inspections_, [req_id](const auto& p) { return p->request_id == req_id; });
 }
 
+std::optional<std::uint64_t> DownloadManager::find_active_duplicate_locked(std::string_view url) const {
+    const auto new_vid = core::YouTubeExtractor::extract_video_id(url);
+    for (const auto& j : jobs_) {
+        if (j->snap.state == JobState::Completed ||
+            j->snap.state == JobState::Failed ||
+            j->snap.state == JobState::Cancelled) {
+            continue;
+        }
+        if (j->snap.source_url == url) {
+            return j->snap.id;
+        }
+        if (new_vid.has_value()) {
+            const auto existing_vid = core::YouTubeExtractor::extract_video_id(j->snap.source_url);
+            if (existing_vid.has_value() && *existing_vid == *new_vid) {
+                return j->snap.id;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::uint64_t DownloadManager::enqueue(const core::MediaInfo& info,
                                        const core::QualityOption& option,
                                        const EnqueueOptions& opts,
                                        std::vector<std::uint8_t> thumbnail_bytes) {
+    {
+        std::scoped_lock lock(mutex_);
+        if (auto dup = find_active_duplicate_locked(info.source_url)) {
+            notifications_.push_back(TrayNotificationEvent{
+                "VELOX", std::format("Already in queue: {}", info.title), false});
+            return *dup;
+        }
+    }
+
     auto job = std::make_shared<JobInternal>();
     job->snap.id = next_id_.fetch_add(1);
     job->snap.title = info.title;
@@ -389,6 +421,9 @@ std::uint64_t DownloadManager::enqueue(const core::MediaInfo& info,
     job->snap.duration_seconds = info.duration_seconds;
     job->snap.quality_label = option.label;
     job->snap.is_audio_only = !option.streams.video.has_value();
+    job->video_id = info.id;
+    job->hls_fallback_url = info.hls_manifest_url;
+    job->hls_fallback_ua = info.hls_user_agent;
 
     const bool audio_transcode =
         (job->snap.is_audio_only && opts.audio_format != core::AudioOutputFormat::Original);
@@ -433,6 +468,15 @@ std::uint64_t DownloadManager::enqueue(const core::MediaInfo& info,
 std::uint64_t DownloadManager::quick_download(std::string url,
                                               core::QualityPreference pref,
                                               const EnqueueOptions& opts) {
+    {
+        std::scoped_lock lock(mutex_);
+        if (auto dup = find_active_duplicate_locked(url)) {
+            notifications_.push_back(TrayNotificationEvent{
+                "VELOX", "URL is already active in the download queue", false});
+            return *dup;
+        }
+    }
+
     auto job = std::make_shared<JobInternal>();
     job->snap.id = next_id_.fetch_add(1);
     job->snap.title = url;
@@ -546,6 +590,9 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             job->metadata.comment = extracted->source_url;
             if (job->opts.embed_thumbnail) job->metadata.thumbnail_bytes = std::move(thumb);
             if (job->opts.embed_chapters) job->metadata.chapters = extracted->chapters;
+            job->video_id = extracted->id;
+            job->hls_fallback_url = extracted->hls_manifest_url;
+            job->hls_fallback_ua = extracted->hls_user_agent;
             job->streams = std::move(*sel);
         }
     }
@@ -558,8 +605,33 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
         : job->streams.output_extension;
 
     const std::string base_name = job->opts.custom_filename.empty()
-        ? core::sanitize_filename(job->snap.title)
+        ? core::format_filename_template(job->opts.filename_template,
+                                         job->snap.title,
+                                         job->snap.author,
+                                         job->snap.quality_label,
+                                         job->video_id)
         : core::sanitize_filename(job->opts.custom_filename);
+
+    // Pre-flight free disk space verification (prevents partial corruption on 4K/playlist runs)
+    {
+        std::error_code sec;
+        std::filesystem::create_directories(job->opts.output_dir, sec);
+        const auto sp = std::filesystem::space(job->opts.output_dir, sec);
+        if (!sec) {
+            std::uint64_t est_bytes = 0;
+            if (job->streams.video) est_bytes += job->streams.video->content_length;
+            if (job->streams.audio) est_bytes += job->streams.audio->content_length;
+            const std::uint64_t margin = 64ULL * 1024ULL * 1024ULL;
+            const std::uint64_t needed = (est_bytes > 0) ? (est_bytes + margin) : margin;
+            if (sp.available < needed) {
+                set_failed(std::format(
+                    "Insufficient disk space: {:.1f} MB free, {:.1f} MB required",
+                    static_cast<double>(sp.available) / (1024.0 * 1024.0),
+                    static_cast<double>(needed) / (1024.0 * 1024.0)));
+                return;
+            }
+        }
+    }
 
     std::filesystem::path desired =
         job->opts.output_dir / core::utf8_to_path(std::format("{}.{}", base_name, out_ext));
@@ -627,6 +699,44 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
         };
     };
 
+    // Zero-Fail HLS Auto-Fallback helper: if YouTube rejects direct MP4 Range with HTTP 403,
+    // transparently switch to the session's hlsManifestUrl (.m3u8) instead of failing!
+    auto try_hls_fallback = [&](const core::Error& err) -> bool {
+        if (stop.stop_requested() || err.http_status != 403 || job->hls_fallback_url.empty()) {
+            return false;
+        }
+        {
+            std::scoped_lock lock(mutex_);
+            job->snap.state = JobState::DownloadingVideo;
+            job->snap.error_message.clear();
+        }
+        core::ManifestDownloader mdown(http_);
+        core::ManifestDownloadTask mtask;
+        mtask.manifest_url = job->hls_fallback_url;
+        mtask.kind = core::ManifestKind::HlsM3u8;
+        mtask.output_path = final_path;
+        mtask.label = "HLS Fallback";
+        mtask.user_agent_override = job->hls_fallback_ua;
+        mtask.num_threads = std::min<std::size_t>(job->opts.threads, 4);
+        mtask.shared_limiter = global_limiter_;
+
+        auto hdl = mdown.download(
+            mtask,
+            [&](const core::DownloadProgress& p) {
+                std::scoped_lock lock(mutex_);
+                job->snap.downloaded_bytes = p.downloaded_bytes;
+                job->snap.total_bytes = p.total_bytes;
+                job->snap.speed_bps = p.speed_bytes_per_sec;
+                job->snap.eta_seconds = p.eta_seconds;
+                job->snap.progress = (p.total_bytes > 0)
+                    ? std::clamp(static_cast<float>(static_cast<double>(p.downloaded_bytes) /
+                                                    static_cast<double>(p.total_bytes)), 0.0f, 0.99f)
+                    : 0.0f;
+            },
+            stop);
+        return hdl.has_value();
+    };
+
     // Case A: HLS (.m3u8) / DASH (.mpd) Manifest Download
     const auto* primary_fmt = job->streams.video.has_value()
                                   ? &(*job->streams.video)
@@ -662,8 +772,12 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             },
             stop);
         if (!dl) {
-            set_failed(dl.error().to_string());
-            return;
+            if (!try_hls_fallback(dl.error())) {
+                set_failed(dl.error().to_string());
+                return;
+            }
+            // HLS fallback wrote final_path directly; skip post-muxing
+            goto job_completed;
         }
     } else if (!job->streams.needs_muxing) {
         // Case B: Single stream or Audio-only (with optional MP3/FLAC/Opus transcoding + cover art)
@@ -718,8 +832,12 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             stop);
 
         if (!dl) {
-            set_failed(dl.error().to_string());
-            return;
+            if (!try_hls_fallback(dl.error())) {
+                set_failed(dl.error().to_string());
+                return;
+            }
+            // HLS fallback wrote final_path directly; skip post-muxing
+            goto job_completed;
         }
 
         if (is_audio_transcode) {
@@ -808,6 +926,11 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             stop);
 
         if (!vdl) {
+            if (try_hls_fallback(vdl.error())) {
+                std::error_code ec;
+                std::filesystem::remove(temp_video, ec);
+                goto job_completed;
+            }
             set_failed(vdl.error().to_string());
             return;
         }
@@ -853,6 +976,12 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
             stop);
 
         if (!adl) {
+            if (try_hls_fallback(adl.error())) {
+                std::error_code ec;
+                std::filesystem::remove(temp_video, ec);
+                std::filesystem::remove(temp_audio, ec);
+                goto job_completed;
+            }
             set_failed(adl.error().to_string());
             return;
         }
@@ -874,6 +1003,7 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
         }
     }
 
+job_completed:
     std::string done_title;
     {
         std::scoped_lock lock(mutex_);

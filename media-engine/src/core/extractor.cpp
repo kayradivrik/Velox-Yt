@@ -317,6 +317,40 @@ std::string sanitize_filename(std::string_view raw) {
     return out;
 }
 
+std::string format_filename_template(std::string_view tmpl,
+                                     std::string_view title,
+                                     std::string_view channel,
+                                     std::string_view resolution,
+                                     std::string_view video_id) {
+    std::string out = tmpl.empty() ? std::string("{title}") : std::string(tmpl);
+    auto replace_all = [&](std::string_view key, std::string_view val) {
+        std::size_t pos = 0;
+        while ((pos = out.find(key, pos)) != std::string::npos) {
+            out.replace(pos, key.size(), val);
+            pos += val.size();
+        }
+    };
+    replace_all("{title}", title.empty() ? std::string_view("media_download") : title);
+    replace_all("{channel}", channel);
+    replace_all("{resolution}", resolution);
+    replace_all("{id}", video_id);
+
+    // Clean up empty bracket placeholders or leading separators when optional metadata is missing
+    for (std::string_view empty_tok : {" []", "[]", " ()", "()"}) {
+        std::size_t pos = 0;
+        while ((pos = out.find(empty_tok, pos)) != std::string::npos) {
+            out.erase(pos, empty_tok.size());
+        }
+    }
+    while (!out.empty() && (out.front() == ' ' || out.front() == '-')) {
+        out.erase(out.begin());
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '-')) {
+        out.pop_back();
+    }
+    return sanitize_filename(out);
+}
+
 std::filesystem::path utf8_to_path(std::string_view utf8) {
     return std::filesystem::path(
         std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
@@ -929,6 +963,10 @@ Result<MediaInfo> YouTubeExtractor::parse_player_response(const std::string& jso
     }
 
     const auto& sd = root["streamingData"];
+    if (sd.contains("hlsManifestUrl") && sd["hlsManifestUrl"].is_string()) {
+        info.hls_manifest_url = sd["hlsManifestUrl"].get<std::string>();
+        info.hls_user_agent = stream_ua;
+    }
     bool found_drm_only = false;
 
     auto ingest_array = [&](const char* key) {

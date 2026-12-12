@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -107,6 +108,8 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     cfg.always_on_top = j.value("always_on_top", cfg.always_on_top);
     cfg.default_quality = j.value("default_quality", cfg.default_quality);
     cfg.audio_format = j.value("audio_format", cfg.audio_format);
+    cfg.filename_template = j.value("filename_template", cfg.filename_template);
+    if (cfg.filename_template.empty()) cfg.filename_template = "{title}";
     cfg.threads = std::clamp<std::size_t>(j.value("threads", cfg.threads), 1, 64);
     cfg.max_concurrent_downloads = std::clamp<std::size_t>(
         j.value("max_concurrent_downloads", cfg.max_concurrent_downloads), 1, 6);
@@ -147,6 +150,7 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"always_on_top", always_on_top},
         {"default_quality", default_quality},
         {"audio_format", audio_format},
+        {"filename_template", filename_template},
         {"threads", threads},
         {"max_concurrent_downloads", max_concurrent_downloads},
         {"rate_limit_bps", rate_limit_bps},

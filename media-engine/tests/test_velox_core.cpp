@@ -328,6 +328,7 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     orig.collision_policy = FileCollisionPolicy::SkipExisting;
     orig.smart_auto_download = true;
     orig.audio_format = "flac";
+    orig.filename_template = "{channel} - {title} [{resolution}]";
     orig.post_queue_action = PostQueueAction::SleepPC;
     orig.total_downloads_completed = 42;
     orig.total_bytes_downloaded = 12ULL * 1024ULL * 1024ULL * 1024ULL;
@@ -349,6 +350,7 @@ TEST_CASE("VeloxConfig persists JSON round-trip cleanly", "[config]") {
     REQUIRE(loaded->collision_policy == FileCollisionPolicy::SkipExisting);
     REQUIRE(loaded->smart_auto_download == true);
     REQUIRE(loaded->audio_format == "flac");
+    REQUIRE(loaded->filename_template == "{channel} - {title} [{resolution}]");
     REQUIRE(loaded->post_queue_action == PostQueueAction::SleepPC);
     REQUIRE(loaded->total_downloads_completed == 42);
     REQUIRE(loaded->total_bytes_downloaded == orig.total_bytes_downloaded);
@@ -409,12 +411,64 @@ TEST_CASE("I18n provides complete 8-language localization with English default",
 TEST_CASE("SemVer parses and compares release tags accurately", "[updater]") {
     const auto v1 = SemVer::parse("v1.0.0");
     const auto v2 = SemVer::parse("v1.2.5");
-    const auto v3 = SemVer::parse("1.10.0");
+    const auto v3 = SemVer::parse("2.0.0");
     REQUIRE(v1.has_value());
     REQUIRE(v2.has_value());
     REQUIRE(v3.has_value());
     REQUIRE(*v2 > *v1);
     REQUIRE(*v3 > *v2);
+}
+
+TEST_CASE("SHA-256 self-updater integrity primitives match NIST vectors", "[updater]") {
+    REQUIRE(UpdateChecker::compute_sha256_hex("") ==
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    REQUIRE(UpdateChecker::compute_sha256_hex("abc") ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    ScopedTempDir tmp("sha256");
+    const auto sample = tmp.path / "sample.bin";
+    { std::ofstream out(sample, std::ios::binary); out << "abc"; }
+    auto fhash = UpdateChecker::compute_file_sha256(sample);
+    REQUIRE(fhash.has_value());
+    REQUIRE(*fhash == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    const std::string sums =
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  VELOX-Setup-v2.0.0-win64.exe\n"
+        "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 *VELOX-v2.0.0-win64-portable.zip\n";
+    auto found = UpdateChecker::find_expected_sha256(sums, "VELOX-Setup-v2.0.0-win64.exe");
+    REQUIRE(found.has_value());
+    REQUIRE(*found == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    auto found2 = UpdateChecker::find_expected_sha256(sums, "VELOX-v2.0.0-win64-portable.zip");
+    REQUIRE(found2.has_value());
+    REQUIRE(*found2 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    REQUIRE_FALSE(UpdateChecker::find_expected_sha256(sums, "missing.exe").has_value());
+}
+
+TEST_CASE("Filename templates format and sanitize safely", "[extractor]") {
+    REQUIRE(format_filename_template("{channel} - {title} [{resolution}]",
+                                     "Demo: Test?", "Blender Studio", "2160p", "aqz-KE-bpKQ") ==
+            "Blender Studio - Demo_ Test_ [2160p]");
+    REQUIRE(format_filename_template("{channel} - {title} [{resolution}]",
+                                     "Clean Clip", "", "", "abc12345678") ==
+            "Clean Clip");
+    REQUIRE(format_filename_template("{title} [{id}]", "Big Buck Bunny", "Blender", "1080p", "aqz-KE-bpKQ") ==
+            "Big Buck Bunny [aqz-KE-bpKQ]");
+}
+
+TEST_CASE("Logger exports a structured diagnostics report", "[logger]") {
+    ScopedTempDir tmp("diag");
+    LoggerConfig lcfg;
+    lcfg.min_level = LogLevel::Info;
+    lcfg.console_echo = false;
+    lcfg.file_path = tmp.path / "velox.log";
+    Logger::instance().configure(lcfg);
+    Logger::instance().info("DiagTest", "Diagnostics export smoke test");
+
+    auto report = Logger::export_diagnostics_report(tmp.path);
+    Logger::instance().shutdown();
+    REQUIRE_FALSE(report.empty());
+    REQUIRE(std::filesystem::exists(report));
+    REQUIRE(std::filesystem::file_size(report) > 100);
 }
 
 TEST_CASE("MediaMuxer transcodes WAV to MP3 320k and FLAC with metadata", "[muxer][integration]") {

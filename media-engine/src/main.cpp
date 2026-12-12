@@ -45,7 +45,7 @@ struct CliOptions {
     std::filesystem::path config_path;
     std::filesystem::path log_file;
     std::string language{"en"};
-    std::string github_repo{"velox-media/velox"};
+    std::string github_repo{"kayradivrik/Velox-Yt"};
     bool verbose{false};
     bool save_config{false};
     bool check_update{false};
@@ -549,7 +549,8 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // Configure structured rotating logger
+    // Configure structured rotating logger & crash minidump handler
+    media::core::Logger::install_crash_handler();
     media::core::LoggerConfig lcfg;
     lcfg.min_level = opts.verbose ? media::core::LogLevel::Debug : media::core::LogLevel::Info;
     lcfg.console_echo = opts.verbose;

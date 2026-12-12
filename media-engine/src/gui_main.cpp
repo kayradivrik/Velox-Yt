@@ -1,4 +1,5 @@
 #include "core/i18n.hpp"
+#include "core/logger.hpp"
 #include "gui/velox_app.hpp"
 #include "gui/win32_platform.hpp"
 
@@ -149,6 +150,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    media::core::Logger::install_crash_handler();
     OleInitialize(nullptr);
     ImGui_ImplWin32_EnableDpiAwareness();
 
@@ -165,13 +167,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     HDC screen_dc = GetDC(nullptr);
     const float dpi_scale = screen_dc ? (static_cast<float>(GetDeviceCaps(screen_dc, LOGPIXELSX)) / 96.0f) : 1.0f;
     if (screen_dc) ReleaseDC(nullptr, screen_dc);
-    const int init_w = static_cast<int>(1140.0f * dpi_scale);
-    const int init_h = static_cast<int>(740.0f * dpi_scale);
+    const int init_w = static_cast<int>(1180.0f * dpi_scale);
+    const int init_h = static_cast<int>(760.0f * dpi_scale);
 
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"VELOX Media Engine",
+        L"VELOX Studio",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, init_w, init_h,
         nullptr, nullptr, hInstance, nullptr);

@@ -11,7 +11,7 @@
 
 namespace media::core {
 
-inline constexpr std::string_view kVeloxVersion = "1.0.0";
+inline constexpr std::string_view kVeloxVersion = "2.0.0";
 
 enum class PostQueueAction : std::uint8_t {
     None = 0,
@@ -31,6 +31,7 @@ struct VeloxConfig {
     bool always_on_top{false};
     std::string default_quality{"1080p"};
     std::string audio_format{"original"};
+    std::string filename_template{"{title}"}; // {title}, {channel} - {title}, {title} [{resolution}]
     std::size_t threads{8};
     std::size_t max_concurrent_downloads{3};
     std::uint64_t rate_limit_bps{0};
