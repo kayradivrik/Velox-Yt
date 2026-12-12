@@ -98,10 +98,16 @@ jobs:
 
       - name: Configure & Build C++20 CLI + Tests
         run: |
+          set -o pipefail
           cmake -S media-engine -B media-engine/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DVELOX_BUILD_TESTS=ON
-          cmake --build media-engine/build --target media_engine velox_tests -j 4
+            -DVELOX_BUILD_TESTS=ON 2>&1 | tee linux_cfg.log
+          if ! cmake --build media-engine/build --target media_engine velox_tests -j 4 2>&1 | tee linux_build.log; then
+            grep -E "error:|undefined reference|CMake Error|FAILED:" linux_build.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Run CTest Suite
         run: |
