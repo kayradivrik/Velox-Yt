@@ -31,7 +31,7 @@
 | **Linux x64 (CLI)** | `VELOX-v2.9.1-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.1/VELOX-v2.9.1-linux-x64.tar.gz) |
 
 > [!IMPORTANT]
-> **Legal & Ethical Use Disclaimer:** VELOX Studio is an independent, open-source educational and personal-archiving project. It is **not** affiliated with, endorsed by, or associated with Google LLC or YouTube. VELOX explicitly rejects DRM-protected streams and never decrypts browser cookie databases. Users are solely responsible for ensuring they have the legal right or permission to access or archive any media and for complying with applicable copyright laws and platform Terms of Service.
+> **Educational & Legal Notice:** VELOX Studio is an independent, non-commercial, open-source systems programming project created strictly for educational, research, and lawful personal archiving purposes (such as user-owned, Creative Commons, or public-domain media). It is **not** affiliated with or endorsed by Google LLC, YouTube, or any third-party media platform. VELOX **explicitly refuses DRM-protected streams**, never bypasses paywalls, and hosts zero copyrighted media. By downloading or using this software, you accept sole responsibility for complying with applicable copyright laws and third-party Terms of Service. See the full [Legal Disclaimer & Compliance Policy](#legal-disclaimer-acceptable-use--compliance) below.
 
 ---
 
@@ -172,8 +172,48 @@ Every push and release tag automatically runs across GitHub Actions:
 
 ## Support & Contact
 
-- **Developer Email:** [projects.kayra@gmail.com](mailto:projects.kayra@gmail.com)
+- **Developer & Legal / Takedown Contact:** [projects.kayra@gmail.com](mailto:projects.kayra@gmail.com)
 - **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/kayradivrik/Velox-Yt/issues) or tap **Report to Developer** directly inside the Android app to send pre-filled diagnostic logs.
+
+---
+
+## Legal Disclaimer, Acceptable Use & Compliance
+
+Please read this section carefully before downloading, compiling, or using **VELOX Studio** (Desktop or Android).
+
+### 1. Educational & Non-Commercial Purpose
+VELOX Studio is an independent, non-commercial, open-source software engineering project built to demonstrate modern C++20 network programming (`HTTP/2`, `TLS 1.3`, segmented I/O, FFmpeg remuxing) and native Android media architecture (`Kotlin`, `Jetpack Compose`, `AndroidX Media3`, `MediaMuxer`, `AudioEffect` DSP). This project contains **no advertisements, no paid tiers, no monetization, and no commercial distribution**.
+
+### 2. No Affiliation & Trademark Notice
+VELOX Studio is **not** affiliated with, authorized by, maintained by, sponsored by, or endorsed by Google LLC, YouTube, Spotify AB, or any other third-party media platform. All product names, logos, and trademarks mentioned in documentation belong exclusively to their respective owners and are referenced strictly for interoperability and descriptive clarity.
+
+### 3. Strict DRM Refusal & Security Boundaries
+- **No DRM Circumvention:** VELOX explicitly checks for and rejects DRM-protected media streams (e.g., Widevine, FairPlay, PlayReady) and does **not** implement, include, or assist with any decryption or circumvention of digital rights management or access-control measures.
+- **No Credential / Browser Extraction:** VELOX never decrypts browser credential stores or protected cookie databases and never ships proprietary, leaked, or hardcoded third-party API keys.
+- **No Paywall Bypass:** VELOX does not bypass subscription gates, private access controls, or paid content restrictions.
+
+### 4. Zero Content Hosting & User-Initiated Operation
+The author and contributors of VELOX Studio do **not** host, store, mirror, index, proxy, stream, or distribute any third-party audio or video files. VELOX is a purely client-side tool that runs exclusively on the user's own device and only processes URLs or media explicitly supplied by the user.
+
+### 5. Acceptable Use & Sole User Responsibility
+You may use this software **only** for lawful purposes, including:
+- Media that you personally created or own the rights to;
+- Public-domain works and media published under permissive licenses (such as **Creative Commons**) that explicitly permit downloading or offline playback;
+- Content for which you have obtained explicit permission from the copyright holder or where permitted under applicable local copyright exceptions (e.g., personal archival/private copying where legally allowed).
+
+**Prohibited Uses:** Downloading copyrighted content without authorization, commercial exploitation, piracy, mass scraping, re-uploading, or redistributing third-party copyrighted works is strictly outside the intended purpose of this project. **The end user bears sole and exclusive legal responsibility** for verifying that their use complies with all applicable local, national, and international copyright laws (including DMCA, EU Copyright Directive, and Turkish FSEK No. 5846) as well as any third-party Terms of Service.
+
+### 6. Privacy & Local-Only Data
+VELOX Studio collects **zero telemetry, zero analytics, and zero personal data**. There are no user accounts, tracking SDKs, or cloud servers collecting your activity. Your library index, playlists, preferences, and listening statistics remain strictly local on your own device.
+
+### 7. No Warranty & Limitation of Liability
+THIS SOFTWARE IS PROVIDED **"AS IS"**, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, ACCOUNT SUSPENSION, THIRD-PARTY DISPUTE, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR MISUSE OF THE SOFTWARE.
+
+### 8. Copyright / DMCA & Good-Faith Contact
+The maintainer respects intellectual property rights and responds promptly to legitimate concerns. If you are a copyright holder, authorized agent, or platform representative and believe any part of this repository raises a valid legal or trademark concern, please contact **[projects.kayra@gmail.com](mailto:projects.kayra@gmail.com)** directly with specific details so the issue can be reviewed and resolved in good faith.
+
+### Türkçe Sorumluluk Reddi Özeti
+**VELOX Studio**, tamamen ticari olmayan, açık kaynaklı ve eğitim/yazılım geliştirme amaçlı bağımsız bir projedir. Google LLC, YouTube veya herhangi bir üçüncü parti platformla hiçbir resmi bağı yoktur. Uygulama **DRM korumalı akışları açıkça reddeder**, hiçbir ücretli/kapalı erişim kilidini aşmaz, telifli içerik barındırmaz ve dağıtmaz. Yazılımın telif hakkı mevzuatına (5846 sayılı FSEK ve uluslararası telif yasaları) ve ilgili platformların kullanım koşullarına uygun biçimde (yalnızca kendi içerikleriniz, kamu malı veya izinli/Creative Commons medya için) kullanılmasından **yalnızca kullanıcı sorumludur**. Yazılım "olduğu gibi" (AS IS) sunulur; yanlış veya izinsiz kullanımdan doğabilecek hiçbir hukuki veya teknik sonuçtan geliştirici sorumlu tutulamaz. Hak sahipleri her türlü bildirim için doğrudan **[projects.kayra@gmail.com](mailto:projects.kayra@gmail.com)** adresiyle iletişime geçebilir.
 
 ---
 
