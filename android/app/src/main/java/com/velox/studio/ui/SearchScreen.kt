@@ -66,7 +66,7 @@ fun SearchScreen(
     val isSearching by viewModel.isSearching.collectAsState()
     val error by viewModel.searchError.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
-    val downloadedIds = tracks.filter { !it.isVideo }.map { it.videoId }.toSet()
+    val downloadedIds = tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
 
     val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current

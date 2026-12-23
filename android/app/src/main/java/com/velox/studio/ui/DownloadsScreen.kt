@@ -93,6 +93,7 @@ fun DownloadsScreen(
                             if (job.state == DownloadState.DOWNLOADING ||
                                 job.state == DownloadState.EXTRACTING ||
                                 job.state == DownloadState.MUXING ||
+                                job.state == DownloadState.VERIFYING ||
                                 job.state == DownloadState.QUEUED
                             ) {
                                 viewModel.downloadEngine.cancelJob(job.id)
@@ -137,7 +138,9 @@ private fun DownloadJobCard(
         DownloadState.EXTRACTING -> strings.stateExtracting
         DownloadState.DOWNLOADING -> strings.stateDownloading
         DownloadState.MUXING -> strings.stateMuxing
-        DownloadState.COMPLETED -> strings.stateCompleted
+        DownloadState.VERIFYING -> strings.stateVerifying
+        DownloadState.COMPLETED -> if (job.isUntagged) "${strings.stateCompleted} (${strings.badgeUntagged})" else strings.stateCompleted
+        DownloadState.SKIPPED_DUPLICATE -> strings.stateSkippedDuplicate
         DownloadState.FAILED -> strings.stateFailed
         DownloadState.CANCELLED -> strings.stateCancelled
     }
@@ -178,7 +181,7 @@ private fun DownloadJobCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (job.state == DownloadState.COMPLETED) {
+            if (job.state == DownloadState.COMPLETED || job.state == DownloadState.SKIPPED_DUPLICATE) {
                 IconButton(onClick = onPlay) {
                     Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentBg)
                 }

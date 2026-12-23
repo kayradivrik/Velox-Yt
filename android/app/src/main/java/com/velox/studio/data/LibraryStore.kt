@@ -1,6 +1,7 @@
 package com.velox.studio.data
 
 import android.content.Context
+import com.velox.studio.core.VeloxLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,7 +10,14 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
-class LibraryStore(private val context: Context) {
+/**
+ * Separated Indexer & Local Storage module.
+ * Single local folder + crash-safe atomic JSON index with `.bak` recovery.
+ * Tracks `isMissing` (file moved/deleted/corrupt) and `isUntagged` (tag/cover failed without discarding file).
+ */
+class LibraryStore(private val baseDir: File) {
+
+    constructor(context: Context) : this(context.filesDir)
 
     private val json = Json {
         prettyPrint = true
@@ -17,12 +25,15 @@ class LibraryStore(private val context: Context) {
         encodeDefaults = true
     }
 
-    private val libraryFile = File(context.filesDir, "velox_library.json")
-    private val settingsFile = File(context.filesDir, "velox_settings.json")
-    val clientsCacheFile = File(context.filesDir, "clients_cache.json")
-    val coversDir: File = File(context.filesDir, "covers").apply { mkdirs() }
-    val offlineAudioDir: File = File(context.filesDir, "offline_audio").apply { mkdirs() }
-    val offlineVideoDir: File = File(context.filesDir, "offline_video").apply { mkdirs() }
+    private val libraryFile = File(baseDir, "velox_library.json")
+    private val settingsFile = File(baseDir, "velox_settings.json")
+    private val playbackStateFile = File(baseDir, "velox_player_state.json")
+    val clientsCacheFile = File(baseDir, "clients_cache.json")
+    val logFile = File(baseDir, "velox_diag.log")
+    val coversDir: File = File(baseDir, "covers").apply { mkdirs() }
+    val offlineAudioDir: File = File(baseDir, "offline_audio").apply { mkdirs() }
+    val offlineVideoDir: File = File(baseDir, "offline_video").apply { mkdirs() }
+    val stagingDir: File = File(baseDir, "staging_part").apply { mkdirs() }
 
     private val _tracks = MutableStateFlow<List<LibraryTrack>>(emptyList())
     val tracks: StateFlow<List<LibraryTrack>> = _tracks.asStateFlow()
@@ -37,28 +48,70 @@ class LibraryStore(private val context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     init {
+        baseDir.mkdirs()
         loadAll()
     }
 
     @Synchronized
     private fun loadAll() {
-        runCatching {
-            if (libraryFile.exists()) {
-                val snap = json.decodeFromString<LibrarySnapshot>(libraryFile.readText())
-                // Drop stale tracks whose local file was manually deleted
-                val valid = snap.tracks.filter { t ->
-                    t.localMediaPath.isBlank() || File(t.localMediaPath).exists()
+        val snap = AtomicFiles.readWithBackupRecovery(libraryFile, "LibraryStore") { text ->
+            json.decodeFromString<LibrarySnapshot>(text)
+        }
+        if (snap != null) {
+            var missingCount = 0
+            val reconciled = snap.tracks.map { t ->
+                if (t.localMediaPath.isNotBlank()) {
+                    val f = File(t.localMediaPath)
+                    val intact = f.exists() && f.length() > 0L
+                    if (!intact) missingCount++
+                    t.copy(isMissing = !intact)
+                } else {
+                    t
                 }
-                _tracks.value = valid
-                _likedIds.value = snap.likedVideoIds.toSet()
-                _playlists.value = snap.playlists
+            }
+            _tracks.value = reconciled
+            _likedIds.value = snap.likedVideoIds.toSet()
+            _playlists.value = snap.playlists
+            if (missingCount > 0) {
+                VeloxLog.warn(
+                    "LibraryStore",
+                    "Detected $missingCount track(s) with missing or empty local files (marked missing, preserved in index)",
+                    "INDEX_MISSING"
+                )
             }
         }
-        runCatching {
-            if (settingsFile.exists()) {
-                _settings.value = json.decodeFromString<AppSettings>(settingsFile.readText())
+
+        val loadedSettings = AtomicFiles.readWithBackupRecovery(settingsFile, "LibraryStore") { text ->
+            json.decodeFromString<AppSettings>(text)
+        }
+        if (loadedSettings != null) {
+            _settings.value = loadedSettings
+        }
+    }
+
+    @Synchronized
+    fun reconcileIndexFiles(): Int {
+        var missingCount = 0
+        var changed = false
+        val updated = _tracks.value.map { t ->
+            if (t.localMediaPath.isNotBlank()) {
+                val f = File(t.localMediaPath)
+                val nowMissing = !(f.exists() && f.length() > 0L)
+                if (nowMissing) missingCount++
+                if (nowMissing != t.isMissing) {
+                    changed = true
+                    t.copy(isMissing = nowMissing)
+                } else t
+            } else {
+                t
             }
         }
+        if (changed) {
+            _tracks.value = updated
+            saveLibrary()
+        }
+        VeloxLog.info("LibraryStore", "Reconciled index: ${updated.size} total, $missingCount missing", "RECONCILE")
+        return missingCount
     }
 
     @Synchronized
@@ -68,14 +121,38 @@ class LibraryStore(private val context: Context) {
             likedVideoIds = _likedIds.value.toList(),
             playlists = _playlists.value
         )
-        atomicWrite(libraryFile, json.encodeToString(snap))
+        try {
+            AtomicFiles.writeTextAtomic(libraryFile, json.encodeToString(snap))
+        } catch (t: Throwable) {
+            VeloxLog.error("LibraryStore", "Failed to save library index", "SAVE_LIB_ERR", t)
+        }
     }
 
     @Synchronized
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = transform(_settings.value)
         _settings.value = next
-        atomicWrite(settingsFile, json.encodeToString(next))
+        try {
+            AtomicFiles.writeTextAtomic(settingsFile, json.encodeToString(next))
+        } catch (t: Throwable) {
+            VeloxLog.error("LibraryStore", "Failed to save settings", "SAVE_SET_ERR", t)
+        }
+    }
+
+    @Synchronized
+    fun savePlaybackSnapshot(snapshot: PlaybackSnapshot) {
+        try {
+            AtomicFiles.writeTextAtomic(playbackStateFile, json.encodeToString(snapshot))
+        } catch (t: Throwable) {
+            VeloxLog.error("LibraryStore", "Failed to save playback state", "SAVE_PLAY_ERR", t)
+        }
+    }
+
+    @Synchronized
+    fun loadPlaybackSnapshot(): PlaybackSnapshot? {
+        return AtomicFiles.readWithBackupRecovery(playbackStateFile, "LibraryStore") { text ->
+            json.decodeFromString<PlaybackSnapshot>(text)
+        }
     }
 
     @Synchronized
@@ -88,11 +165,33 @@ class LibraryStore(private val context: Context) {
     }
 
     @Synchronized
+    fun markTrackMissing(trackId: String, reason: String) {
+        var found = false
+        _tracks.value = _tracks.value.map { t ->
+            if (t.id == trackId || t.videoId == trackId) {
+                found = true
+                t.copy(isMissing = true)
+            } else t
+        }
+        if (found) {
+            VeloxLog.warn("LibraryStore", "Marked track '$trackId' as missing: $reason", "TRACK_MISSING")
+            saveLibrary()
+        }
+    }
+
+    @Synchronized
     fun removeTrack(trackId: String) {
         val target = _tracks.value.find { it.id == trackId }
         if (target != null) {
             if (target.localMediaPath.isNotBlank()) {
-                runCatching { File(target.localMediaPath).delete() }
+                try {
+                    val f = File(target.localMediaPath)
+                    if (f.exists() && !f.delete()) {
+                        VeloxLog.warn("LibraryStore", "Could not delete file ${f.name}", "DEL_WARN")
+                    }
+                } catch (t: Throwable) {
+                    VeloxLog.warn("LibraryStore", "File delete exception for ${target.title}", "DEL_ERR", t)
+                }
             }
             _tracks.value = _tracks.value.filterNot { it.id == trackId }
             _playlists.value = _playlists.value.map { pl ->
@@ -151,21 +250,20 @@ class LibraryStore(private val context: Context) {
         saveLibrary()
     }
 
-    fun findDownloadedAudio(videoId: String): LibraryTrack? {
-        return _tracks.value.firstOrNull {
-            it.videoId == videoId && !it.isVideo && it.localMediaPath.isNotBlank() &&
-                File(it.localMediaPath).exists()
+    /**
+     * Idempotent index lookup: returns existing intact track for [videoId] and media kind.
+     */
+    fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {
+        return _tracks.value.firstOrNull { t ->
+            t.videoId == videoId && t.isVideo == isVideo && !t.isMissing &&
+                t.localMediaPath.isNotBlank() &&
+                File(t.localMediaPath).let { it.exists() && it.length() > 0L }
         }
     }
 
-    private fun atomicWrite(target: File, text: String) {
-        runCatching {
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(text, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(text, Charsets.UTF_8)
-                tmp.delete()
-            }
-        }
-    }
+    fun findDownloadedAudio(videoId: String): LibraryTrack? = findExistingTrack(videoId, isVideo = false)
+
+    fun untaggedTracks(): List<LibraryTrack> = _tracks.value.filter { it.isUntagged }
+
+    fun missingTracks(): List<LibraryTrack> = _tracks.value.filter { it.isMissing }
 }

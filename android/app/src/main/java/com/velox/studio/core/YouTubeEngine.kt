@@ -1,5 +1,6 @@
 package com.velox.studio.core
 
+import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.QualityOption
 import com.velox.studio.data.SearchItem
@@ -135,13 +136,19 @@ class YouTubeEngine(
             )
         )
 
+        fun computeBackoffMs(attempt: Int, baseMs: Long = 500L, maxMs: Long = 5000L): Long {
+            val safeAttempt = attempt.coerceIn(0, 6)
+            val delay = baseMs * (1L shl safeAttempt)
+            return delay.coerceAtMost(maxMs)
+        }
+
         fun parseProfilesJson(jsonText: String): Pair<List<YouTubeClientProfile>, String?> {
             val out = mutableListOf<YouTubeClientProfile>()
             var webVer: String? = null
-            runCatching {
+            try {
                 val root = Json.parseToJsonElement(jsonText).jsonObject
                 webVer = root["web_browse_version"]?.jsonPrimitive?.contentOrNull
-                val arr = root["clients"]?.jsonArray ?: return@runCatching
+                val arr = root["clients"]?.jsonArray ?: return out to webVer
                 for (el in arr) {
                     val obj = el.jsonObject
                     val name = obj["clientName"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -164,6 +171,8 @@ class YouTubeEngine(
                         )
                     }
                 }
+            } catch (t: Throwable) {
+                VeloxLog.error("YouTubeEngine", "Failed parsing clients.json", "CLIENTS_PARSE_ERR", t)
             }
             return out to webVer
         }
@@ -311,10 +320,12 @@ class YouTubeEngine(
                 if (clientsCacheFile != null && clientsCacheFile.exists()) {
                     val ageMs = now - clientsCacheFile.lastModified()
                     cacheFresh = ageMs in 0 until TimeUnit.HOURS.toMillis(24)
-                    val (parsed, wv) = parseProfilesJson(clientsCacheFile.readText())
-                    if (parsed.isNotEmpty()) {
-                        loaded = parsed
-                        if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                    val parsedCache = AtomicFiles.readWithBackupRecovery(clientsCacheFile, "YouTubeEngine") { text ->
+                        parseProfilesJson(text)
+                    }
+                    if (parsedCache != null && parsedCache.first.isNotEmpty()) {
+                        loaded = parsedCache.first
+                        if (!parsedCache.second.isNullOrBlank()) webBrowseVersion = parsedCache.second!!
                     }
                 }
                 cachedProfiles = loaded
@@ -323,7 +334,7 @@ class YouTubeEngine(
 
             if (needRemote && (forceRefresh || now - lastRemoteFetchMs > TimeUnit.MINUTES.toMillis(10))) {
                 lastRemoteFetchMs = now
-                runCatching {
+                try {
                     val shortClient = httpClient.newBuilder()
                         .connectTimeout(4, TimeUnit.SECONDS)
                         .readTimeout(4, TimeUnit.SECONDS)
@@ -336,10 +347,15 @@ class YouTubeEngine(
                             if (parsed.isNotEmpty()) {
                                 cachedProfiles = parsed
                                 if (!wv.isNullOrBlank()) webBrowseVersion = wv
-                                clientsCacheFile?.writeText(body)
+                                clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
+                                VeloxLog.info("YouTubeEngine", "Updated clients.json (${parsed.size} profiles)", "CLIENTS_SYNC")
                             }
+                        } else {
+                            VeloxLog.warn("YouTubeEngine", "Remote clients.json returned HTTP ${resp.code}", "CLIENTS_HTTP")
                         }
                     }
+                } catch (t: Throwable) {
+                    VeloxLog.warn("YouTubeEngine", "Remote clients.json fetch failed (using cached/builtin profiles)", "CLIENTS_NET", t)
                 }
             }
 
@@ -366,7 +382,8 @@ class YouTubeEngine(
                 cachedProfiles = parsed
                 if (!wv.isNullOrBlank()) webBrowseVersion = wv
                 lastRemoteFetchMs = System.currentTimeMillis()
-                clientsCacheFile?.writeText(body)
+                clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
+                VeloxLog.info("YouTubeEngine", "Force-refreshed clients.json (${parsed.size} profiles)", "CLIENTS_REFRESH")
                 parsed.size
             }
         }
@@ -489,7 +506,7 @@ class YouTubeEngine(
             }
         }.toString()
 
-        runCatching {
+        try {
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -505,8 +522,12 @@ class YouTubeEngine(
                     if (!vd.isNullOrBlank()) {
                         cachedVisitorData = vd
                     }
+                } else {
+                    VeloxLog.warn("YouTubeEngine", "visitor_id returned HTTP ${resp.code}", "VISITOR_HTTP")
                 }
             }
+        } catch (t: Throwable) {
+            VeloxLog.warn("YouTubeEngine", "visitor_id fetch failed (proceeding without fresh visitorData)", "VISITOR_ERR", t)
         }
         return cachedVisitorData
     }
@@ -523,14 +544,17 @@ class YouTubeEngine(
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
                 preferredClientName = profile.clientName
+                VeloxLog.info("YouTubeEngine", "Extracted $videoId via ${profile.clientName}", "EXTRACT_OK")
                 return@withContext res
             }
             val msg = res.exceptionOrNull()?.message.orEmpty()
+            VeloxLog.warn("YouTubeEngine", "Client ${profile.clientName} failed for $videoId: $msg", "CLIENT_FAIL")
             if (msg.contains("DRM", ignoreCase = true)) return@withContext res
             lastError = msg
         }
 
         // Emergency self-healing remote clients.json refresh if all cached profiles failed
+        VeloxLog.warn("YouTubeEngine", "All cached profiles failed for $videoId; triggering remote clients.json refresh", "SELF_HEAL")
         val refreshed = getActiveProfiles(forceRefresh = true)
         for (profile in refreshed) {
             if (initialProfiles.any { it.clientName == profile.clientName && it.clientVersion == profile.clientVersion }) {
@@ -539,11 +563,14 @@ class YouTubeEngine(
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
                 preferredClientName = profile.clientName
+                VeloxLog.info("YouTubeEngine", "Self-healed $videoId via ${profile.clientName}", "HEAL_OK")
                 return@withContext res
             }
             lastError = res.exceptionOrNull()?.message ?: lastError
+            VeloxLog.warn("YouTubeEngine", "Refreshed client ${profile.clientName} failed for $videoId: $lastError", "HEAL_FAIL")
         }
 
+        VeloxLog.error("YouTubeEngine", "Extraction exhausted all profiles for $videoId: $lastError", "EXTRACT_FAIL")
         Result.failure(RuntimeException(lastError))
     }
 

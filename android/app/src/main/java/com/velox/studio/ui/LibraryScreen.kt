@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.LibraryTrack
 import java.io.File
 
@@ -269,13 +270,16 @@ fun LibraryScreen(
                     // Open downloaded 1080p/4K MP4 in phone's native video player via MediaStore URI, or play audio fallback
                     val uriStr = t.mediaStoreUri
                     if (uriStr.isNotBlank()) {
-                        runCatching {
+                        try {
                             val intent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(Uri.parse(uriStr), "video/*")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             context.startActivity(intent)
-                        }.onFailure { viewModel.playLibraryTrack(t, videoTracks) }
+                        } catch (err: Throwable) {
+                            VeloxLog.warn("LibraryUI", "External video intent failed; falling back to internal player", "INTENT_ERR", err)
+                            viewModel.playLibraryTrack(t, videoTracks)
+                        }
                     } else {
                         viewModel.playLibraryTrack(t, videoTracks)
                     }
@@ -411,15 +415,21 @@ private fun TrackCollectionView(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        color = pal.textPrimary,
+                        color = if (track.isMissing) pal.textMuted else pal.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val brText = if (track.bitrateKbps > 0) " · ${track.bitrateKbps}k" else ""
+                    val statusTag = when {
+                        track.isMissing -> " · ${strings.badgeMissing}"
+                        track.isUntagged -> " · ${strings.badgeUntagged}"
+                        else -> ""
+                    }
                     Text(
-                        text = "${track.artist} · ${track.qualityLabel} · ${formatBytes(track.fileSizeBytes)}",
-                        color = pal.textSecondary,
+                        text = "${track.artist} · ${track.qualityLabel}$brText · ${formatBytes(track.fileSizeBytes)}$statusTag",
+                        color = if (track.isMissing) pal.danger else pal.textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

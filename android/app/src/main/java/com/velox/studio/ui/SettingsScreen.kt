@@ -1,5 +1,8 @@
 package com.velox.studio.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -29,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velox.studio.BuildConfig
+import com.velox.studio.core.LogLevel
+import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.ThemeId
 
 @Composable
@@ -42,6 +47,8 @@ fun SettingsScreen(
     val playback by viewModel.playerController.state.collectAsState()
     val statusMsg by viewModel.engineStatusMsg.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
+    val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val logEntries by VeloxLog.entries.collectAsState()
 
     Column(
         modifier = Modifier
@@ -244,8 +251,10 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(pal.accentBg)
                                 .clickable {
-                                    runCatching {
+                                    try {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                    } catch (err: Throwable) {
+                                        VeloxLog.error("SettingsUI", "Could not open release URL", "OPEN_URL_ERR", err)
                                     }
                                 }
                                 .padding(vertical = 11.dp),
@@ -256,6 +265,115 @@ fun SettingsScreen(
                                 color = pal.accentFg,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Diagnostics & Player Log Panel + Index Integrity Summary
+            val missingCount = tracks.count { it.isMissing }
+            val untaggedCount = tracks.count { it.isUntagged }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.diagLogsHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "Index: ${tracks.size} · ${strings.badgeMissing}: $missingCount · ${strings.badgeUntagged}: $untaggedCount",
+                    color = if (missingCount > 0) pal.danger else pal.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.libraryStore.reconcileIndexFiles() }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(strings.rescanIndex, color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable {
+                                try {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("VELOX Logs", VeloxLog.dumpText()))
+                                    VeloxLog.info("SettingsUI", "Copied ${logEntries.size} log lines to clipboard", "LOG_COPY")
+                                } catch (err: Throwable) {
+                                    VeloxLog.error("SettingsUI", "Clipboard copy failed", "CLIP_ERR", err)
+                                }
+                            }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(strings.copyLogs, color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { VeloxLog.clear() }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(strings.clearLogs, color = pal.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.bgCanvas)
+                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (logEntries.isEmpty()) {
+                        Text(
+                            text = strings.noLogsYet,
+                            color = pal.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp
+                        )
+                    } else {
+                        logEntries.takeLast(18).reversed().forEach { entry ->
+                            val lineColor = when (entry.level) {
+                                LogLevel.ERROR -> pal.danger
+                                LogLevel.WARN -> pal.accentBg
+                                LogLevel.INFO -> pal.textSecondary
+                            }
+                            Text(
+                                text = entry.formatLine(),
+                                color = lineColor,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
                             )
                         }
                     }

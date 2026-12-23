@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -112,7 +113,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
 
     val activeDownloadCount = jobs.count {
         it.state == DownloadState.QUEUED || it.state == DownloadState.EXTRACTING ||
-            it.state == DownloadState.DOWNLOADING || it.state == DownloadState.MUXING
+            it.state == DownloadState.DOWNLOADING || it.state == DownloadState.MUXING ||
+            it.state == DownloadState.VERIFYING
     }
 
     VeloxTheme(themeId = settings.theme) {
@@ -229,6 +231,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onPrev = { viewModel.playerController.skipPrevious() },
                     onNext = { viewModel.playerController.skipNext() },
                     onSeek = { viewModel.playerController.seekTo(it) },
+                    onVolumeChange = { viewModel.playerController.setVolume(it) },
                     onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
                     onToggleLike = { viewModel.libraryStore.toggleLike(playback.currentTrack!!.videoId) },
@@ -411,6 +414,7 @@ private fun NowPlayingSheet(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
+    onVolumeChange: (Float) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
@@ -485,6 +489,17 @@ private fun NowPlayingSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (playback.audioSpecLabel.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = playback.audioSpecLabel,
+                        color = pal.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IconButton(onClick = onToggleLike) {
                 Icon(
@@ -593,7 +608,56 @@ private fun NowPlayingSheet(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        if (playback.playbackError.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = playback.playbackError,
+                color = pal.danger,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.danger, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Player Volume Control (persisted atomically with queue & seek state)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VolumeUp,
+                contentDescription = strings.volumeLabel,
+                tint = pal.textMuted,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Slider(
+                value = playback.volume,
+                onValueChange = onVolumeChange,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = pal.textPrimary,
+                    activeTrackColor = pal.textPrimary,
+                    inactiveTrackColor = pal.border
+                )
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "${(playback.volume * 100).toInt()}%",
+                color = pal.textMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
 
         // Bottom Studio Action Pills: Offline Download | Add to Playlist | Sleep Timer
         Row(

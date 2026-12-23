@@ -14,24 +14,34 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.velox.studio.MainActivity
 import okhttp3.OkHttpClient
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Maps active YouTube stream URLs to their exact InnerTube User-Agent so ExoPlayer
- * never receives HTTP 403 when streaming live audio in the background.
+ * Thread-safe LRU cache mapping active YouTube stream URLs to their exact InnerTube User-Agent.
+ * Evicts only the least-recently-used entry when capacity (64) is reached, so an actively
+ * playing stream's User-Agent is never wiped mid-playback.
  */
 object StreamHeaderRegistry {
-    private val uaMap = ConcurrentHashMap<String, String>()
-
-    fun register(url: String, userAgent: String) {
-        if (url.isNotBlank() && userAgent.isNotBlank()) {
-            if (uaMap.size > 64) uaMap.clear()
-            uaMap[url] = userAgent
+    private const val MAX_ENTRIES = 64
+    private val lock = Any()
+    private val lru = object : LinkedHashMap<String, String>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+            return size > MAX_ENTRIES
         }
     }
 
-    fun lookup(url: String): String? = uaMap[url]
+    fun register(url: String, userAgent: String) {
+        if (url.isBlank() || userAgent.isBlank()) return
+        synchronized(lock) {
+            lru[url] = userAgent
+        }
+    }
+
+    fun lookup(url: String): String? = synchronized(lock) { lru[url] }
+
+    fun size(): Int = synchronized(lock) { lru.size }
+
+    fun clear() = synchronized(lock) { lru.clear() }
 }
 
 @OptIn(UnstableApi::class)

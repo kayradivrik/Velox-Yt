@@ -1,14 +1,11 @@
 package com.velox.studio.core
 
-import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
+import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.DownloadJob
 import com.velox.studio.data.DownloadState
 import com.velox.studio.data.ExtractedMedia
@@ -30,16 +27,39 @@ import kotlinx.coroutines.launch
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
+/**
+ * Separated Downloader & Muxer Worker Engine.
+ * Hardening invariants:
+ * 1. Idempotent queue: checks active jobs AND LibraryStore index before downloading.
+ * 2. Strict `.part` staging: partial/in-progress files NEVER enter offline_audio/ or offline_video/.
+ * 3. Mandatory MediaValidator verification before atomic `.part` -> final promotion.
+ * 4. Bounded retry with exponential backoff on transient network / 429 / 5xx errors, plus 403 URL refresh.
+ * 5. Resilient tagging via separated MediaTaggingService: tag/cover failures mark track `isUntagged`
+ *    and log cleanly without discarding the verified media file.
+ */
 class MediaDownloadEngine(
-    private val context: Context,
     private val ytEngine: YouTubeEngine,
-    private val libraryStore: LibraryStore
+    private val libraryStore: LibraryStore,
+    private val validator: MediaFileValidator,
+    private val tagger: MediaTaggingService
 ) {
+    constructor(
+        context: Context,
+        ytEngine: YouTubeEngine,
+        libraryStore: LibraryStore
+    ) : this(
+        ytEngine = ytEngine,
+        libraryStore = libraryStore,
+        validator = AndroidMediaFileValidator(),
+        tagger = AndroidMediaTagger(context, ytEngine.httpClient, libraryStore.coversDir)
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
@@ -49,6 +69,30 @@ class MediaDownloadEngine(
     companion object {
         private const val CHUNK_SIZE_BYTES = 9L * 1024L * 1024L // 9 MiB adaptive YouTube CDN chunks
         private const val RANGE_PACING_MS = 150L
+        private const val MAX_CHUNK_RETRIES = 3
+        private const val MAX_403_REFRESHES = 3
+    }
+
+    /**
+     * Removes orphaned `.part` files left over from a hard crash/power loss on startup.
+     */
+    fun sweepStalePartFiles(): Int {
+        var cleaned = 0
+        val dir = libraryStore.stagingDir
+        val files = dir.listFiles() ?: return 0
+        for (f in files) {
+            if (f.name.endsWith(".part") && activeJobs.isEmpty()) {
+                try {
+                    if (f.delete()) cleaned++
+                } catch (t: Throwable) {
+                    VeloxLog.warn("Downloader", "Could not sweep stale part ${f.name}", "SWEEP_WARN", t)
+                }
+            }
+        }
+        if (cleaned > 0) {
+            VeloxLog.info("Downloader", "Cleaned $cleaned stale .part staging file(s)", "SWEEP_OK")
+        }
+        return cleaned
     }
 
     fun enqueueQuickAudio(
@@ -57,12 +101,14 @@ class MediaDownloadEngine(
         artist: String,
         thumbnailUrl: String
     ): String {
-        val existing = _jobs.value.firstOrNull {
-            it.videoId == videoId && it.isAudioOnly &&
-                (it.state == DownloadState.QUEUED || it.state == DownloadState.EXTRACTING ||
-                    it.state == DownloadState.DOWNLOADING || it.state == DownloadState.MUXING)
+        // 1. Idempotency check against active in-flight jobs
+        findActiveJob(videoId, isAudioOnly = true)?.let { return it.id }
+
+        // 2. Idempotency check against verified local library index
+        val alreadyIndexed = libraryStore.findExistingTrack(videoId, isVideo = false)
+        if (alreadyIndexed != null) {
+            return recordSkippedDuplicate(alreadyIndexed, isAudioOnly = true)
         }
-        if (existing != null) return existing.id
 
         val jobId = UUID.randomUUID().toString()
         val initial = DownloadJob(
@@ -81,11 +127,13 @@ class MediaDownloadEngine(
             try {
                 val media = ytEngine.extract(videoId).getOrThrow()
                 val opt = media.qualityOptions.firstOrNull { it.isAudioOnly }
-                    ?: error("No audio stream found")
+                    ?: error("No audio stream found for $videoId")
                 executeDownload(jobId, media, opt)
             } catch (ce: CancellationException) {
+                VeloxLog.info("Downloader", "Cancelled audio job $videoId", "DL_CANCEL")
                 updateJob(jobId) { it.copy(state = DownloadState.CANCELLED, speedBps = 0.0) }
             } catch (t: Throwable) {
+                VeloxLog.error("Downloader", "Quick audio failed for $videoId", "DL_FAIL", t)
                 updateJob(jobId) {
                     it.copy(
                         state = DownloadState.FAILED,
@@ -101,6 +149,15 @@ class MediaDownloadEngine(
     }
 
     fun enqueueOption(media: ExtractedMedia, option: QualityOption): String {
+        // 1. Idempotency check against active in-flight jobs
+        findActiveJob(media.videoId, isAudioOnly = option.isAudioOnly)?.let { return it.id }
+
+        // 2. Idempotency check against verified local library index
+        val alreadyIndexed = libraryStore.findExistingTrack(media.videoId, isVideo = !option.isAudioOnly)
+        if (alreadyIndexed != null) {
+            return recordSkippedDuplicate(alreadyIndexed, isAudioOnly = option.isAudioOnly)
+        }
+
         val jobId = UUID.randomUUID().toString()
         val initial = DownloadJob(
             id = jobId,
@@ -119,8 +176,10 @@ class MediaDownloadEngine(
             try {
                 executeDownload(jobId, media, option)
             } catch (ce: CancellationException) {
+                VeloxLog.info("Downloader", "Cancelled job ${media.videoId}", "DL_CANCEL")
                 updateJob(jobId) { it.copy(state = DownloadState.CANCELLED, speedBps = 0.0) }
             } catch (t: Throwable) {
+                VeloxLog.error("Downloader", "Download failed for ${media.videoId}", "DL_FAIL", t)
                 updateJob(jobId) {
                     it.copy(
                         state = DownloadState.FAILED,
@@ -133,6 +192,92 @@ class MediaDownloadEngine(
             }
         }
         return jobId
+    }
+
+    /**
+     * Pure pipeline finalization step: verifies staged `.part` file, atomically promotes it to the
+     * target folder, runs MediaTaggingService (preserving file as `isUntagged` if tagging fails),
+     * and commits the track into LibraryStore. Directly testable in batch simulations.
+     */
+    fun verifyPromoteTagAndIndex(
+        stagedPartFile: File,
+        finalTargetFile: File,
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSeconds: Long,
+        thumbnailUrl: String,
+        qualityLabel: String,
+        isAudioOnly: Boolean,
+        ext: String
+    ): Result<LibraryTrack> {
+        // 1. Strict media validation before promoting `.part` -> final folder
+        val validation = validator.verify(
+            file = stagedPartFile,
+            expectVideo = !isAudioOnly,
+            expectedMinBytes = 1024L
+        )
+        if (!validation.valid) {
+            VeloxLog.error(
+                "Downloader",
+                "Rejected corrupt/partial staged file ${stagedPartFile.name}: ${validation.errorReason}",
+                "VERIFY_REJECT"
+            )
+            // Keep failed file out of final folder and remove broken .part
+            try {
+                stagedPartFile.delete()
+            } catch (delErr: Throwable) {
+                VeloxLog.warn("Downloader", "Could not delete rejected .part file", "DEL_PART_WARN", delErr)
+            }
+            return Result.failure(IllegalStateException(validation.errorReason))
+        }
+
+        // 2. Atomic move from `.part` staging -> final target directory
+        try {
+            AtomicFiles.promoteFileAtomic(stagedPartFile, finalTargetFile)
+        } catch (t: Throwable) {
+            VeloxLog.error("Downloader", "Atomic promote failed for $videoId", "PROMOTE_ERR", t)
+            return Result.failure(t)
+        }
+
+        // 3. Tagging & cover art (resilient: NEVER discards the verified media file on tag error!)
+        val tagResult = tagger.tagAndPublish(
+            mediaFile = finalTargetFile,
+            metadata = TagMetadata(
+                videoId = videoId,
+                title = title,
+                artist = artist,
+                durationSeconds = durationSeconds,
+                thumbnailUrl = thumbnailUrl,
+                isAudio = isAudioOnly,
+                ext = ext
+            )
+        )
+
+        val fileSize = finalTargetFile.length()
+        val effectiveDurSec = if (durationSeconds > 0L) durationSeconds else (validation.durationMs / 1000L)
+        val bitrateKbps = if (validation.bitrateBps > 0) validation.bitrateBps / 1000 else 0
+
+        val track = LibraryTrack(
+            id = UUID.randomUUID().toString(),
+            videoId = videoId,
+            title = title,
+            artist = artist,
+            durationSeconds = effectiveDurSec,
+            thumbnailUrl = thumbnailUrl,
+            localCoverPath = tagResult.coverPath,
+            localMediaPath = finalTargetFile.absolutePath,
+            mediaStoreUri = tagResult.mediaStoreUri,
+            isVideo = !isAudioOnly,
+            qualityLabel = qualityLabel,
+            fileSizeBytes = fileSize,
+            bitrateKbps = bitrateKbps,
+            isMissing = false,
+            isUntagged = tagResult.isUntagged,
+            tagError = tagResult.tagError
+        )
+        libraryStore.upsertTrack(track)
+        return Result.success(track)
     }
 
     fun cancelJob(jobId: String) {
@@ -148,9 +293,49 @@ class MediaDownloadEngine(
     fun clearFinished() {
         _jobs.value = _jobs.value.filterNot {
             it.state == DownloadState.COMPLETED ||
+                it.state == DownloadState.SKIPPED_DUPLICATE ||
                 it.state == DownloadState.FAILED ||
                 it.state == DownloadState.CANCELLED
         }
+    }
+
+    private fun findActiveJob(videoId: String, isAudioOnly: Boolean): DownloadJob? {
+        return _jobs.value.firstOrNull {
+            it.videoId == videoId && it.isAudioOnly == isAudioOnly &&
+                (it.state == DownloadState.QUEUED ||
+                    it.state == DownloadState.EXTRACTING ||
+                    it.state == DownloadState.DOWNLOADING ||
+                    it.state == DownloadState.MUXING ||
+                    it.state == DownloadState.VERIFYING)
+        }
+    }
+
+    private fun recordSkippedDuplicate(existing: LibraryTrack, isAudioOnly: Boolean): String {
+        val jobId = UUID.randomUUID().toString()
+        VeloxLog.info(
+            "Downloader",
+            "Idempotent skip: '${existing.title}' (${existing.videoId}) already indexed at ${existing.localMediaPath}",
+            "SKIP_DUP"
+        )
+        addJob(
+            DownloadJob(
+                id = jobId,
+                videoId = existing.videoId,
+                title = existing.title,
+                artist = existing.artist,
+                thumbnailUrl = existing.thumbnailUrl,
+                qualityLabel = existing.qualityLabel,
+                isAudioOnly = isAudioOnly,
+                state = DownloadState.SKIPPED_DUPLICATE,
+                progress = 1f,
+                downloadedBytes = existing.fileSizeBytes,
+                totalBytes = existing.fileSizeBytes,
+                outputPath = existing.localMediaPath,
+                mediaStoreUri = existing.mediaStoreUri,
+                isUntagged = existing.isUntagged
+            )
+        )
+        return jobId
     }
 
     private suspend fun executeDownload(
@@ -168,90 +353,87 @@ class MediaDownloadEngine(
             )
         }
 
-        // Cache album artwork locally so offline playback has crisp album cover in Airplane Mode
-        val coverPath = downloadCoverArt(media.videoId, media.thumbnailUrl)
         val safeBase = YouTubeEngine.sanitizeFilename(media.title)
         val ext = option.container.ifBlank { if (option.isAudioOnly) "m4a" else "mp4" }
         val targetDir = if (option.isAudioOnly) libraryStore.offlineAudioDir else libraryStore.offlineVideoDir
         val finalInternalFile = File(targetDir, "${safeBase}_${media.videoId}.$ext")
+        val stagedFinalPart = File(libraryStore.stagingDir, "velox_${jobId}_${media.videoId}.$ext.part")
 
-        if (!option.needsMuxing) {
-            val stream = option.videoFormat ?: option.audioFormat ?: error("No stream selected")
-            downloadStreamChunked(
-                jobId = jobId,
-                videoId = media.videoId,
-                initialFormat = stream,
-                outputFile = finalInternalFile,
-                progressStart = 0f,
-                progressSpan = 0.96f
-            )
-        } else {
-            val vfmt = option.videoFormat ?: error("Missing video stream")
-            val afmt = option.audioFormat ?: error("Missing audio stream")
-            val tmpVideo = File(context.cacheDir, "velox_${jobId}_v.${vfmt.container}")
-            val tmpAudio = File(context.cacheDir, "velox_${jobId}_a.${afmt.container}")
-            try {
+        try {
+            if (!option.needsMuxing) {
+                val stream = option.videoFormat ?: option.audioFormat ?: error("No stream selected")
                 downloadStreamChunked(
                     jobId = jobId,
                     videoId = media.videoId,
-                    initialFormat = vfmt,
-                    outputFile = tmpVideo,
+                    initialFormat = stream,
+                    partOutputFile = stagedFinalPart,
                     progressStart = 0f,
-                    progressSpan = 0.78f
+                    progressSpan = 0.92f
                 )
-                downloadStreamChunked(
-                    jobId = jobId,
-                    videoId = media.videoId,
-                    initialFormat = afmt,
-                    outputFile = tmpAudio,
-                    progressStart = 0.78f,
-                    progressSpan = 0.16f
-                )
-                updateJob(jobId) {
-                    it.copy(state = DownloadState.MUXING, progress = 0.96f, speedBps = 0.0)
+            } else {
+                val vfmt = option.videoFormat ?: error("Missing video stream")
+                val afmt = option.audioFormat ?: error("Missing audio stream")
+                val tmpVideoPart = File(libraryStore.stagingDir, "velox_${jobId}_v.${vfmt.container}.part")
+                val tmpAudioPart = File(libraryStore.stagingDir, "velox_${jobId}_a.${afmt.container}.part")
+                try {
+                    downloadStreamChunked(
+                        jobId = jobId,
+                        videoId = media.videoId,
+                        initialFormat = vfmt,
+                        partOutputFile = tmpVideoPart,
+                        progressStart = 0f,
+                        progressSpan = 0.74f
+                    )
+                    downloadStreamChunked(
+                        jobId = jobId,
+                        videoId = media.videoId,
+                        initialFormat = afmt,
+                        partOutputFile = tmpAudioPart,
+                        progressStart = 0.74f,
+                        progressSpan = 0.16f
+                    )
+                    updateJob(jobId) {
+                        it.copy(state = DownloadState.MUXING, progress = 0.92f, speedBps = 0.0)
+                    }
+                    muxLosslessNative(tmpVideoPart, tmpAudioPart, stagedFinalPart, ext)
+                } finally {
+                    safeDelete(tmpVideoPart)
+                    safeDelete(tmpAudioPart)
                 }
-                muxLosslessNative(tmpVideo, tmpAudio, finalInternalFile, ext)
-            } finally {
-                tmpVideo.delete()
-                tmpAudio.delete()
             }
-        }
 
-        // Also publish a copy into Android public Music/VELOX or Movies/VELOX via MediaStore
-        val exportedUri = exportToPublicMediaStore(
-            sourceFile = finalInternalFile,
-            displayName = "$safeBase.$ext",
-            isAudio = option.isAudioOnly,
-            ext = ext
-        )
+            updateJob(jobId) {
+                it.copy(state = DownloadState.VERIFYING, progress = 0.96f, speedBps = 0.0)
+            }
 
-        val fileSize = finalInternalFile.length()
-        val track = LibraryTrack(
-            id = UUID.randomUUID().toString(),
-            videoId = media.videoId,
-            title = media.title,
-            artist = media.author,
-            durationSeconds = media.durationSeconds,
-            thumbnailUrl = media.thumbnailUrl,
-            localCoverPath = coverPath,
-            localMediaPath = finalInternalFile.absolutePath,
-            mediaStoreUri = exportedUri,
-            isVideo = !option.isAudioOnly,
-            qualityLabel = option.label,
-            fileSizeBytes = fileSize
-        )
-        libraryStore.upsertTrack(track)
+            val track = verifyPromoteTagAndIndex(
+                stagedPartFile = stagedFinalPart,
+                finalTargetFile = finalInternalFile,
+                videoId = media.videoId,
+                title = media.title,
+                artist = media.author,
+                durationSeconds = media.durationSeconds,
+                thumbnailUrl = media.thumbnailUrl,
+                qualityLabel = option.label,
+                isAudioOnly = option.isAudioOnly,
+                ext = ext
+            ).getOrThrow()
 
-        updateJob(jobId) {
-            it.copy(
-                state = DownloadState.COMPLETED,
-                progress = 1f,
-                downloadedBytes = fileSize,
-                totalBytes = fileSize,
-                speedBps = 0.0,
-                outputPath = finalInternalFile.absolutePath,
-                mediaStoreUri = exportedUri
-            )
+            updateJob(jobId) {
+                it.copy(
+                    state = DownloadState.COMPLETED,
+                    progress = 1f,
+                    downloadedBytes = track.fileSizeBytes,
+                    totalBytes = track.fileSizeBytes,
+                    speedBps = 0.0,
+                    outputPath = track.localMediaPath,
+                    mediaStoreUri = track.mediaStoreUri,
+                    isUntagged = track.isUntagged
+                )
+            }
+        } catch (t: Throwable) {
+            safeDelete(stagedFinalPart)
+            throw t
         }
     }
 
@@ -259,7 +441,7 @@ class MediaDownloadEngine(
         jobId: String,
         videoId: String,
         initialFormat: StreamFormat,
-        outputFile: File,
+        partOutputFile: File,
         progressStart: Float,
         progressSpan: Float
     ) {
@@ -267,10 +449,11 @@ class MediaDownloadEngine(
         var offset = 0L
         var totalSize = activeFormat.contentLength
         var refreshAttempts = 0
+        var transientRetries = 0
         val startNs = System.nanoTime()
 
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { fos ->
+        partOutputFile.parentFile?.mkdirs()
+        FileOutputStream(partOutputFile).use { fos ->
             val buf = ByteArray(65536)
             while (coroutineContext.isActive) {
                 val rangeHeader = if (totalSize > 0L) {
@@ -287,84 +470,129 @@ class MediaDownloadEngine(
                     .get()
                     .build()
 
-                val response = ytEngine.httpClient.newCall(req).execute()
-                response.use { resp ->
-                    if ((resp.code == 403 || resp.code == 410) && refreshAttempts < 3) {
-                        val refreshed = ytEngine.refreshStreamFormat(
-                            videoId = videoId,
-                            targetItag = activeFormat.itag,
-                            expectedSize = totalSize,
-                            wantVideo = activeFormat.hasVideo,
-                            wantAudio = activeFormat.hasAudio,
-                            attemptIndex = refreshAttempts
-                        ).getOrNull()
-                        refreshAttempts++
-                        if (refreshed != null) {
-                            activeFormat = refreshed
-                            delay(250L)
+                try {
+                    val response = ytEngine.httpClient.newCall(req).execute()
+                    var completedStream = false
+                    var shouldRetryLoop = false
+
+                    response.use { resp ->
+                        if ((resp.code == 403 || resp.code == 410) && refreshAttempts < MAX_403_REFRESHES) {
+                            VeloxLog.warn(
+                                "Downloader",
+                                "HTTP ${resp.code} on $videoId at offset $offset; refreshing stream URL (attempt ${refreshAttempts + 1}/$MAX_403_REFRESHES)",
+                                "CDN_403_REFRESH"
+                            )
+                            val refreshed = ytEngine.refreshStreamFormat(
+                                videoId = videoId,
+                                targetItag = activeFormat.itag,
+                                expectedSize = totalSize,
+                                wantVideo = activeFormat.hasVideo,
+                                wantAudio = activeFormat.hasAudio,
+                                attemptIndex = refreshAttempts
+                            ).getOrNull()
+                            refreshAttempts++
+                            if (refreshed != null) {
+                                activeFormat = refreshed
+                                shouldRetryLoop = true
+                                return@use
+                            }
+                            error("HTTP ${resp.code} from YouTube CDN after refresh")
+                        }
+
+                        if ((resp.code == 429 || resp.code in 500..599) && transientRetries < MAX_CHUNK_RETRIES) {
+                            val waitMs = YouTubeEngine.computeBackoffMs(transientRetries)
+                            transientRetries++
+                            VeloxLog.warn(
+                                "Downloader",
+                                "Transient HTTP ${resp.code} on $videoId; backoff ${waitMs}ms ($transientRetries/$MAX_CHUNK_RETRIES)",
+                                "HTTP_BACKOFF"
+                            )
+                            shouldRetryLoop = true
+                            delay(waitMs)
                             return@use
                         }
-                        error("HTTP ${resp.code} from YouTube CDN")
-                    }
 
-                    if (resp.code != 200 && resp.code != 206) {
-                        error("Stream HTTP ${resp.code}")
-                    }
+                        if (resp.code != 200 && resp.code != 206) {
+                            error("Stream HTTP ${resp.code}")
+                        }
 
-                    if (totalSize <= 0L) {
-                        val cr = resp.header("Content-Range")
-                        val fromCr = cr?.substringAfter("/", "")?.toLongOrNull()
-                        val cl = resp.header("Content-Length")?.toLongOrNull()
-                        totalSize = fromCr ?: cl ?: 0L
-                    }
+                        if (totalSize <= 0L) {
+                            val cr = resp.header("Content-Range")
+                            val fromCr = cr?.substringAfter("/", "")?.toLongOrNull()
+                            val cl = resp.header("Content-Length")?.toLongOrNull()
+                            totalSize = fromCr ?: cl ?: 0L
+                        }
 
-                    val body = resp.body ?: error("Empty stream body")
-                    val stream = body.byteStream()
-                    var lastUiUpdateMs = 0L
+                        val body = resp.body ?: error("Empty stream body")
+                        val stream = body.byteStream()
+                        var lastUiUpdateMs = 0L
 
-                    while (coroutineContext.isActive) {
-                        val read = stream.read(buf)
-                        if (read <= 0) break
-                        fos.write(buf, 0, read)
-                        offset += read
+                        while (coroutineContext.isActive) {
+                            val read = stream.read(buf)
+                            if (read <= 0) break
+                            fos.write(buf, 0, read)
+                            offset += read
+                            transientRetries = 0 // Reset transient counter on real byte progress
 
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUiUpdateMs >= 140L) {
-                            lastUiUpdateMs = nowMs
-                            val elapsedSec = ((System.nanoTime() - startNs) / 1e9).coerceAtLeast(0.05)
-                            val bps = offset / elapsedSec
-                            val frac = if (totalSize > 0L) {
-                                (offset.toDouble() / totalSize.toDouble()).toFloat().coerceIn(0f, 1f)
-                            } else 0.5f
-                            updateJob(jobId) {
-                                it.copy(
-                                    progress = progressStart + frac * progressSpan,
-                                    downloadedBytes = offset,
-                                    totalBytes = if (totalSize > 0L) totalSize else it.totalBytes,
-                                    speedBps = bps
-                                )
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastUiUpdateMs >= 140L) {
+                                lastUiUpdateMs = nowMs
+                                val elapsedSec = ((System.nanoTime() - startNs) / 1e9).coerceAtLeast(0.05)
+                                val bps = offset / elapsedSec
+                                val frac = if (totalSize > 0L) {
+                                    (offset.toDouble() / totalSize.toDouble()).toFloat().coerceIn(0f, 1f)
+                                } else 0.5f
+                                updateJob(jobId) {
+                                    it.copy(
+                                        progress = progressStart + frac * progressSpan,
+                                        downloadedBytes = offset,
+                                        totalBytes = if (totalSize > 0L) totalSize else it.totalBytes,
+                                        speedBps = bps
+                                    )
+                                }
                             }
+                        }
+
+                        if (resp.code == 200 || (totalSize > 0L && offset >= totalSize)) {
+                            fos.flush()
+                            fos.fd.sync()
+                            completedStream = true
                         }
                     }
 
-                    if (resp.code == 200 || (totalSize > 0L && offset >= totalSize)) {
-                        fos.flush()
-                        return
+                    if (completedStream) return
+                    if (shouldRetryLoop) {
+                        delay(250L)
+                        continue
                     }
+                    delay(RANGE_PACING_MS)
+                } catch (io: IOException) {
+                    if (transientRetries >= MAX_CHUNK_RETRIES) {
+                        VeloxLog.error("Downloader", "Chunk IO failed after $MAX_CHUNK_RETRIES retries for $videoId", "IO_EXHAUSTED", io)
+                        throw io
+                    }
+                    val waitMs = YouTubeEngine.computeBackoffMs(transientRetries)
+                    transientRetries++
+                    VeloxLog.warn(
+                        "Downloader",
+                        "Network drop on $videoId at offset $offset; retrying in ${waitMs}ms ($transientRetries/$MAX_CHUNK_RETRIES)",
+                        "IO_BACKOFF",
+                        io
+                    )
+                    delay(waitMs)
                 }
-                delay(RANGE_PACING_MS)
             }
         }
     }
 
     /**
      * Pure native Android MediaExtractor + MediaMuxer lossless video+audio remuxer.
-     * Zero re-encoding, hardware-speed, zero external binaries!
+     * Writes strictly to [outputPartFile] (`.part`) — never directly into the final library folder.
      */
     private fun muxLosslessNative(
-        videoFile: File,
-        audioFile: File,
-        outputFile: File,
+        videoPartFile: File,
+        audioPartFile: File,
+        outputPartFile: File,
         containerExt: String
     ) {
         val formatFlag = if (containerExt.equals("webm", ignoreCase = true)) {
@@ -375,11 +603,11 @@ class MediaDownloadEngine(
 
         val vExtractor = MediaExtractor()
         val aExtractor = MediaExtractor()
-        val muxer = MediaMuxer(outputFile.absolutePath, formatFlag)
+        val muxer = MediaMuxer(outputPartFile.absolutePath, formatFlag)
 
         try {
-            vExtractor.setDataSource(videoFile.absolutePath)
-            aExtractor.setDataSource(audioFile.absolutePath)
+            vExtractor.setDataSource(videoPartFile.absolutePath)
+            aExtractor.setDataSource(audioPartFile.absolutePath)
 
             var vTrackIn = -1
             var vFormat: MediaFormat? = null
@@ -414,7 +642,7 @@ class MediaDownloadEngine(
             val aTrackOut = muxer.addTrack(aFormat)
             muxer.start()
 
-            val buffer = ByteBuffer.allocate(1024 * 1024) // 1 MiB sample buffer (handles 4K keyframes cleanly)
+            val buffer = ByteBuffer.allocate(1024 * 1024) // 1 MiB sample buffer
             val info = MediaCodec.BufferInfo()
 
             fun copyTrack(extractor: MediaExtractor, outTrack: Int) {
@@ -434,72 +662,32 @@ class MediaDownloadEngine(
             copyTrack(aExtractor, aTrackOut)
             muxer.stop()
         } finally {
-            runCatching { muxer.release() }
-            runCatching { vExtractor.release() }
-            runCatching { aExtractor.release() }
+            try {
+                muxer.release()
+            } catch (t: Throwable) {
+                VeloxLog.warn("MediaMuxer", "Muxer release warning", "MUX_REL", t)
+            }
+            try {
+                vExtractor.release()
+            } catch (t: Throwable) {
+                VeloxLog.warn("MediaMuxer", "Video extractor release warning", "VEX_REL", t)
+            }
+            try {
+                aExtractor.release()
+            } catch (t: Throwable) {
+                VeloxLog.warn("MediaMuxer", "Audio extractor release warning", "AEX_REL", t)
+            }
         }
     }
 
-    private fun downloadCoverArt(videoId: String, thumbUrl: String): String {
-        val coverFile = File(libraryStore.coversDir, "$videoId.jpg")
-        if (coverFile.exists() && coverFile.length() > 1024) return coverFile.absolutePath
-        return runCatching {
-            val req = Request.Builder().url(thumbUrl).get().build()
-            ytEngine.httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val bytes = resp.body?.bytes()
-                    if (bytes != null && bytes.size > 512) {
-                        coverFile.writeBytes(bytes)
-                        return@runCatching coverFile.absolutePath
-                    }
-                }
+    private fun safeDelete(file: File) {
+        try {
+            if (file.exists() && !file.delete()) {
+                VeloxLog.warn("Downloader", "Could not delete temp file ${file.name}", "DEL_TMP_WARN")
             }
-            ""
-        }.getOrDefault("")
-    }
-
-    private fun exportToPublicMediaStore(
-        sourceFile: File,
-        displayName: String,
-        isAudio: Boolean,
-        ext: String
-    ): String {
-        return runCatching {
-            val mime = when (ext.lowercase()) {
-                "m4a" -> "audio/mp4"
-                "mp3" -> "audio/mpeg"
-                "webm" -> if (isAudio) "audio/webm" else "video/webm"
-                else -> "video/mp4"
-            }
-            val resolver = context.contentResolver
-            val collection = if (isAudio) {
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val rel = if (isAudio) {
-                        "${Environment.DIRECTORY_MUSIC}/VELOX"
-                    } else {
-                        "${Environment.DIRECTORY_MOVIES}/VELOX"
-                    }
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-            }
-            val uri = resolver.insert(collection, values) ?: return ""
-            resolver.openOutputStream(uri)?.use { out ->
-                sourceFile.inputStream().use { inp -> inp.copyTo(out) }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                resolver.update(uri, done, null, null)
-            }
-            uri.toString()
-        }.getOrDefault("")
+        } catch (t: Throwable) {
+            VeloxLog.warn("Downloader", "Temp file delete error ${file.name}", "DEL_TMP_ERR", t)
+        }
     }
 
     private fun addJob(job: DownloadJob) {

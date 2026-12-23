@@ -6,13 +6,16 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
+import com.velox.studio.data.PlaybackSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,12 +37,20 @@ data class PlaybackUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val volume: Float = 1.0f,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val sleepTimerRemainingSec: Int = 0,
+    val audioSpecLabel: String = "",
     val playbackError: String = ""
 )
 
+/**
+ * Separated Player Controller module.
+ * - Persists queue, seek position, volume, shuffle, and repeat atomically on every state change.
+ * - Handles PlaybackException cleanly (logs codec/HTTP/IO details, marks deleted/corrupt local
+ *   tracks as `missing`, and auto-skips to the next playable track without crashing or looping).
+ */
 class PlayerController(
     private val context: Context,
     private val ytEngine: YouTubeEngine,
@@ -50,19 +61,82 @@ class PlayerController(
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var lastPersistMs: Long = 0L
+    private var consecutiveFailures: Int = 0
+    private var restoredPendingSeekMs: Long = 0L
+    private var loadedMediaOnce: Boolean = false
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    companion object {
+        /**
+         * Pure queue navigator that skips entries marked `isMissing` (or whose local file vanished).
+         * Returns -1 when no playable item exists so callers never enter an infinite skip loop.
+         */
+        fun findNextPlayableIndex(
+            queue: List<LibraryTrack>,
+            fromIndex: Int,
+            isPlayable: (LibraryTrack) -> Boolean
+        ): Int {
+            if (queue.isEmpty()) return -1
+            for (step in 1..queue.size) {
+                val candidate = (fromIndex + step).mod(queue.size)
+                if (isPlayable(queue[candidate])) return candidate
+            }
+            return -1
+        }
+    }
+
+    init {
+        restoreSavedSession()
+    }
+
+    private fun restoreSavedSession() {
+        val snap = libraryStore.loadPlaybackSnapshot() ?: return
+        if (snap.queue.isEmpty()) {
+            _state.value = _state.value.copy(
+                volume = snap.volume.coerceIn(0f, 1f),
+                shuffleEnabled = snap.shuffleEnabled,
+                repeatMode = snap.repeatMode
+            )
+            return
+        }
+        val idx = snap.currentIndex.coerceIn(0, snap.queue.lastIndex)
+        val track = snap.queue[idx]
+        restoredPendingSeekMs = snap.positionMs.coerceAtLeast(0L)
+        _state.value = _state.value.copy(
+            queue = snap.queue,
+            currentIndex = idx,
+            currentTrack = track,
+            positionMs = restoredPendingSeekMs,
+            durationMs = track.durationSeconds * 1000L,
+            volume = snap.volume.coerceIn(0f, 1f),
+            shuffleEnabled = snap.shuffleEnabled,
+            repeatMode = snap.repeatMode,
+            audioSpecLabel = formatTrackSpec(track)
+        )
+        VeloxLog.info(
+            "Player",
+            "Restored session: '${track.title}' at ${restoredPendingSeekMs / 1000}s (queue=${snap.queue.size}, vol=${(snap.volume * 100).toInt()}%)",
+            "SESSION_RESTORE"
+        )
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) consecutiveFailures = 0
             _state.value = _state.value.copy(isPlaying = isPlaying)
+            if (!isPlaying) persistSessionNow()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val dur = controller?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
             _state.value = _state.value.copy(isBuffering = buffering, durationMs = dur)
+            if (playbackState == Player.STATE_READY) {
+                consecutiveFailures = 0
+            }
             if (playbackState == Player.STATE_ENDED) {
                 onTrackEnded()
             }
@@ -70,6 +144,54 @@ class PlayerController(
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             _state.value = _state.value.copy(repeatMode = repeatMode)
+            persistSessionNow()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val cur = _state.value.currentTrack
+            val codeName = error.errorCodeName
+            val detail = error.cause?.message ?: error.message ?: "Unknown playback failure"
+            val msg = "Playback error [$codeName]: $detail"
+            VeloxLog.error(
+                "Player",
+                "Track '${cur?.title ?: "unknown"}' failed ($codeName): $detail",
+                codeName,
+                error
+            )
+
+            // If a local file failed IO or decoding, mark it missing in the index
+            if (cur != null && cur.localMediaPath.isNotBlank()) {
+                val f = File(cur.localMediaPath)
+                val isLocalIoOrDecode = !f.exists() || f.length() == 0L ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+                if (isLocalIoOrDecode) {
+                    libraryStore.markTrackMissing(cur.id, "$codeName: $detail")
+                    val updatedQ = _state.value.queue.map {
+                        if (it.id == cur.id) it.copy(isMissing = true) else it
+                    }
+                    _state.value = _state.value.copy(queue = updatedQ)
+                }
+            }
+
+            _state.value = _state.value.copy(
+                isPlaying = false,
+                isBuffering = false,
+                playbackError = msg
+            )
+
+            // Auto-skip to next playable track (bounded so we never loop endlessly)
+            val q = _state.value.queue
+            consecutiveFailures++
+            if (q.size > 1 && consecutiveFailures < q.size) {
+                val nextIdx = findNextPlayableIndex(q, _state.value.currentIndex) { !it.isMissing }
+                if (nextIdx >= 0 && nextIdx != _state.value.currentIndex) {
+                    VeloxLog.warn("Player", "Auto-skipping broken track -> index $nextIdx", "AUTO_SKIP")
+                    loadAndPlayIndex(nextIdx, skipDepth = consecutiveFailures)
+                }
+            }
         }
     }
 
@@ -79,11 +201,18 @@ class PlayerController(
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
         future.addListener({
-            runCatching {
+            try {
                 val ctrl = future.get()
                 controller = ctrl
+                ctrl.volume = _state.value.volume
                 ctrl.addListener(playerListener)
                 startProgressTicker()
+                VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
+            } catch (t: Throwable) {
+                VeloxLog.error("Player", "Failed to bind MediaSessionService", "SVC_BIND_ERR", t)
+                _state.value = _state.value.copy(
+                    playbackError = "Audio service unavailable: ${t.message ?: t::class.java.simpleName}"
+                )
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -93,12 +222,17 @@ class PlayerController(
         progressJob = scope.launch {
             while (isActive) {
                 val ctrl = controller
-                if (ctrl != null) {
+                if (ctrl != null && loadedMediaOnce) {
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L }
                         ?: ((_state.value.currentTrack?.durationSeconds ?: 0L) * 1000L)
                     if (pos != _state.value.positionMs || dur != _state.value.durationMs) {
                         _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
+                    }
+                    val now = System.currentTimeMillis()
+                    if (ctrl.isPlaying && now - lastPersistMs >= 5000L) {
+                        lastPersistMs = now
+                        persistSessionNow()
                     }
                 }
                 delay(400L)
@@ -107,6 +241,8 @@ class PlayerController(
     }
 
     fun playSingleTrack(track: LibraryTrack, queueContext: List<LibraryTrack> = listOf(track)) {
+        consecutiveFailures = 0
+        restoredPendingSeekMs = 0L
         val q = if (queueContext.isEmpty()) listOf(track) else queueContext
         val idx = q.indexOfFirst { it.id == track.id || it.videoId == track.videoId }.coerceAtLeast(0)
         _state.value = _state.value.copy(
@@ -116,14 +252,39 @@ class PlayerController(
             isBuffering = true,
             playbackError = ""
         )
-        loadAndPlayIndex(idx)
+        loadAndPlayIndex(idx, skipDepth = 0)
     }
 
-    private fun loadAndPlayIndex(index: Int) {
+    private fun loadAndPlayIndex(index: Int, skipDepth: Int = 0, initialSeekMs: Long = 0L) {
         val q = _state.value.queue
         if (index !in q.indices) return
         val requested = q[index]
-        // Prefer offline copy if already downloaded!
+
+        // If this was an offline track whose file was deleted/moved, mark it missing & advance!
+        if (requested.localMediaPath.isNotBlank()) {
+            val f = File(requested.localMediaPath)
+            if (!f.exists() || f.length() <= 0L) {
+                libraryStore.markTrackMissing(requested.id, "Local file missing or empty: ${f.name}")
+                val updatedQ = q.mapIndexed { i, t -> if (i == index) t.copy(isMissing = true) else t }
+                _state.value = _state.value.copy(
+                    queue = updatedQ,
+                    isBuffering = false,
+                    playbackError = "File missing: ${requested.title} — skipping to next track"
+                )
+                if (skipDepth + 1 < updatedQ.size) {
+                    val nextIdx = findNextPlayableIndex(updatedQ, index) { t ->
+                        !t.isMissing && (t.localMediaPath.isBlank() ||
+                            File(t.localMediaPath).let { it.exists() && it.length() > 0L })
+                    }
+                    if (nextIdx >= 0 && nextIdx != index) {
+                        loadAndPlayIndex(nextIdx, skipDepth = skipDepth + 1)
+                    }
+                }
+                return
+            }
+        }
+
+        // Prefer verified offline copy if already downloaded!
         val offline = libraryStore.findDownloadedAudio(requested.videoId)
         val activeTrack = offline ?: requested
 
@@ -131,36 +292,38 @@ class PlayerController(
             currentIndex = index,
             currentTrack = activeTrack,
             isBuffering = true,
-            positionMs = 0L,
+            positionMs = initialSeekMs,
             durationMs = activeTrack.durationSeconds * 1000L,
+            audioSpecLabel = formatTrackSpec(activeTrack),
             playbackError = ""
         )
+        persistSessionNow()
 
         scope.launch {
-            val resolvedUriAndUa: Pair<Uri, String?>? = withContext(Dispatchers.IO) {
+            val resolved: Result<Pair<Uri, String?>> = withContext(Dispatchers.IO) {
                 val localFile = activeTrack.localMediaPath.takeIf { it.isNotBlank() }?.let { File(it) }
-                if (localFile != null && localFile.exists()) {
-                    Uri.fromFile(localFile) to null
+                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                    Result.success(Uri.fromFile(localFile) to null)
                 } else {
-                    val extracted = ytEngine.extract(activeTrack.videoId).getOrNull()
-                    val bestAudio = extracted?.bestAudio
-                    if (bestAudio != null) {
+                    ytEngine.extract(activeTrack.videoId).mapCatching { extracted ->
+                        val bestAudio = extracted.bestAudio
+                            ?: error("No playable audio stream for ${activeTrack.videoId}")
                         Uri.parse(bestAudio.url) to bestAudio.userAgent
-                    } else {
-                        null
                     }
                 }
             }
 
-            if (resolvedUriAndUa == null) {
+            if (resolved.isFailure) {
+                val errMsg = resolved.exceptionOrNull()?.message ?: "Stream unavailable"
+                VeloxLog.error("Player", "Could not resolve '${activeTrack.title}': $errMsg", "RESOLVE_ERR")
                 _state.value = _state.value.copy(
                     isBuffering = false,
-                    playbackError = "Stream unavailable for ${activeTrack.title}"
+                    playbackError = "$errMsg (${activeTrack.title})"
                 )
                 return@launch
             }
 
-            val (uri, ua) = resolvedUriAndUa
+            val (uri, ua) = resolved.getOrThrow()
             if (!ua.isNullOrBlank()) {
                 StreamHeaderRegistry.register(uri.toString(), ua)
             }
@@ -181,40 +344,77 @@ class PlayerController(
                 .setMediaMetadata(metadata)
                 .build()
 
-            val ctrl = controller
-            if (ctrl != null) {
-                ctrl.setMediaItem(mediaItem)
-                ctrl.prepare()
-                ctrl.play()
-            } else {
+            var ctrl = controller
+            if (ctrl == null) {
                 connect()
                 delay(450L)
-                controller?.apply {
-                    setMediaItem(mediaItem)
-                    prepare()
-                    play()
+                ctrl = controller
+            }
+
+            if (ctrl != null) {
+                loadedMediaOnce = true
+                ctrl.volume = _state.value.volume
+                ctrl.setMediaItem(mediaItem)
+                ctrl.prepare()
+                if (initialSeekMs > 0L) {
+                    ctrl.seekTo(initialSeekMs)
                 }
+                ctrl.play()
+            } else {
+                VeloxLog.error("Player", "MediaController still null after reconnect", "CTRL_NULL")
+                _state.value = _state.value.copy(
+                    isBuffering = false,
+                    playbackError = "Audio service did not respond"
+                )
             }
         }
     }
 
     fun togglePlayPause() {
-        val ctrl = controller ?: return
-        if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
+        val s = _state.value
+        val ctrl = controller
+        if (!loadedMediaOnce && s.currentTrack != null && s.currentIndex in s.queue.indices) {
+            val resumeAt = restoredPendingSeekMs
+            restoredPendingSeekMs = 0L
+            loadAndPlayIndex(s.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
+            return
+        }
+        if (ctrl == null) {
+            connect()
+            return
+        }
+        if (ctrl.isPlaying) {
+            ctrl.pause()
+            persistSessionNow()
+        } else {
+            ctrl.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _state.value = _state.value.copy(positionMs = positionMs.coerceAtLeast(0L))
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.value = _state.value.copy(positionMs = clamped)
+        persistSessionNow()
+    }
+
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        controller?.volume = clamped
+        _state.value = _state.value.copy(volume = clamped)
+        persistSessionNow()
     }
 
     fun skipNext() {
         val s = _state.value
         if (s.queue.isEmpty()) return
+        consecutiveFailures = 0
         val nextIdx = if (s.shuffleEnabled && s.queue.size > 1) {
-            (s.queue.indices - s.currentIndex).random()
+            val candidates = s.queue.indices.filter { it != s.currentIndex && !s.queue[it].isMissing }
+            candidates.randomOrNull() ?: (s.currentIndex + 1) % s.queue.size
         } else {
-            (s.currentIndex + 1) % s.queue.size
+            findNextPlayableIndex(s.queue, s.currentIndex) { !it.isMissing }
+                .takeIf { it >= 0 } ?: (s.currentIndex + 1) % s.queue.size
         }
         loadAndPlayIndex(nextIdx)
     }
@@ -249,6 +449,7 @@ class PlayerController(
 
     fun toggleShuffle() {
         _state.value = _state.value.copy(shuffleEnabled = !_state.value.shuffleEnabled)
+        persistSessionNow()
     }
 
     fun cycleRepeatMode() {
@@ -258,6 +459,7 @@ class PlayerController(
             else -> Player.REPEAT_MODE_OFF
         }
         _state.value = _state.value.copy(repeatMode = next)
+        persistSessionNow()
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -276,11 +478,34 @@ class PlayerController(
             }
             if (remSec <= 0) {
                 controller?.pause()
+                persistSessionNow()
             }
         }
     }
 
+    private fun persistSessionNow() {
+        val s = _state.value
+        libraryStore.savePlaybackSnapshot(
+            PlaybackSnapshot(
+                queue = s.queue.take(100),
+                currentIndex = s.currentIndex,
+                positionMs = s.positionMs,
+                volume = s.volume,
+                shuffleEnabled = s.shuffleEnabled,
+                repeatMode = s.repeatMode
+            )
+        )
+    }
+
+    private fun formatTrackSpec(track: LibraryTrack): String {
+        val source = if (track.isDownloaded) "OFFLINE" else "STREAM"
+        val br = if (track.bitrateKbps > 0) " · ${track.bitrateKbps} kbps" else ""
+        val tag = if (track.isUntagged) " · UNTAGGED" else ""
+        return "$source · ${track.qualityLabel}$br$tag"
+    }
+
     fun release() {
+        persistSessionNow()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         controller?.removeListener(playerListener)

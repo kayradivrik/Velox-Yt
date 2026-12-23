@@ -102,9 +102,13 @@ data class LibraryTrack(
     val isVideo: Boolean = false,
     val qualityLabel: String = "M4A",
     val fileSizeBytes: Long = 0L,
+    val bitrateKbps: Int = 0,
+    val isMissing: Boolean = false,
+    val isUntagged: Boolean = false,
+    val tagError: String = "",
     val addedAtEpochMs: Long = System.currentTimeMillis()
 ) {
-    val isDownloaded: Boolean get() = localMediaPath.isNotBlank() || mediaStoreUri.isNotBlank()
+    val isDownloaded: Boolean get() = (localMediaPath.isNotBlank() || mediaStoreUri.isNotBlank()) && !isMissing
 }
 
 @Serializable
@@ -122,12 +126,24 @@ data class LibrarySnapshot(
     val playlists: List<UserPlaylist> = emptyList()
 )
 
+@Serializable
+data class PlaybackSnapshot(
+    val queue: List<LibraryTrack> = emptyList(),
+    val currentIndex: Int = -1,
+    val positionMs: Long = 0L,
+    val volume: Float = 1.0f,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = 0
+)
+
 enum class DownloadState {
     QUEUED,
     EXTRACTING,
     DOWNLOADING,
     MUXING,
+    VERIFYING,
     COMPLETED,
+    SKIPPED_DUPLICATE,
     FAILED,
     CANCELLED
 }
@@ -147,6 +163,7 @@ data class DownloadJob(
     val speedBps: Double = 0.0,
     val outputPath: String = "",
     val mediaStoreUri: String = "",
+    val isUntagged: Boolean = false,
     val errorMessage: String = ""
 )
 

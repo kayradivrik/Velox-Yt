@@ -2,6 +2,7 @@ package com.velox.studio
 
 import android.app.Application
 import com.velox.studio.core.MediaDownloadEngine
+import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.PlayerController
@@ -30,8 +31,10 @@ class VeloxApp : Application() {
             .build()
 
         libraryStore = LibraryStore(this)
+        VeloxLog.init(libraryStore.logFile)
         youtubeEngine = YouTubeEngine(httpClient, libraryStore.clientsCacheFile)
         downloadEngine = MediaDownloadEngine(this, youtubeEngine, libraryStore)
+        downloadEngine.sweepStalePartFiles()
         playerController = PlayerController(this, youtubeEngine, libraryStore)
         playerController.connect()
     }
