@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.2.0-dc2626?style=flat-square" alt="Release v2.2.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.3.0-dc2626?style=flat-square" alt="Release v2.3.0" /></a>
+  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android APK" />
   <img src="https://img.shields.io/badge/C%2B%2B-20-18181b?style=flat-square" alt="C++20" />
   <img src="https://img.shields.io/badge/UI-DirectX%2011%20%2B%20ImGui-18181b?style=flat-square" alt="DirectX 11 + ImGui" />
   <img src="https://img.shields.io/badge/tests-2%2C444%20assertions-16a34a?style=flat-square" alt="Tests Passing" />
@@ -39,7 +40,9 @@
 
 ---
 
-## Key Highlights (v2.2.0)
+## Key Highlights (v2.3.0)
+
+- **VELOX Android App (`android/` — `VELOX-v2.3.0-android.apk`):** Pure native Kotlin + Jetpack Compose + AndroidX Media3 (ExoPlayer) personal music player & video/audio downloader sharing the exact same evergreen [`clients.json`](clients.json) profile engine — screen-off background playback, lock-screen cover art, playlists, liked songs, sleep timer, Android Share Sheet (`Paylaş → VELOX`), native hardware-speed `MediaMuxer` lossless 1080p/4K MP4 muxing, and automatic `Music/VELOX` + `Movies/VELOX` export.
 
 - **3-Layer Evergreen Self-Healing YouTube Engine:** Designed for multi-year longevity without recompilation — combines a remote hot-patchable [`clients.json`](clients.json) profile catalog (24h local cache + automatic emergency refresh on total failure), live `INNERTUBE_CLIENT_VERSION` auto-discovery directly from YouTube (`TVHTML5` + Watch Page `QuickJS-ng` `base.js`), and automatic `.m3u8` HLS zero-fail fallback.
 

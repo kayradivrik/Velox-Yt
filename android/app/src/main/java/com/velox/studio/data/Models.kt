@@ -1,0 +1,159 @@
+package com.velox.studio.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ThemeId(val displayName: String) {
+    OBSIDIAN("Obsidian"),
+    CRIMSON("Crimson"),
+    ALABASTER("Alabaster"),
+    GRAPHITE("Graphite")
+}
+
+@Serializable
+data class AppSettings(
+    val theme: ThemeId = ThemeId.OBSIDIAN,
+    val language: String = "tr", // "tr" or "en"
+    val defaultQuality: String = "1080p", // "1080p", "best", "720p", "audio"
+    val preferredAudioOnly: Boolean = true
+)
+
+@Serializable
+data class YouTubeClientProfile(
+    val clientName: String,
+    val clientVersion: String,
+    val clientId: String,
+    val userAgent: String,
+    val deviceMake: String = "",
+    val deviceModel: String = "",
+    val osName: String = "",
+    val osVersion: String = "",
+    val androidSdkVersion: Int = 0
+)
+
+data class SearchItem(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val durationText: String,
+    val durationSeconds: Long,
+    val thumbnailUrl: String,
+    val viewCountText: String = ""
+) {
+    val watchUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
+}
+
+data class StreamFormat(
+    val itag: Int,
+    val url: String,
+    val mimeType: String,
+    val container: String,
+    val videoCodec: String,
+    val audioCodec: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrate: Long,
+    val contentLength: Long,
+    val hasVideo: Boolean,
+    val hasAudio: Boolean,
+    val userAgent: String
+)
+
+data class QualityOption(
+    val label: String,
+    val badge: String,
+    val container: String,
+    val videoCodec: String,
+    val audioCodec: String,
+    val height: Int,
+    val fps: Int,
+    val estimatedBytes: Long,
+    val videoFormat: StreamFormat?,
+    val audioFormat: StreamFormat?,
+    val needsMuxing: Boolean
+) {
+    val isAudioOnly: Boolean get() = videoFormat == null
+}
+
+data class ExtractedMedia(
+    val videoId: String,
+    val title: String,
+    val author: String,
+    val durationSeconds: Long,
+    val thumbnailUrl: String,
+    val sourceUrl: String,
+    val formats: List<StreamFormat>,
+    val qualityOptions: List<QualityOption>,
+    val bestAudio: StreamFormat?
+)
+
+@Serializable
+data class LibraryTrack(
+    val id: String,
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val durationSeconds: Long,
+    val thumbnailUrl: String,
+    val localCoverPath: String = "",
+    val localMediaPath: String = "",
+    val mediaStoreUri: String = "",
+    val isVideo: Boolean = false,
+    val qualityLabel: String = "M4A",
+    val fileSizeBytes: Long = 0L,
+    val addedAtEpochMs: Long = System.currentTimeMillis()
+) {
+    val isDownloaded: Boolean get() = localMediaPath.isNotBlank() || mediaStoreUri.isNotBlank()
+}
+
+@Serializable
+data class UserPlaylist(
+    val id: String,
+    val name: String,
+    val trackIds: List<String> = emptyList(),
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class LibrarySnapshot(
+    val tracks: List<LibraryTrack> = emptyList(),
+    val likedVideoIds: List<String> = emptyList(),
+    val playlists: List<UserPlaylist> = emptyList()
+)
+
+enum class DownloadState {
+    QUEUED,
+    EXTRACTING,
+    DOWNLOADING,
+    MUXING,
+    COMPLETED,
+    FAILED,
+    CANCELLED
+}
+
+data class DownloadJob(
+    val id: String,
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String,
+    val qualityLabel: String,
+    val isAudioOnly: Boolean,
+    val state: DownloadState = DownloadState.QUEUED,
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBps: Double = 0.0,
+    val outputPath: String = "",
+    val mediaStoreUri: String = "",
+    val errorMessage: String = ""
+)
+
+data class UpdateInfo(
+    val currentVersion: String,
+    val latestVersion: String,
+    val updateAvailable: Boolean,
+    val apkDownloadUrl: String,
+    val releaseUrl: String
+)

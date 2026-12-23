@@ -1,0 +1,273 @@
+package com.velox.studio.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.velox.studio.BuildConfig
+import com.velox.studio.data.ThemeId
+
+@Composable
+fun SettingsScreen(
+    viewModel: VeloxViewModel,
+    strings: UiStrings
+) {
+    val pal = LocalVeloxPalette.current
+    val context = LocalContext.current
+    val settings by viewModel.libraryStore.settings.collectAsState()
+    val playback by viewModel.playerController.state.collectAsState()
+    val statusMsg by viewModel.engineStatusMsg.collectAsState()
+    val updateInfo by viewModel.updateInfo.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pal.bgCanvas)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pal.bgHeader)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.settingsTitle,
+                color = pal.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // 1. Theme Selector (4 Signature VELOX Studio Themes)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.themeHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeId.entries.forEach { tid ->
+                        val active = settings.theme == tid
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurface)
+                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
+                                .clickable { viewModel.setTheme(tid) }
+                                .padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = tid.displayName,
+                                color = if (active) pal.accentFg else pal.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Language Selector (Türkçe / English)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.languageHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf("tr" to "Türkçe", "en" to "English").forEach { (code, name) ->
+                        val active = settings.language == code
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurface)
+                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
+                                .clickable { viewModel.setLanguage(code) }
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = name,
+                                color = if (active) pal.accentFg else pal.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Sleep Timer Quick Presets
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val activeLabel = if (playback.sleepTimerRemainingSec > 0) {
+                    "${strings.sleepTimer} (${formatDuration(playback.sleepTimerRemainingSec.toLong())})"
+                } else {
+                    strings.sleepTimer
+                }
+                Text(
+                    text = activeLabel.uppercase(),
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0, 15, 30, 60).forEach { mins ->
+                        val lbl = if (mins == 0) strings.sleepOff else "${mins}m"
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.bgSurface)
+                                .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                                .clickable { viewModel.playerController.setSleepTimerMinutes(mins) }
+                                .padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(lbl, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+
+            // 4. Self-Healing Engine (clients.json) & Updates
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.engineHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "VELOX Android v${BuildConfig.VERSION_NAME} · Media3 · OkHttp HTTP/2 · MediaMuxer",
+                    color = pal.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.refreshRemoteProfiles() }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(strings.refreshProfiles, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.checkForUpdates() }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(strings.checkUpdates, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                if (statusMsg.isNotBlank()) {
+                    Text(
+                        text = statusMsg,
+                        color = pal.accentBg,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                }
+
+                val up = updateInfo
+                if (up != null && up.updateAvailable) {
+                    val targetUrl = up.apkDownloadUrl.ifBlank { up.releaseUrl }
+                    if (targetUrl.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.accentBg)
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                    }
+                                }
+                                .padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "${strings.updateAvailable}: v${up.latestVersion}",
+                                color = pal.accentFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = strings.shareTip,
+                color = pal.textMuted,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}

@@ -1,6 +1,11 @@
 # Build & dependency caches
 build/
 media-engine/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/dist/
+android/local.properties
 out/
 cmake-build-*/
 _deps/
@@ -19,6 +24,10 @@ media-engine/dist/
 *.pdb
 *.ilk
 *.zip
+*.apk
+*.aab
+*.keystore
+*.jks
 
 # Runtime user config, queues, logs, checkpoints & cookies
 velox.json

@@ -1,0 +1,802 @@
+package com.velox.studio.core
+
+import com.velox.studio.data.ExtractedMedia
+import com.velox.studio.data.QualityOption
+import com.velox.studio.data.SearchItem
+import com.velox.studio.data.StreamFormat
+import com.velox.studio.data.UpdateInfo
+import com.velox.studio.data.YouTubeClientProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class YouTubeEngine(
+    val httpClient: OkHttpClient,
+    private val clientsCacheFile: File? = null
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var cachedProfiles: List<YouTubeClientProfile> = emptyList()
+
+    @Volatile
+    private var webBrowseVersion: String = "2.20250925.01.00"
+
+    @Volatile
+    private var preferredClientName: String = ""
+
+    @Volatile
+    private var cachedVisitorData: String = ""
+
+    @Volatile
+    private var lastRemoteFetchMs: Long = 0L
+
+    companion object {
+        const val REMOTE_CLIENTS_URL =
+            "https://raw.githubusercontent.com/kayradivrik/Velox-Yt/main/clients.json"
+        const val GITHUB_RELEASES_API =
+            "https://api.github.com/repos/kayradivrik/Velox-Yt/releases/latest"
+
+        private val VIDEO_ID_PATTERNS = listOf(
+            Regex("""(?:youtube\.com|music\.youtube\.com)/watch\?(?:[^#]*&)?v=([a-zA-Z0-9_-]{11})"""),
+            Regex("""youtu\.be/([a-zA-Z0-9_-]{11})"""),
+            Regex("""youtube\.com/(?:shorts|embed|live|v)/([a-zA-Z0-9_-]{11})"""),
+            Regex("""^([a-zA-Z0-9_-]{11})$""")
+        )
+
+        fun extractVideoId(input: String): String? {
+            val trimmed = input.trim()
+            for (pat in VIDEO_ID_PATTERNS) {
+                val match = pat.find(trimmed)
+                if (match != null && match.groupValues.size >= 2) {
+                    return match.groupValues[1]
+                }
+            }
+            return null
+        }
+
+        fun extractFirstUrl(text: String): String? {
+            val m = Regex("""(https?://[^\s"'<>]+)""", RegexOption.IGNORE_CASE).find(text)
+            return m?.groupValues?.getOrNull(1)?.trimEnd('.', ',', ')', ';')
+        }
+
+        fun sanitizeFilename(raw: String): String {
+            val cleaned = raw.map { c ->
+                if (c.code < 0x20 || c in "<>:\"/\\|?*") '_' else c
+            }.joinToString("").trim().trimEnd('.')
+            val safe = cleaned.ifBlank { "velox_media" }
+            return if (safe.length > 100) safe.take(100).trimEnd(' ', '.') else safe
+        }
+
+        fun builtinProfiles(): List<YouTubeClientProfile> = listOf(
+            YouTubeClientProfile(
+                clientName = "VISIONOS",
+                clientVersion = "1.02",
+                clientId = "101",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice17,1",
+                osName = "visionOS",
+                osVersion = "26.5.23O471"
+            ),
+            YouTubeClientProfile(
+                clientName = "IOS_PRODUCER",
+                clientVersion = "0.147.945",
+                clientId = "92",
+                userAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82"
+            ),
+            YouTubeClientProfile(
+                clientName = "TVHTML5",
+                clientVersion = "7.20250923.13.00",
+                clientId = "7",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            ),
+            YouTubeClientProfile(
+                clientName = "IOS",
+                clientVersion = "21.26.4",
+                clientId = "5",
+                userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82"
+            ),
+            YouTubeClientProfile(
+                clientName = "ANDROID",
+                clientVersion = "21.26.364",
+                clientId = "3",
+                userAgent = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+                osName = "Android",
+                osVersion = "11",
+                androidSdkVersion = 30
+            )
+        )
+
+        fun parseProfilesJson(jsonText: String): Pair<List<YouTubeClientProfile>, String?> {
+            val out = mutableListOf<YouTubeClientProfile>()
+            var webVer: String? = null
+            runCatching {
+                val root = Json.parseToJsonElement(jsonText).jsonObject
+                webVer = root["web_browse_version"]?.jsonPrimitive?.contentOrNull
+                val arr = root["clients"]?.jsonArray ?: return@runCatching
+                for (el in arr) {
+                    val obj = el.jsonObject
+                    val name = obj["clientName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val ver = obj["clientVersion"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val id = obj["clientId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val ua = obj["userAgent"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (name.isNotBlank() && ver.isNotBlank() && id.isNotBlank() && ua.isNotBlank()) {
+                        out.add(
+                            YouTubeClientProfile(
+                                clientName = name,
+                                clientVersion = ver,
+                                clientId = id,
+                                userAgent = ua,
+                                deviceMake = obj["deviceMake"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                deviceModel = obj["deviceModel"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                osName = obj["osName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                osVersion = obj["osVersion"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                androidSdkVersion = obj["androidSdkVersion"]?.jsonPrimitive?.intOrNull ?: 0
+                            )
+                        )
+                    }
+                }
+            }
+            return out to webVer
+        }
+
+        fun parseDurationTextToSeconds(text: String): Long {
+            val parts = text.trim().split(":").mapNotNull { it.toLongOrNull() }
+            return when (parts.size) {
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                2 -> parts[0] * 60 + parts[1]
+                1 -> parts[0]
+                else -> 0L
+            }
+        }
+
+        fun buildQualityOptions(formats: List<StreamFormat>): List<QualityOption> {
+            val audios = formats.filter { it.hasAudio && !it.hasVideo }
+            fun pickAudio(preferMp4: Boolean): StreamFormat? {
+                return audios.maxByOrNull { f ->
+                    var score = 0L
+                    if (preferMp4 && (f.container == "m4a" || f.audioCodec.startsWith("mp4a"))) score += 100_000_000L
+                    if (!preferMp4 && (f.container == "webm" || f.audioCodec.startsWith("opus"))) score += 100_000_000L
+                    if (f.audioCodec.startsWith("mp4a")) score += 20_000_000L
+                    if (f.audioCodec.startsWith("opus")) score += 25_000_000L
+                    score + f.bitrate
+                }
+            }
+
+            val options = mutableListOf<QualityOption>()
+
+            // Best Audio Only option first for Music users (M4A AAC plays everywhere & supports album art)
+            val bestM4a = pickAudio(preferMp4 = true)
+            if (bestM4a != null) {
+                options.add(
+                    QualityOption(
+                        label = "Audio (M4A)",
+                        badge = "MUSIC",
+                        container = bestM4a.container.ifBlank { "m4a" },
+                        videoCodec = "",
+                        audioCodec = prettyAudioCodec(bestM4a.audioCodec),
+                        height = 0,
+                        fps = 0,
+                        estimatedBytes = bestM4a.contentLength,
+                        videoFormat = null,
+                        audioFormat = bestM4a,
+                        needsMuxing = false
+                    )
+                )
+            }
+
+            // Group videos by resolution height (prefer MP4 H.264 for universal Android MediaMuxer compatibility!)
+            val byHeight = mutableMapOf<Int, StreamFormat>()
+            for (f in formats) {
+                if (!f.hasVideo) continue
+                val h = if (f.height > 0) f.height else 720
+                val prev = byHeight[h]
+                if (prev == null || videoRank(f) > videoRank(prev)) {
+                    byHeight[h] = f
+                }
+            }
+
+            val sortedHeights = byHeight.keys.sortedDescending()
+            for (h in sortedHeights) {
+                val vf = byHeight[h] ?: continue
+                val badge = when {
+                    h >= 2160 -> "4K UHD"
+                    h >= 1440 -> "2K QHD"
+                    h == 1080 -> "RECOMMENDED"
+                    else -> ""
+                }
+                if (vf.hasAudio) {
+                    options.add(
+                        QualityOption(
+                            label = "${h}p",
+                            badge = badge,
+                            container = vf.container.ifBlank { "mp4" },
+                            videoCodec = prettyVideoCodec(vf.videoCodec),
+                            audioCodec = prettyAudioCodec(vf.audioCodec),
+                            height = h,
+                            fps = vf.fps,
+                            estimatedBytes = vf.contentLength,
+                            videoFormat = vf,
+                            audioFormat = null,
+                            needsMuxing = false
+                        )
+                    )
+                } else {
+                    val preferMp4 = vf.container == "mp4"
+                    val af = pickAudio(preferMp4)
+                    val outExt = if (vf.container == "mp4" && af?.container == "m4a") "mp4"
+                    else if (vf.container == "webm" && af?.container == "webm") "webm"
+                    else "mp4"
+                    options.add(
+                        QualityOption(
+                            label = "${h}p",
+                            badge = badge,
+                            container = outExt,
+                            videoCodec = prettyVideoCodec(vf.videoCodec),
+                            audioCodec = af?.let { prettyAudioCodec(it.audioCodec) } ?: "AAC",
+                            height = h,
+                            fps = vf.fps,
+                            estimatedBytes = vf.contentLength + (af?.contentLength ?: 0L),
+                            videoFormat = vf,
+                            audioFormat = af,
+                            needsMuxing = af != null
+                        )
+                    )
+                }
+            }
+            return options
+        }
+
+        private fun videoRank(f: StreamFormat): Long {
+            val codecScore = when {
+                f.videoCodec.startsWith("avc1") -> 3_000_000_000L
+                f.videoCodec.startsWith("vp9") || f.videoCodec.startsWith("vp09") -> 2_000_000_000L
+                f.videoCodec.startsWith("av01") -> 1_000_000_000L
+                else -> 500_000_000L
+            }
+            val mp4Bonus = if (f.container == "mp4") 500_000_000L else 0L
+            return codecScore + mp4Bonus + f.fps * 1_000_000L + f.bitrate
+        }
+
+        fun prettyVideoCodec(raw: String): String = when {
+            raw.startsWith("avc1") -> "H.264"
+            raw.startsWith("vp9") || raw.startsWith("vp09") -> "VP9"
+            raw.startsWith("av01") -> "AV1"
+            else -> raw.uppercase().ifBlank { "VIDEO" }
+        }
+
+        fun prettyAudioCodec(raw: String): String = when {
+            raw.startsWith("mp4a") -> "AAC"
+            raw.startsWith("opus") -> "OPUS"
+            else -> raw.uppercase().ifBlank { "AUDIO" }
+        }
+    }
+
+    suspend fun getActiveProfiles(forceRefresh: Boolean = false): List<YouTubeClientProfile> =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            var needRemote = forceRefresh
+
+            if (cachedProfiles.isEmpty()) {
+                var loaded = builtinProfiles()
+                var cacheFresh = false
+                if (clientsCacheFile != null && clientsCacheFile.exists()) {
+                    val ageMs = now - clientsCacheFile.lastModified()
+                    cacheFresh = ageMs in 0 until TimeUnit.HOURS.toMillis(24)
+                    val (parsed, wv) = parseProfilesJson(clientsCacheFile.readText())
+                    if (parsed.isNotEmpty()) {
+                        loaded = parsed
+                        if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                    }
+                }
+                cachedProfiles = loaded
+                if (!cacheFresh) needRemote = true
+            }
+
+            if (needRemote && (forceRefresh || now - lastRemoteFetchMs > TimeUnit.MINUTES.toMillis(10))) {
+                lastRemoteFetchMs = now
+                runCatching {
+                    val shortClient = httpClient.newBuilder()
+                        .connectTimeout(4, TimeUnit.SECONDS)
+                        .readTimeout(4, TimeUnit.SECONDS)
+                        .build()
+                    val req = Request.Builder().url(REMOTE_CLIENTS_URL).get().build()
+                    shortClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string().orEmpty()
+                            val (parsed, wv) = parseProfilesJson(body)
+                            if (parsed.isNotEmpty()) {
+                                cachedProfiles = parsed
+                                if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                                clientsCacheFile?.writeText(body)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val list = cachedProfiles.ifEmpty { builtinProfiles() }.toMutableList()
+            val pref = preferredClientName
+            if (pref.isNotBlank()) {
+                val idx = list.indexOfFirst { it.clientName == pref }
+                if (idx > 0) {
+                    val item = list.removeAt(idx)
+                    list.add(0, item)
+                }
+            }
+            list
+        }
+
+    suspend fun forceRefreshProfiles(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url(REMOTE_CLIENTS_URL).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val body = resp.body?.string().orEmpty()
+                val (parsed, wv) = parseProfilesJson(body)
+                if (parsed.isEmpty()) error("No valid profiles in clients.json")
+                cachedProfiles = parsed
+                if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                lastRemoteFetchMs = System.currentTimeMillis()
+                clientsCacheFile?.writeText(body)
+                parsed.size
+            }
+        }
+    }
+
+    suspend fun search(query: String): Result<List<SearchItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (query.isBlank()) return@runCatching emptyList()
+            getActiveProfiles(false)
+            val visitor = fetchVisitorData()
+
+            val payload = buildJsonObject {
+                put("query", query.trim())
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", "WEB")
+                        put("clientVersion", webBrowseVersion)
+                        put("hl", "en")
+                        put("gl", "US")
+                        if (visitor.isNotBlank()) put("visitorData", visitor)
+                    }
+                }
+            }.toString()
+
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", webBrowseVersion)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .build()
+
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Search HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+
+            val root = json.parseToJsonElement(body)
+            val results = mutableListOf<SearchItem>()
+            val seen = mutableSetOf<String>()
+            walkSearchResults(root, results, seen)
+            results
+        }
+    }
+
+    private fun walkSearchResults(
+        node: JsonElement,
+        out: MutableList<SearchItem>,
+        seen: MutableSet<String>
+    ) {
+        if (out.size >= 30) return
+        when (node) {
+            is JsonObject -> {
+                val vr = node["videoRenderer"] as? JsonObject
+                if (vr != null) {
+                    val vid = vr["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (vid.length == 11 && seen.add(vid)) {
+                        val title = extractTextField(vr["title"]).ifBlank { "Video $vid" }
+                        val artist = extractTextField(vr["ownerText"])
+                            .ifBlank { extractTextField(vr["longBylineText"]) }
+                            .ifBlank { "YouTube" }
+                        val durText = extractTextField(vr["lengthText"])
+                        val views = extractTextField(vr["shortViewCountText"])
+                        // Skip livestreams with no duration text when browsing music
+                        if (durText.isNotBlank()) {
+                            out.add(
+                                SearchItem(
+                                    videoId = vid,
+                                    title = title,
+                                    artist = artist,
+                                    durationText = durText,
+                                    durationSeconds = parseDurationTextToSeconds(durText),
+                                    thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                    viewCountText = views
+                                )
+                            )
+                        }
+                    }
+                }
+                for (value in node.values) {
+                    walkSearchResults(value, out, seen)
+                }
+            }
+            is JsonArray -> {
+                for (el in node) {
+                    walkSearchResults(el, out, seen)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun extractTextField(el: JsonElement?): String {
+        val obj = el as? JsonObject ?: return ""
+        obj["simpleText"]?.jsonPrimitive?.contentOrNull?.let { return it }
+        val runs = obj["runs"] as? JsonArray ?: return ""
+        return runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+            .joinToString("")
+    }
+
+    private suspend fun fetchVisitorData(forceFresh: Boolean = false): String {
+        if (!forceFresh && cachedVisitorData.isNotBlank()) return cachedVisitorData
+        val profiles = getActiveProfiles(false)
+        val p = profiles.firstOrNull() ?: builtinProfiles().first()
+
+        val payload = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", p.clientName)
+                    put("clientVersion", p.clientVersion)
+                    if (p.deviceMake.isNotBlank()) put("deviceMake", p.deviceMake)
+                    if (p.deviceModel.isNotBlank()) put("deviceModel", p.deviceModel)
+                    if (p.osName.isNotBlank()) put("osName", p.osName)
+                    if (p.osVersion.isNotBlank()) put("osVersion", p.osVersion)
+                    if (p.androidSdkVersion > 0) put("androidSdkVersion", p.androidSdkVersion)
+                    put("hl", "en")
+                    put("gl", "US")
+                }
+            }
+        }.toString()
+
+        runCatching {
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("User-Agent", p.userAgent)
+                .header("X-YouTube-Client-Name", p.clientId)
+                .header("X-YouTube-Client-Version", p.clientVersion)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val vd = obj["responseContext"]?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
+                    if (!vd.isNullOrBlank()) {
+                        cachedVisitorData = vd
+                    }
+                }
+            }
+        }
+        return cachedVisitorData
+    }
+
+    suspend fun extract(urlOrId: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
+        val videoId = extractVideoId(urlOrId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid YouTube link or video ID"))
+
+        val visitor = fetchVisitorData()
+        val initialProfiles = getActiveProfiles(false)
+        var lastError = "Extraction failed"
+
+        for (profile in initialProfiles) {
+            val res = tryProfile(videoId, profile, visitor)
+            if (res.isSuccess) {
+                preferredClientName = profile.clientName
+                return@withContext res
+            }
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("DRM", ignoreCase = true)) return@withContext res
+            lastError = msg
+        }
+
+        // Emergency self-healing remote clients.json refresh if all cached profiles failed
+        val refreshed = getActiveProfiles(forceRefresh = true)
+        for (profile in refreshed) {
+            if (initialProfiles.any { it.clientName == profile.clientName && it.clientVersion == profile.clientVersion }) {
+                continue
+            }
+            val res = tryProfile(videoId, profile, visitor)
+            if (res.isSuccess) {
+                preferredClientName = profile.clientName
+                return@withContext res
+            }
+            lastError = res.exceptionOrNull()?.message ?: lastError
+        }
+
+        Result.failure(RuntimeException(lastError))
+    }
+
+    suspend fun refreshStreamFormat(
+        videoId: String,
+        targetItag: Int,
+        expectedSize: Long,
+        wantVideo: Boolean,
+        wantAudio: Boolean,
+        attemptIndex: Int
+    ): Result<StreamFormat> = withContext(Dispatchers.IO) {
+        val visitor = fetchVisitorData(forceFresh = true)
+        val order = getActiveProfiles(forceRefresh = attemptIndex >= 2).toMutableList()
+        if (order.size >= 2 && attemptIndex % 2 == 1) {
+            val first = order[0]
+            order[0] = order[1]
+            order[1] = first
+        }
+        var lastErr = "No matching stream found"
+        for (profile in order) {
+            val res = tryProfile(videoId, profile, visitor)
+            val media = res.getOrNull()
+            if (media == null) {
+                lastErr = res.exceptionOrNull()?.message ?: lastErr
+                continue
+            }
+            val exact = media.formats.firstOrNull { f ->
+                f.itag == targetItag && (expectedSize <= 0L || f.contentLength <= 0L || f.contentLength == expectedSize)
+            } ?: media.formats.firstOrNull { f ->
+                expectedSize > 0L && f.contentLength == expectedSize &&
+                    f.hasVideo == wantVideo && f.hasAudio == wantAudio
+            }
+            if (exact != null) {
+                preferredClientName = profile.clientName
+                return@withContext Result.success(exact)
+            }
+        }
+        Result.failure(RuntimeException(lastErr))
+    }
+
+    private fun tryProfile(
+        videoId: String,
+        p: YouTubeClientProfile,
+        visitorData: String
+    ): Result<ExtractedMedia> = runCatching {
+        val payload = buildJsonObject {
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", p.clientName)
+                    put("clientVersion", p.clientVersion)
+                    put("userAgent", p.userAgent)
+                    put("hl", "en")
+                    put("gl", "US")
+                    if (visitorData.isNotBlank()) put("visitorData", visitorData)
+                    if (p.deviceMake.isNotBlank()) put("deviceMake", p.deviceMake)
+                    if (p.deviceModel.isNotBlank()) put("deviceModel", p.deviceModel)
+                    if (p.osName.isNotBlank()) put("osName", p.osName)
+                    if (p.osVersion.isNotBlank()) put("osVersion", p.osVersion)
+                    if (p.androidSdkVersion > 0) put("androidSdkVersion", p.androidSdkVersion)
+                }
+            }
+        }.toString()
+
+        val reqBuilder = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", p.userAgent)
+            .header("X-YouTube-Client-Name", p.clientId)
+            .header("X-YouTube-Client-Version", p.clientVersion)
+        if (visitorData.isNotBlank()) {
+            reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+        }
+
+        val body = httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("InnerTube ${p.clientName} HTTP ${resp.code}")
+            resp.body?.string().orEmpty()
+        }
+
+        parsePlayerResponse(body, videoId, p.userAgent)
+    }
+
+    private fun parsePlayerResponse(
+        body: String,
+        videoId: String,
+        streamUa: String
+    ): ExtractedMedia {
+        val root = json.parseToJsonElement(body).jsonObject
+        val playability = root["playabilityStatus"]?.jsonObject
+        val status = playability?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (status.isNotBlank() && status != "OK") {
+            val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull ?: status
+            error("YouTube unavailable: $reason")
+        }
+
+        val vd = root["videoDetails"]?.jsonObject
+        val title = vd?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Video $videoId" }
+        val author = vd?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "YouTube" }
+        val durSec = vd?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        val thumb = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        val sd = root["streamingData"]?.jsonObject ?: error("No streamingData in response")
+        val formats = mutableListOf<StreamFormat>()
+        var foundDrmOnly = false
+
+        fun ingest(key: String) {
+            val arr = sd[key] as? JsonArray ?: return
+            for (el in arr) {
+                val item = el as? JsonObject ?: continue
+                if (item.containsKey("drmFamilies") ||
+                    item["isDrm"]?.jsonPrimitive?.contentOrNull == "true"
+                ) {
+                    foundDrmOnly = true
+                    continue
+                }
+                val directUrl = item["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (directUrl.isBlank()) continue
+
+                val mime = item["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val parsed = parseMime(mime)
+                formats.add(
+                    StreamFormat(
+                        itag = item["itag"]?.jsonPrimitive?.intOrNull ?: 0,
+                        url = directUrl,
+                        mimeType = mime,
+                        container = parsed.container,
+                        videoCodec = parsed.vcodec,
+                        audioCodec = parsed.acodec,
+                        width = item["width"]?.jsonPrimitive?.intOrNull ?: 0,
+                        height = item["height"]?.jsonPrimitive?.intOrNull ?: 0,
+                        fps = item["fps"]?.jsonPrimitive?.intOrNull ?: 0,
+                        bitrate = item["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        contentLength = item["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
+                        hasVideo = parsed.hasVideo,
+                        hasAudio = parsed.hasAudio,
+                        userAgent = streamUa
+                    )
+                )
+            }
+        }
+
+        ingest("adaptiveFormats")
+        ingest("formats")
+
+        if (formats.isEmpty()) {
+            if (foundDrmOnly) error("DRM-protected stream cannot be downloaded")
+            error("No usable non-DRM streams returned")
+        }
+
+        val options = buildQualityOptions(formats)
+        val bestAudio = options.firstOrNull { it.isAudioOnly }?.audioFormat
+            ?: formats.filter { it.hasAudio }.maxByOrNull { it.bitrate }
+
+        return ExtractedMedia(
+            videoId = videoId,
+            title = title,
+            author = author,
+            durationSeconds = durSec,
+            thumbnailUrl = thumb,
+            sourceUrl = "https://www.youtube.com/watch?v=$videoId",
+            formats = formats,
+            qualityOptions = options,
+            bestAudio = bestAudio
+        )
+    }
+
+    private data class ParsedMime(
+        val container: String,
+        val vcodec: String,
+        val acodec: String,
+        val hasVideo: Boolean,
+        val hasAudio: Boolean
+    )
+
+    private fun parseMime(mimeFull: String): ParsedMime {
+        val low = mimeFull.lowercase()
+        val base = low.substringBefore(";")
+        val isVideo = base.startsWith("video/")
+        val isAudio = base.startsWith("audio/")
+        var container = base.substringAfter("/", "mp4")
+        if (container == "mp4" && isAudio) container = "m4a"
+
+        var vcodec = ""
+        var acodec = ""
+        var hasV = isVideo
+        var hasA = isAudio
+        val codecsMatch = Regex("""codecs="([^"]+)"""").find(low)
+        val codecsStr = codecsMatch?.groupValues?.getOrNull(1).orEmpty()
+        if (codecsStr.isNotBlank()) {
+            val parts = codecsStr.split(",").map { it.trim() }
+            if (parts.size >= 2) {
+                vcodec = parts[0]
+                acodec = parts[1]
+                hasV = true
+                hasA = true
+            } else if (isVideo) {
+                vcodec = parts[0]
+                hasV = true
+            } else if (isAudio) {
+                acodec = parts[0]
+                hasA = true
+            }
+        }
+        return ParsedMime(container, vcodec, acodec, hasV, hasA)
+    }
+
+    suspend fun checkLatestRelease(currentVersion: String): Result<UpdateInfo> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(GITHUB_RELEASES_API)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "VELOX-Android/$currentVersion")
+                    .build()
+                val body = httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+                val root = json.parseToJsonElement(body).jsonObject
+                val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v")
+                val htmlUrl = root["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                var apkUrl = ""
+                val assets = root["assets"] as? JsonArray
+                if (assets != null) {
+                    for (a in assets) {
+                        val ao = a as? JsonObject ?: continue
+                        val name = ao["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = ao["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            break
+                        }
+                    }
+                }
+                UpdateInfo(
+                    currentVersion = currentVersion,
+                    latestVersion = tag.ifBlank { currentVersion },
+                    updateAvailable = isNewerVersion(tag, currentVersion),
+                    apkDownloadUrl = apkUrl,
+                    releaseUrl = htmlUrl
+                )
+            }
+        }
+
+    private fun isNewerVersion(latest: String, current: String): Boolean {
+        val l = latest.split(".").mapNotNull { it.toIntOrNull() }
+        val c = current.split(".").mapNotNull { it.toIntOrNull() }
+        for (i in 0 until 3) {
+            val lv = l.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (lv != cv) return lv > cv
+        }
+        return false
+    }
+}

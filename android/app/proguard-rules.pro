@@ -1,0 +1,2 @@
+-keep class com.velox.studio.data.** { *; }
+-keepattributes *Annotation*, Signature
