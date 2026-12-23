@@ -15,7 +15,8 @@ data class AppSettings(
     val theme: ThemeId = ThemeId.OBSIDIAN,
     val language: String = "tr", // "tr" or "en"
     val defaultQuality: String = "1080p", // "1080p", "best", "720p", "audio"
-    val preferredAudioOnly: Boolean = true
+    val preferredAudioOnly: Boolean = true,
+    val autoplayRadioEnabled: Boolean = true
 )
 
 @Serializable
@@ -76,6 +77,13 @@ data class QualityOption(
     val isAudioOnly: Boolean get() = videoFormat == null
 }
 
+data class ExtractedPlaylist(
+    val playlistId: String,
+    val title: String,
+    val author: String = "",
+    val items: List<SearchItem> = emptyList()
+)
+
 data class ExtractedMedia(
     val videoId: String,
     val title: String,
@@ -123,7 +131,9 @@ data class UserPlaylist(
 data class LibrarySnapshot(
     val tracks: List<LibraryTrack> = emptyList(),
     val likedVideoIds: List<String> = emptyList(),
-    val playlists: List<UserPlaylist> = emptyList()
+    val playlists: List<UserPlaylist> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val recentlyPlayed: List<LibraryTrack> = emptyList()
 )
 
 @Serializable

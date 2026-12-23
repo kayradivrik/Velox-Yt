@@ -16,6 +16,7 @@ import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.PlaybackSnapshot
+import com.velox.studio.data.SearchItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,18 +39,23 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val volume: Float = 1.0f,
+    val playbackSpeed: Float = 1.0f,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val sleepTimerRemainingSec: Int = 0,
     val audioSpecLabel: String = "",
-    val playbackError: String = ""
+    val playbackError: String = "",
+    val recommendedTracks: List<SearchItem> = emptyList(),
+    val isLoadingRecommendations: Boolean = false
 )
 
 /**
  * Separated Player Controller module.
- * - Persists queue, seek position, volume, shuffle, and repeat atomically on every state change.
+ * - Persists queue, seek position, volume, shuffle, and repeat atomically.
  * - Handles PlaybackException cleanly (logs codec/HTTP/IO details, marks deleted/corrupt local
  *   tracks as `missing`, and auto-skips to the next playable track without crashing or looping).
+ * - Automatically fetches YouTube Radio recommendations for the playing song and supports
+ *   seamless Autoplay Radio, Play Next, Add to Queue, and Playback Speed (0.75x–2.0x).
  */
 class PlayerController(
     private val context: Context,
@@ -61,6 +67,7 @@ class PlayerController(
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var relatedJob: Job? = null
     private var lastPersistMs: Long = 0L
     private var consecutiveFailures: Int = 0
     private var restoredPendingSeekMs: Long = 0L
@@ -70,8 +77,10 @@ class PlayerController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     companion object {
+        val SPEED_STEPS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
         /**
-         * Pure queue navigator that skips entries marked `isMissing` (or whose local file vanished).
+         * Pure queue navigator that skips entries marked `isMissing`.
          * Returns -1 when no playable item exists so callers never enter an infinite skip loop.
          */
         fun findNextPlayableIndex(
@@ -85,6 +94,18 @@ class PlayerController(
                 if (isPlayable(queue[candidate])) return candidate
             }
             return -1
+        }
+
+        /**
+         * Picks the next unplayed recommendation for Autoplay Radio.
+         */
+        fun pickNextAutoplayCandidate(
+            recommendations: List<SearchItem>,
+            existingQueue: List<LibraryTrack>
+        ): SearchItem? {
+            val playedIds = existingQueue.map { it.videoId }.toSet()
+            return recommendations.firstOrNull { !playedIds.contains(it.videoId) }
+                ?: recommendations.firstOrNull()
         }
     }
 
@@ -159,7 +180,6 @@ class PlayerController(
                 error
             )
 
-            // If a local file failed IO or decoding, mark it missing in the index
             if (cur != null && cur.localMediaPath.isNotBlank()) {
                 val f = File(cur.localMediaPath)
                 val isLocalIoOrDecode = !f.exists() || f.length() == 0L ||
@@ -182,7 +202,6 @@ class PlayerController(
                 playbackError = msg
             )
 
-            // Auto-skip to next playable track (bounded so we never loop endlessly)
             val q = _state.value.queue
             consecutiveFailures++
             if (q.size > 1 && consecutiveFailures < q.size) {
@@ -205,6 +224,7 @@ class PlayerController(
                 val ctrl = future.get()
                 controller = ctrl
                 ctrl.volume = _state.value.volume
+                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
                 ctrl.addListener(playerListener)
                 startProgressTicker()
                 VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
@@ -255,12 +275,51 @@ class PlayerController(
         loadAndPlayIndex(idx, skipDepth = 0)
     }
 
+    fun playFromQueueIndex(index: Int) {
+        if (index !in _state.value.queue.indices) return
+        consecutiveFailures = 0
+        loadAndPlayIndex(index)
+    }
+
+    fun addToQueue(track: LibraryTrack) {
+        val s = _state.value
+        if (s.queue.isEmpty() || s.currentTrack == null) {
+            playSingleTrack(track, listOf(track))
+            return
+        }
+        val nextQ = s.queue + track
+        _state.value = s.copy(queue = nextQ)
+        persistSessionNow()
+        VeloxLog.info("Player", "Added '${track.title}' to queue (size=${nextQ.size})", "QUEUE_ADD")
+    }
+
+    fun playNext(track: LibraryTrack) {
+        val s = _state.value
+        if (s.queue.isEmpty() || s.currentTrack == null) {
+            playSingleTrack(track, listOf(track))
+            return
+        }
+        val insertAt = (s.currentIndex + 1).coerceIn(0, s.queue.size)
+        val nextQ = s.queue.toMutableList().apply { add(insertAt, track) }
+        _state.value = s.copy(queue = nextQ)
+        persistSessionNow()
+        VeloxLog.info("Player", "Queued '${track.title}' as Play Next", "QUEUE_NEXT")
+    }
+
+    fun removeFromQueue(index: Int) {
+        val s = _state.value
+        if (index !in s.queue.indices || index == s.currentIndex) return
+        val nextQ = s.queue.toMutableList().apply { removeAt(index) }
+        val nextCurIdx = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex
+        _state.value = s.copy(queue = nextQ, currentIndex = nextCurIdx)
+        persistSessionNow()
+    }
+
     private fun loadAndPlayIndex(index: Int, skipDepth: Int = 0, initialSeekMs: Long = 0L) {
         val q = _state.value.queue
         if (index !in q.indices) return
         val requested = q[index]
 
-        // If this was an offline track whose file was deleted/moved, mark it missing & advance!
         if (requested.localMediaPath.isNotBlank()) {
             val f = File(requested.localMediaPath)
             if (!f.exists() || f.length() <= 0L) {
@@ -284,7 +343,6 @@ class PlayerController(
             }
         }
 
-        // Prefer verified offline copy if already downloaded!
         val offline = libraryStore.findDownloadedAudio(requested.videoId)
         val activeTrack = offline ?: requested
 
@@ -297,7 +355,9 @@ class PlayerController(
             audioSpecLabel = formatTrackSpec(activeTrack),
             playbackError = ""
         )
+        libraryStore.recordRecentlyPlayed(activeTrack)
         persistSessionNow()
+        refreshRecommendationsForTrack(activeTrack)
 
         scope.launch {
             val resolved: Result<Pair<Uri, String?>> = withContext(Dispatchers.IO) {
@@ -354,6 +414,7 @@ class PlayerController(
             if (ctrl != null) {
                 loadedMediaOnce = true
                 ctrl.volume = _state.value.volume
+                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 if (initialSeekMs > 0L) {
@@ -366,6 +427,24 @@ class PlayerController(
                     isBuffering = false,
                     playbackError = "Audio service did not respond"
                 )
+            }
+        }
+    }
+
+    private fun refreshRecommendationsForTrack(track: LibraryTrack) {
+        if (track.videoId.length != 11) return
+        relatedJob?.cancel()
+        _state.value = _state.value.copy(isLoadingRecommendations = true)
+        relatedJob = scope.launch {
+            val res = ytEngine.fetchRelatedTracks(track.videoId, fallbackArtist = track.artist)
+            res.onSuccess { items ->
+                _state.value = _state.value.copy(
+                    recommendedTracks = items,
+                    isLoadingRecommendations = false
+                )
+            }.onFailure { err ->
+                VeloxLog.warn("Player", "Related tracks unavailable for ${track.videoId}", "REL_UNAVAIL", err)
+                _state.value = _state.value.copy(isLoadingRecommendations = false)
             }
         }
     }
@@ -405,10 +484,30 @@ class PlayerController(
         persistSessionNow()
     }
 
+    fun cyclePlaybackSpeed() {
+        val cur = _state.value.playbackSpeed
+        val idx = SPEED_STEPS.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
+        val next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.size]
+        setPlaybackSpeed(next)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        controller?.setPlaybackSpeed(clamped)
+        _state.value = _state.value.copy(playbackSpeed = clamped)
+    }
+
     fun skipNext() {
         val s = _state.value
         if (s.queue.isEmpty()) return
         consecutiveFailures = 0
+        if (!s.shuffleEnabled && s.currentIndex + 1 >= s.queue.size &&
+            s.repeatMode == Player.REPEAT_MODE_OFF &&
+            libraryStore.settings.value.autoplayRadioEnabled
+        ) {
+            triggerAutoplayRadioNext()
+            return
+        }
         val nextIdx = if (s.shuffleEnabled && s.queue.size > 1) {
             val candidates = s.queue.indices.filter { it != s.currentIndex && !s.queue[it].isMissing }
             candidates.randomOrNull() ?: (s.currentIndex + 1) % s.queue.size
@@ -442,9 +541,45 @@ class PlayerController(
             else -> {
                 if (s.currentIndex + 1 < s.queue.size) {
                     loadAndPlayIndex(s.currentIndex + 1)
+                } else if (libraryStore.settings.value.autoplayRadioEnabled) {
+                    triggerAutoplayRadioNext()
                 }
             }
         }
+    }
+
+    private fun triggerAutoplayRadioNext() {
+        val s = _state.value
+        val candidate = pickNextAutoplayCandidate(s.recommendedTracks, s.queue)
+        if (candidate != null) {
+            appendAndPlayRadioItem(candidate)
+            return
+        }
+        // If recommendations haven't finished loading yet, fetch on demand
+        val cur = s.currentTrack ?: return
+        scope.launch {
+            val fresh = ytEngine.fetchRelatedTracks(cur.videoId, cur.artist).getOrDefault(emptyList())
+            if (fresh.isNotEmpty()) {
+                _state.value = _state.value.copy(recommendedTracks = fresh)
+                pickNextAutoplayCandidate(fresh, _state.value.queue)?.let { appendAndPlayRadioItem(it) }
+            }
+        }
+    }
+
+    private fun appendAndPlayRadioItem(item: SearchItem) {
+        val track = libraryStore.findDownloadedAudio(item.videoId) ?: LibraryTrack(
+            id = "radio_${item.videoId}",
+            videoId = item.videoId,
+            title = item.title,
+            artist = item.artist,
+            durationSeconds = item.durationSeconds,
+            thumbnailUrl = item.thumbnailUrl
+        )
+        val nextQ = _state.value.queue + track
+        val nextIdx = nextQ.lastIndex
+        _state.value = _state.value.copy(queue = nextQ)
+        VeloxLog.info("Player", "Autoplay Radio queued '${track.title}'", "AUTOPLAY_NEXT")
+        loadAndPlayIndex(nextIdx)
     }
 
     fun toggleShuffle() {
@@ -508,6 +643,7 @@ class PlayerController(
         persistSessionNow()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
+        relatedJob?.cancel()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null

@@ -44,6 +44,12 @@ class LibraryStore(private val baseDir: File) {
     private val _playlists = MutableStateFlow<List<UserPlaylist>>(emptyList())
     val playlists: StateFlow<List<UserPlaylist>> = _playlists.asStateFlow()
 
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private val _recentlyPlayed = MutableStateFlow<List<LibraryTrack>>(emptyList())
+    val recentlyPlayed: StateFlow<List<LibraryTrack>> = _recentlyPlayed.asStateFlow()
+
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -72,6 +78,8 @@ class LibraryStore(private val baseDir: File) {
             _tracks.value = reconciled
             _likedIds.value = snap.likedVideoIds.toSet()
             _playlists.value = snap.playlists
+            _recentSearches.value = snap.recentSearches.take(12)
+            _recentlyPlayed.value = snap.recentlyPlayed.take(20)
             if (missingCount > 0) {
                 VeloxLog.warn(
                     "LibraryStore",
@@ -119,7 +127,9 @@ class LibraryStore(private val baseDir: File) {
         val snap = LibrarySnapshot(
             tracks = _tracks.value,
             likedVideoIds = _likedIds.value.toList(),
-            playlists = _playlists.value
+            playlists = _playlists.value,
+            recentSearches = _recentSearches.value.take(12),
+            recentlyPlayed = _recentlyPlayed.value.take(20)
         )
         try {
             AtomicFiles.writeTextAtomic(libraryFile, json.encodeToString(snap))
@@ -253,6 +263,28 @@ class LibraryStore(private val baseDir: File) {
     /**
      * Idempotent index lookup: returns existing intact track for [videoId] and media kind.
      */
+    @Synchronized
+    fun recordSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = listOf(clean) + _recentSearches.value.filterNot { it.equals(clean, ignoreCase = true) }
+        _recentSearches.value = next.take(10)
+        saveLibrary()
+    }
+
+    @Synchronized
+    fun removeSearchQuery(query: String) {
+        _recentSearches.value = _recentSearches.value.filterNot { it.equals(query, ignoreCase = true) }
+        saveLibrary()
+    }
+
+    @Synchronized
+    fun recordRecentlyPlayed(track: LibraryTrack) {
+        val next = listOf(track) + _recentlyPlayed.value.filterNot { it.videoId == track.videoId }
+        _recentlyPlayed.value = next.take(20)
+        saveLibrary()
+    }
+
     fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {
         return _tracks.value.firstOrNull { t ->
             t.videoId == videoId && t.isVideo == isVideo && !t.isMissing &&

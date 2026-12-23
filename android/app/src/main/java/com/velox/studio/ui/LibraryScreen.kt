@@ -22,17 +22,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,10 +77,18 @@ fun LibraryScreen(
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var filterQuery by remember { mutableStateOf("") }
 
-    val audioTracks = remember(tracks) { tracks.filter { !it.isVideo } }
-    val likedTracks = remember(tracks, likedIds) { tracks.filter { likedIds.contains(it.videoId) } }
-    val videoTracks = remember(tracks) { tracks.filter { it.isVideo } }
+    fun matchesFilter(t: LibraryTrack): Boolean {
+        val q = filterQuery.trim()
+        return q.isBlank() || t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true)
+    }
+
+    val audioTracks = remember(tracks, filterQuery) { tracks.filter { !it.isVideo && matchesFilter(it) } }
+    val likedTracks = remember(tracks, likedIds, filterQuery) {
+        tracks.filter { likedIds.contains(it.videoId) && matchesFilter(it) }
+    }
+    val videoTracks = remember(tracks, filterQuery) { tracks.filter { it.isVideo && matchesFilter(it) } }
 
     Column(
         modifier = Modifier
@@ -138,6 +149,33 @@ fun LibraryScreen(
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
+            }
+            if (subTab != 2) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (filterQuery.isNotEmpty()) {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = pal.bgInput,
+                        unfocusedContainerColor = pal.bgInput,
+                        focusedBorderColor = pal.accentBg,
+                        unfocusedBorderColor = pal.border,
+                        focusedTextColor = pal.textPrimary,
+                        unfocusedTextColor = pal.textPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -386,6 +424,33 @@ private fun TrackCollectionView(
                     Text(strings.shuffle, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                 }
             }
+            if (subTab != 2) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (filterQuery.isNotEmpty()) {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = pal.bgInput,
+                        unfocusedContainerColor = pal.bgInput,
+                        focusedBorderColor = pal.accentBg,
+                        unfocusedBorderColor = pal.border,
+                        focusedTextColor = pal.textPrimary,
+                        unfocusedTextColor = pal.textPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         items(tracks, key = { it.id }) { track ->
@@ -449,6 +514,33 @@ private fun TrackCollectionView(
                 IconButton(onClick = { onDelete(track) }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
                 }
+            }
+            if (subTab != 2) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (filterQuery.isNotEmpty()) {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = pal.bgInput,
+                        unfocusedContainerColor = pal.bgInput,
+                        focusedBorderColor = pal.accentBg,
+                        unfocusedBorderColor = pal.border,
+                        focusedTextColor = pal.textPrimary,
+                        unfocusedTextColor = pal.textPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

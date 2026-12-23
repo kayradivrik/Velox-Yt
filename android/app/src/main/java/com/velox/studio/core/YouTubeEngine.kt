@@ -2,6 +2,7 @@ package com.velox.studio.core
 
 import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.ExtractedMedia
+import com.velox.studio.data.ExtractedPlaylist
 import com.velox.studio.data.QualityOption
 import com.velox.studio.data.SearchItem
 import com.velox.studio.data.StreamFormat
@@ -64,6 +65,8 @@ class YouTubeEngine(
             Regex("""^([a-zA-Z0-9_-]{11})$""")
         )
 
+        private val PLAYLIST_ID_PATTERN = Regex("""[?&]list=([a-zA-Z0-9_-]{10,})""")
+
         fun extractVideoId(input: String): String? {
             val trimmed = input.trim()
             for (pat in VIDEO_ID_PATTERNS) {
@@ -73,6 +76,11 @@ class YouTubeEngine(
                 }
             }
             return null
+        }
+
+        fun extractPlaylistId(input: String): String? {
+            val m = PLAYLIST_ID_PATTERN.find(input.trim())
+            return m?.groupValues?.getOrNull(1)
         }
 
         fun extractFirstUrl(text: String): String? {
@@ -175,6 +183,152 @@ class YouTubeEngine(
                 VeloxLog.error("YouTubeEngine", "Failed parsing clients.json", "CLIENTS_PARSE_ERR", t)
             }
             return out to webVer
+        }
+
+        fun parseRelatedTracksFromJson(
+            jsonText: String,
+            excludeVideoId: String = "",
+            maxCount: Int = 25
+        ): List<SearchItem> {
+            val out = mutableListOf<SearchItem>()
+            val seen = mutableSetOf<String>()
+            if (excludeVideoId.isNotBlank()) seen.add(excludeVideoId)
+            try {
+                val root = Json.parseToJsonElement(jsonText)
+                walkGenericVideoRenderers(
+                    node = root,
+                    rendererKeys = setOf("playlistPanelVideoRenderer", "compactVideoRenderer", "videoRenderer"),
+                    out = out,
+                    seen = seen,
+                    maxCount = maxCount
+                )
+            } catch (t: Throwable) {
+                VeloxLog.warn("YouTubeEngine", "Failed parsing related tracks JSON", "REL_PARSE_ERR", t)
+            }
+            return out
+        }
+
+        fun parsePlaylistFromJson(
+            jsonText: String,
+            playlistId: String,
+            maxCount: Int = 60
+        ): ExtractedPlaylist {
+            val out = mutableListOf<SearchItem>()
+            val seen = mutableSetOf<String>()
+            var title = "YouTube Playlist"
+            var author = ""
+            try {
+                val root = Json.parseToJsonElement(jsonText)
+                val meta = findFirstObjectByKey(root, "playlistHeaderRenderer")
+                    ?: findFirstObjectByKey(root, "playlistMetadataRenderer")
+                if (meta != null) {
+                    val t = extractTextStatic(meta["title"]).ifBlank {
+                        meta["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    }
+                    if (t.isNotBlank()) title = t
+                    val a = extractTextStatic(meta["ownerText"])
+                    if (a.isNotBlank()) author = a
+                }
+                val panelTitle = findFirstObjectByKey(root, "playlist")?.get("title")?.jsonPrimitive?.contentOrNull
+                if (!panelTitle.isNullOrBlank() && title == "YouTube Playlist") {
+                    title = panelTitle
+                }
+                walkGenericVideoRenderers(
+                    node = root,
+                    rendererKeys = setOf("playlistVideoRenderer", "playlistPanelVideoRenderer", "videoRenderer"),
+                    out = out,
+                    seen = seen,
+                    maxCount = maxCount
+                )
+            } catch (t: Throwable) {
+                VeloxLog.warn("YouTubeEngine", "Failed parsing playlist JSON", "PL_PARSE_ERR", t)
+            }
+            return ExtractedPlaylist(
+                playlistId = playlistId,
+                title = title,
+                author = author,
+                items = out
+            )
+        }
+
+        private fun findFirstObjectByKey(node: JsonElement, key: String): JsonObject? {
+            when (node) {
+                is JsonObject -> {
+                    val direct = node[key] as? JsonObject
+                    if (direct != null) return direct
+                    for (v in node.values) {
+                        val found = findFirstObjectByKey(v, key)
+                        if (found != null) return found
+                    }
+                }
+                is JsonArray -> {
+                    for (el in node) {
+                        val found = findFirstObjectByKey(el, key)
+                        if (found != null) return found
+                    }
+                }
+                else -> Unit
+            }
+            return null
+        }
+
+        private fun walkGenericVideoRenderers(
+            node: JsonElement,
+            rendererKeys: Set<String>,
+            out: MutableList<SearchItem>,
+            seen: MutableSet<String>,
+            maxCount: Int
+        ) {
+            if (out.size >= maxCount) return
+            when (node) {
+                is JsonObject -> {
+                    for (k in rendererKeys) {
+                        val vr = node[k] as? JsonObject ?: continue
+                        val vid = vr["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (vid.length == 11 && seen.add(vid)) {
+                            val title = extractTextStatic(vr["title"]).ifBlank { "Track $vid" }
+                            val artist = extractTextStatic(vr["shortBylineText"])
+                                .ifBlank { extractTextStatic(vr["ownerText"]) }
+                                .ifBlank { extractTextStatic(vr["longBylineText"]) }
+                                .ifBlank { "YouTube" }
+                            val durText = extractTextStatic(vr["lengthText"])
+                            val views = extractTextStatic(vr["shortViewCountText"])
+                            if (durText.isNotBlank()) {
+                                out.add(
+                                    SearchItem(
+                                        videoId = vid,
+                                        title = title,
+                                        artist = artist,
+                                        durationText = durText,
+                                        durationSeconds = parseDurationTextToSeconds(durText),
+                                        thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                        viewCountText = views
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    for (v in node.values) {
+                        if (out.size >= maxCount) return
+                        walkGenericVideoRenderers(v, rendererKeys, out, seen, maxCount)
+                    }
+                }
+                is JsonArray -> {
+                    for (el in node) {
+                        if (out.size >= maxCount) return
+                        walkGenericVideoRenderers(el, rendererKeys, out, seen, maxCount)
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        private fun extractTextStatic(el: JsonElement?): String {
+            val obj = el as? JsonObject ?: return ""
+            obj["simpleText"]?.jsonPrimitive?.contentOrNull?.let { return it }
+            val runs = obj["runs"] as? JsonArray ?: return ""
+            return runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                .joinToString("")
         }
 
         fun parseDurationTextToSeconds(text: String): Long {
@@ -427,6 +581,158 @@ class YouTubeEngine(
             val seen = mutableSetOf<String>()
             walkSearchResults(root, results, seen)
             results
+        }
+    }
+
+    /**
+     * Fetches real YouTube-recommended similar songs ("Radio / Up Next") via InnerTube `/next`
+     * using YouTube's official `RD<videoId>` Radio Mix, falling back to related sidebar or artist search.
+     */
+    suspend fun fetchRelatedTracks(
+        videoId: String,
+        fallbackArtist: String = ""
+    ): Result<List<SearchItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            getActiveProfiles(false)
+            val visitor = fetchVisitorData()
+
+            fun callNext(includeRadioMix: Boolean): List<SearchItem> {
+                val payload = buildJsonObject {
+                    put("videoId", videoId)
+                    if (includeRadioMix) put("playlistId", "RD$videoId")
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", webBrowseVersion)
+                            put("hl", "en")
+                            put("gl", "US")
+                            if (visitor.isNotBlank()) put("visitorData", visitor)
+                        }
+                    }
+                }.toString()
+
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("X-YouTube-Client-Name", "1")
+                    .header("X-YouTube-Client-Version", webBrowseVersion)
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/watch?v=$videoId")
+                    .build()
+
+                val body = httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Related HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+                return parseRelatedTracksFromJson(body, excludeVideoId = videoId, maxCount = 22)
+            }
+
+            // 1. Try YouTube Radio Mix (`RD<videoId>`) for music-tuned recommendations
+            val radioTracks = try {
+                callNext(includeRadioMix = true)
+            } catch (t: Throwable) {
+                VeloxLog.warn("YouTubeEngine", "Radio Mix /next failed for $videoId", "RADIO_ERR", t)
+                emptyList()
+            }
+            if (radioTracks.isNotEmpty()) {
+                VeloxLog.info("YouTubeEngine", "Loaded ${radioTracks.size} Radio recommendations for $videoId", "RADIO_OK")
+                return@runCatching radioTracks
+            }
+
+            // 2. Fallback to standard related sidebar `/next` without RD prefix
+            val sidebarTracks = try {
+                callNext(includeRadioMix = false)
+            } catch (t: Throwable) {
+                VeloxLog.warn("YouTubeEngine", "Sidebar /next failed for $videoId", "NEXT_ERR", t)
+                emptyList()
+            }
+            if (sidebarTracks.isNotEmpty()) {
+                return@runCatching sidebarTracks
+            }
+
+            // 3. Final fallback: artist music search
+            if (fallbackArtist.isNotBlank()) {
+                val cleaned = fallbackArtist.replace(" - Topic", "", ignoreCase = true).trim()
+                val found = search("$cleaned songs").getOrDefault(emptyList())
+                    .filterNot { it.videoId == videoId }
+                if (found.isNotEmpty()) return@runCatching found
+            }
+            emptyList()
+        }
+    }
+
+    /**
+     * Extracts a YouTube Playlist (`PL...`, `OL...`, `RD...`) into playable & batch-downloadable tracks.
+     */
+    suspend fun extractPlaylist(urlOrListId: String): Result<ExtractedPlaylist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val listId = extractPlaylistId(urlOrListId)
+                ?: urlOrListId.trim().takeIf { it.length >= 10 && !it.contains(" ") }
+                ?: error("Invalid YouTube playlist URL or ID")
+            val seedVideoId = extractVideoId(urlOrListId)
+
+            getActiveProfiles(false)
+            val visitor = fetchVisitorData()
+
+            val isRadioMix = listId.startsWith("RD")
+            val body = if (isRadioMix) {
+                val payload = buildJsonObject {
+                    put("playlistId", listId)
+                    if (!seedVideoId.isNullOrBlank()) put("videoId", seedVideoId)
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", webBrowseVersion)
+                            put("hl", "en")
+                            put("gl", "US")
+                            if (visitor.isNotBlank()) put("visitorData", visitor)
+                        }
+                    }
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("X-YouTube-Client-Name", "1")
+                    .header("X-YouTube-Client-Version", webBrowseVersion)
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Mix HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+            } else {
+                val browseId = if (listId.startsWith("VL")) listId else "VL$listId"
+                val payload = buildJsonObject {
+                    put("browseId", browseId)
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", webBrowseVersion)
+                            put("hl", "en")
+                            put("gl", "US")
+                            if (visitor.isNotBlank()) put("visitorData", visitor)
+                        }
+                    }
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("X-YouTube-Client-Name", "1")
+                    .header("X-YouTube-Client-Version", webBrowseVersion)
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/playlist?list=$listId")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Playlist HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+            }
+
+            val parsed = parsePlaylistFromJson(body, listId, maxCount = 60)
+            if (parsed.items.isEmpty()) error("No tracks found in playlist $listId")
+            VeloxLog.info("YouTubeEngine", "Extracted playlist '${parsed.title}' (${parsed.items.size} tracks)", "PL_OK")
+            parsed
         }
     }
 

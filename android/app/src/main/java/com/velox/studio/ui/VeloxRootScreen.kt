@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
@@ -94,6 +96,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val playback by viewModel.playerController.state.collectAsState()
     val jobs by viewModel.downloadEngine.jobs.collectAsState()
     val inspector by viewModel.inspector.collectAsState()
+    val playlistInspector by viewModel.playlistInspector.collectAsState()
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
     val playlists by viewModel.libraryStore.playlists.collectAsState()
     val banner by viewModel.statusBanner.collectAsState()
@@ -101,6 +104,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val strings = remember(settings.language) { stringsFor(settings.language) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -154,8 +158,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         NavigationBarItem(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navSearch) },
-                            label = { Text(strings.navSearch, fontSize = 11.sp) },
+                            icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navDiscover) },
+                            label = { Text(strings.navDiscover, fontSize = 11.sp) },
                             colors = itemColors
                         )
                         NavigationBarItem(
@@ -225,6 +229,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 NowPlayingSheet(
                     playback = playback,
                     isLiked = likedIds.contains(playback.currentTrack!!.videoId),
+                    autoplayEnabled = settings.autoplayRadioEnabled,
                     strings = strings,
                     onClose = { showNowPlaying = false },
                     onTogglePlay = { viewModel.playerController.togglePlayPause() },
@@ -232,12 +237,59 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onNext = { viewModel.playerController.skipNext() },
                     onSeek = { viewModel.playerController.seekTo(it) },
                     onVolumeChange = { viewModel.playerController.setVolume(it) },
+                    onCycleSpeed = { viewModel.playerController.cyclePlaybackSpeed() },
+                    onToggleAutoplay = { viewModel.setAutoplayRadio(!settings.autoplayRadioEnabled) },
+                    onOpenQueueAndSimilar = { showQueueSheet = true },
                     onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
                     onToggleLike = { viewModel.libraryStore.toggleLike(playback.currentTrack!!.videoId) },
                     onDownloadOffline = { viewModel.quickDownloadTrack(playback.currentTrack!!) },
                     onAddToPlaylist = { trackForPlaylistDialog = playback.currentTrack },
                     onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) }
+                )
+            }
+        }
+
+        // Up-Next Queue + Live YouTube Similar Songs Radio Sheet
+        if (showQueueSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showQueueSheet = false },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                QueueAndSimilarSheet(
+                    playback = playback,
+                    viewModel = viewModel,
+                    strings = strings,
+                    onClose = { showQueueSheet = false }
+                )
+            }
+        }
+
+        // YouTube Playlist Import Sheet (Play All + Batch Offline Download!)
+        if (playlistInspector.visible) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.dismissPlaylistInspector() },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                PlaylistImportSheet(
+                    state = playlistInspector,
+                    strings = strings,
+                    onPlayAll = { pl ->
+                        if (pl.items.isNotEmpty()) {
+                            viewModel.playSearchItem(pl.items.first(), pl.items)
+                            viewModel.dismissPlaylistInspector()
+                        }
+                    },
+                    onDownloadAll = { pl ->
+                        viewModel.downloadBatchAudio(pl.items, pl.title)
+                        viewModel.dismissPlaylistInspector()
+                        selectedTab = 2
+                    },
+                    onClose = { viewModel.dismissPlaylistInspector() }
                 )
             }
         }
@@ -408,6 +460,7 @@ private fun MiniPlayerBar(
 private fun NowPlayingSheet(
     playback: PlaybackUiState,
     isLiked: Boolean,
+    autoplayEnabled: Boolean,
     strings: UiStrings,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -415,6 +468,9 @@ private fun NowPlayingSheet(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onCycleSpeed: () -> Unit,
+    onToggleAutoplay: () -> Unit,
+    onOpenQueueAndSimilar: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
@@ -659,7 +715,76 @@ private fun NowPlayingSheet(
 
         Spacer(Modifier.height(14.dp))
 
-        // Bottom Studio Action Pills: Offline Download | Add to Playlist | Sleep Timer
+        // Bottom Studio Action Pills: Queue/Similar | Speed | Radio | Offline Download | Playlist | Sleep
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                    .clickable { onOpenQueueAndSimilar() }
+                    .padding(vertical = 9.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Rounded.QueueMusic, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "${strings.upNextTab} / ${strings.similarTracksTab}",
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (autoplayEnabled) pal.accentBg else pal.bgSurface)
+                    .border(1.dp, if (autoplayEnabled) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
+                    .clickable { onToggleAutoplay() }
+                    .padding(vertical = 9.dp, horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Rounded.Radio,
+                    null,
+                    tint = if (autoplayEnabled) pal.accentFg else pal.textMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (autoplayEnabled) strings.radioOn else strings.radioOff,
+                    color = if (autoplayEnabled) pal.accentFg else pal.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                    .clickable { onCycleSpeed() }
+                    .padding(vertical = 9.dp, horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${"%.2g".format(playback.playbackSpeed)}x",
+                    color = pal.textPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -896,6 +1021,293 @@ private fun QualityInspectorSheet(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun QueueAndSimilarSheet(
+    playback: PlaybackUiState,
+    viewModel: VeloxViewModel,
+    strings: UiStrings,
+    onClose: () -> Unit
+) {
+    val pal = LocalVeloxPalette.current
+    val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val downloadedIds = tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+    var tab by remember { mutableIntStateOf(1) } // Default to Similar / Recommended Songs!
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(
+                0 to "${strings.upNextTab} (${playback.queue.size})",
+                1 to "${strings.similarTracksTab} (${playback.recommendedTracks.size})"
+            ).forEach { (idx, label) ->
+                val active = tab == idx
+                Text(
+                    text = label,
+                    color = if (active) pal.accentFg else pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                        .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(8.dp))
+                        .clickable { tab = idx }
+                        .padding(vertical = 9.dp, horizontal = 10.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Close, null, tint = pal.textSecondary)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (tab == 0) {
+            LazyColumn(
+                modifier = Modifier.height(380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(playback.queue.indices.toList()) { idx ->
+                    val item = playback.queue[idx]
+                    val isCurrent = idx == playback.currentIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isCurrent) pal.bgSurfaceElevated else pal.bgCanvas)
+                            .border(
+                                1.dp,
+                                if (isCurrent) pal.accentBg else pal.border,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { viewModel.playerController.playFromQueueIndex(idx) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isCurrent) "▶" else "${idx + 1}",
+                            color = if (isCurrent) pal.accentBg else pal.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            modifier = Modifier.width(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                color = pal.textPrimary,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.artist,
+                                color = pal.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!isCurrent) {
+                            IconButton(
+                                onClick = { viewModel.playerController.removeFromQueue(idx) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if (playback.isLoadingRecommendations && playback.recommendedTracks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = pal.accentBg)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(playback.recommendedTracks, key = { it.videoId }) { rec ->
+                        SearchTrackRow(
+                            item = rec,
+                            isOffline = downloadedIds.contains(rec.videoId),
+                            onPlay = {
+                                viewModel.playSearchItem(rec, playback.recommendedTracks)
+                            },
+                            onAddQueue = { viewModel.addToQueueSearchItem(rec) },
+                            onQuickAudio = { viewModel.quickDownloadAudio(rec) },
+                            onInspect = { viewModel.inspectUrl(rec.videoId) }
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PlaylistImportSheet(
+    state: PlaylistInspectorState,
+    strings: UiStrings,
+    onPlayAll: (com.velox.studio.data.ExtractedPlaylist) -> Unit,
+    onDownloadAll: (com.velox.studio.data.ExtractedPlaylist) -> Unit,
+    onClose: () -> Unit
+) {
+    val pal = LocalVeloxPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+    ) {
+        Text(
+            text = strings.playlistImportTitle,
+            color = pal.textPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(10.dp))
+
+        when {
+            state.loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = pal.accentBg)
+                        Spacer(Modifier.height(10.dp))
+                        Text(strings.resolvingPlaylist, color = pal.textSecondary, fontSize = 13.sp)
+                    }
+                }
+            }
+            state.error.isNotBlank() -> {
+                Text(state.error, color = pal.danger, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = onClose) { Text(strings.cancel, color = pal.accentBg) }
+            }
+            state.playlist != null -> {
+                val pl = state.playlist
+                Text(
+                    text = pl.title,
+                    color = pal.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${pl.items.size} tracks${if (pl.author.isNotBlank()) " · ${pl.author}" else ""}",
+                    color = pal.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.accentBg)
+                            .clickable { onPlayAll(pl) }
+                            .padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                            .clickable { onDownloadAll(pl) }
+                            .padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Download, null, tint = pal.textPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(strings.downloadAll, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    modifier = Modifier.height(300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(pl.items, key = { it.videoId }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(pal.bgCanvas)
+                                .border(1.dp, pal.border, RoundedCornerShape(9.dp))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = item.thumbnailUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 50.dp, height = 38.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(pal.bgInput)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    color = pal.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.artist} · ${item.durationText}",
+                                    color = pal.textMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

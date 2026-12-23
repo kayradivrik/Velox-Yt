@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -145,7 +147,32 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Sleep Timer Quick Presets
+            // 3. Autoplay Radio Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.autoplayRadio, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(strings.autoplayRadioDesc, color = pal.textSecondary, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = settings.autoplayRadioEnabled,
+                    onCheckedChange = { viewModel.setAutoplayRadio(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
+
+            // 4. Sleep Timer Quick Presets
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val activeLabel = if (playback.sleepTimerRemainingSec > 0) {
                     "${strings.sleepTimer} (${formatDuration(playback.sleepTimerRemainingSec.toLong())})"
