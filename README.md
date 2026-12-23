@@ -1,123 +1,175 @@
 <p align="center">
-  <img src="media-engine/assets/velox_logo.png" alt="VELOX Studio" width="120" />
+  <img src="media-engine/assets/velox_logo.png" alt="VELOX Studio" width="112" />
 </p>
 
 <h1 align="center">VELOX Studio</h1>
 
 <p align="center">
-  <strong>Native C++20 Media Extraction, Segmented HTTP/2 Downloader & Lossless Remuxing Engine</strong><br/>
+  <strong>Cross-Platform Native Media Engine &amp; Personal Music Studio</strong><br/>
+  Native <strong>C++20 Desktop</strong> (Windows &amp; Linux) &amp; Native <strong>Kotlin / Compose / Media3 Android App</strong>.<br/>
   Zero external downloader wrappers — no <code>yt-dlp</code>, no <code>youtube-dl</code>, no subprocesses.
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases"><img src="https://img.shields.io/badge/release-v2.3.0-dc2626?style=flat-square" alt="Release v2.3.0" /></a>
-  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android APK" />
-  <img src="https://img.shields.io/badge/C%2B%2B-20-18181b?style=flat-square" alt="C++20" />
-  <img src="https://img.shields.io/badge/UI-DirectX%2011%20%2B%20ImGui-18181b?style=flat-square" alt="DirectX 11 + ImGui" />
-  <img src="https://img.shields.io/badge/tests-2%2C444%20assertions-16a34a?style=flat-square" alt="Tests Passing" />
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v2.9.0-dc2626?style=flat-square" alt="Release v2.9.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
+  <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20ImGui-18181b?style=flat-square" alt="C++20" />
+  <img src="https://img.shields.io/badge/tests-2%2C645%2B%20assertions-16a34a?style=flat-square" alt="Tests Passing" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square" alt="MIT License" /></a>
 </p>
 
+---
+
+## Direct Downloads (`v2.9.0`)
+
+| Platform | Package | Highlights | Download |
+|---|---|---|---|
+| **Android 8.0+ (SDK 26–35)** | `VELOX-v2.9.0-android.apk` | Music Player, Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, 1080p/4K Muxer, In-App Updater | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-android.apk) |
+| **Windows x64 (Installer)** | `VELOX-Setup-v2.9.0-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-Setup-v2.9.0-win64.exe) |
+| **Windows x64 (Portable)** | `VELOX-v2.9.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-win64-portable.zip) |
+| **Linux x64 (CLI)** | `VELOX-v2.9.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-linux-x64.tar.gz) |
+
+> [!IMPORTANT]
+> **Legal & Ethical Use Disclaimer:** VELOX Studio is an independent, open-source educational and personal-archiving project. It is **not** affiliated with, endorsed by, or associated with Google LLC or YouTube. VELOX explicitly rejects DRM-protected streams and never decrypts browser cookie databases. Users are solely responsible for ensuring they have the legal right or permission to access or archive any media and for complying with applicable copyright laws and platform Terms of Service.
+
+---
+
+## Visual Showcase
+
 <p align="center">
-  <img src="media-engine/assets/screenshot_studio_obsidian.png" alt="VELOX Studio v2.0 — Obsidian Theme" width="92%" />
+  <img src="media-engine/assets/screenshot_studio_obsidian.png" alt="VELOX Studio Desktop — Obsidian Theme" width="92%" />
 </p>
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="media-engine/assets/screenshot_studio_crimson.png" alt="VELOX Studio v2.0 — Crimson Red Noir Theme" width="100%" /><br/>
+      <img src="media-engine/assets/screenshot_studio_crimson.png" alt="VELOX Studio Desktop — Crimson Theme" width="100%" /><br/>
       <sub><strong>Crimson (Red Noir)</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="media-engine/assets/screenshot_studio_alabaster.png" alt="VELOX Studio v2.0 — Alabaster Light Theme" width="100%" /><br/>
+      <img src="media-engine/assets/screenshot_studio_alabaster.png" alt="VELOX Studio Desktop — Alabaster Light Theme" width="100%" /><br/>
       <sub><strong>Alabaster (Light)</strong></sub>
     </td>
   </tr>
 </table>
 
-> [!IMPORTANT]
-> **Legal & Ethical Use Disclaimer:** VELOX Studio / VELOX Media Engine is an independent, open-source educational and personal-archiving C++20 software project. It is **not** affiliated with, endorsed by, or associated with Google LLC or YouTube. VELOX explicitly refuses DRM-protected streams (`ErrorCode::DrmProtected`) and never decrypts browser cookie databases. Users are solely responsible for ensuring they have the legal right or permission (e.g., own content, Creative Commons, or public-domain media) to download any content and for complying with applicable copyright laws and platform Terms of Service.
+---
+
+## VELOX Android (`android/` — Personal Music Studio + Downloader)
+
+Built from scratch in **Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 (ExoPlayer)** with zero third-party downloader wrappers — designed as a clean, private, ad-free everyday music studio:
+
+- **Editorial Discover & Live Search (No URL Pasting Required):**
+  - Time-aware greeting, **Hero Spotlight Card**, **Recently Played** album shelf, **1-Tap Mood & Genre Radio** (`For You`, `Top Hits`, `Hip-Hop`, `Chill & Lo-Fi`, `Workout`, `Rock`, `Phonk`, `Acoustic`, `90s & 2000s`), and personalized YouTube Radio recommendations (`/youtubei/v1/next`).
+  - Dedicated **Search** tab with ~50ms live YouTube autocomplete suggestions, recent search chips, 2-column genre browse grid, and full **YouTube Playlist (`PL...` / `RD...`) Import & Batch Download**.
+- **Flagship Full-Screen Player & Synced Lyrics:**
+  - Full-bleed seamless blurred cover backdrop, edge-to-edge cropped artwork, custom 3dp `VeloxSeekBar`, translucent pill actions, and minimalist `UP NEXT · LYRICS · SIMILAR` dock.
+  - **Fail-Safe Synced Karaoke Lyrics:** Auto-scrolling timed lyrics (tap any line to seek) with offline disk cache — strictly non-blocking so network errors never affect playback.
+  - **Autoplay Radio**, **Crossfade (Off / 3s / 5s / 8s)**, **Playback Speed (0.75x–2.0x)**, **Sleep Timer**, and screen-off background playback with lock-screen artwork & Bluetooth controls.
+- **Native Audio FX, Home Widget & VELOX Wrapped:**
+  - **5-Band Equalizer + Bass Boost:** Native Android `Equalizer` & `BassBoost` DSP bound directly to ExoPlayer's `audioSessionId` (`Flat`, `Bass Boost`, `Rock`, `Pop`, `Vocal`, `Custom`).
+  - **4×1 Android Home Screen Widget:** Cover art + Previous / Play-Pause / Next controls right on your launcher (downsampled `160×160 RGB_565` bitmaps for zero Binder crashes).
+  - **VELOX Wrapped:** 100% local listening telemetry — real listening time, total plays, top 5 artists, and top 10 most-played songs.
+- **Smart Offline Sync, Resilience & In-App Self-Updater:**
+  - **Wi-Fi Auto-Download Liked:** Silently saves liked songs offline when on unmetered Wi-Fi + **Single-File JSON Backup & Idempotent Restore** via Storage Access Framework.
+  - **Zero-Corruption Media Pipeline:** `.part` staging → native `MediaExtractor` integrity validation → atomic move → separated `MediaTagger` (tag failures preserve the file as `untagged`), `fd.sync()` + `.bak` JSON recovery, `missing`-track auto-skip, live in-app **Diagnostics Log Panel**, and **In-App 1-Tap APK Updater** via `FileProvider`.
+  - **Android Share Sheet (`Share → VELOX`)** + hardware-speed native `MediaMuxer` 1080p/4K MP4 muxing exporting directly to `Music/VELOX` and `Movies/VELOX`.
 
 ---
 
-## Key Highlights (v2.3.0)
+## VELOX Desktop (`media-engine/` — Native C++20 Engine & DX11 Studio)
 
-- **VELOX Android App (`android/` — `VELOX-v2.3.0-android.apk`):** Pure native Kotlin + Jetpack Compose + AndroidX Media3 (ExoPlayer) personal music player & video/audio downloader sharing the exact same evergreen [`clients.json`](clients.json) profile engine — screen-off background playback, lock-screen cover art, playlists, liked songs, sleep timer, Android Share Sheet (`Paylaş → VELOX`), native hardware-speed `MediaMuxer` lossless 1080p/4K MP4 muxing, and automatic `Music/VELOX` + `Movies/VELOX` export.
+Compiled natively in **C++20** with DirectX 11 + Dear ImGui (~78 MB idle RAM, ~0.1% idle CPU via smart idle pacing, zero external C++ runtime DLL dependencies):
 
-- **3-Layer Evergreen Self-Healing YouTube Engine:** Designed for multi-year longevity without recompilation — combines a remote hot-patchable [`clients.json`](clients.json) profile catalog (24h local cache + automatic emergency refresh on total failure), live `INNERTUBE_CLIENT_VERSION` auto-discovery directly from YouTube (`TVHTML5` + Watch Page `QuickJS-ng` `base.js`), and automatic `.m3u8` HLS zero-fail fallback.
-
-- **Pure Native C++20 Performance:** Compiled natively with DirectX 11 + Dear ImGui (~78 MB RAM at idle, ~0.1% idle CPU via smart idle frame pacing, static MinGW runtime with zero external C++ runtime DLL dependencies).
-- **Zero External Downloader Dependencies:** Built from the ground up with `libcurl` + `nghttp2` (HTTP/2 ALPN + Windows Schannel TLS 1.3), `nlohmann/json`, embedded `QuickJS-ng`, and direct FFmpeg `libavformat`/`libavcodec`/`libswresample` RAII wrappers.
-- **Resilient Download Engine:**
-  - Bounded `std::jthread` HTTP Range worker pool (8–10 MB adaptive chunks, 150 ms+ request pacing, automatic HTTP 403/410 stream URL refresh from exact byte offset).
-  - **Zero-Fail HLS Auto-Fallback:** Automatically switches to the session's `.m3u8` HLS manifest if direct MP4 Range encounters a CDN HTTP 403 rejection.
-  - **Pre-Flight Safety Guards:** Free disk space verification (`std::filesystem::space`) before starting downloads + active duplicate URL/video-ID protection.
-  - Persistent atomic checkpoint resume (`.velox.part` + `.velox.meta`), shared `TokenBucketLimiter` bandwidth throttling, smart file collision policy (`AutoRename`, `Overwrite`, `SkipExisting`), and configurable **Filename Templates** (`{title}`, `{channel} - {title}`, `{title} [{resolution}]`, `{title} [{id}]`).
-  - Native HLS (`.m3u8`) and DASH (`.mpd`) parallel segment downloader + YouTube Playlist/Channel support.
-- **Lossless Remuxing & Rich Metadata:** Lossless 4K/1080p MP4/MKV/WebM remuxing with `+faststart`, embedded cover art (`attached_pic`), chapter markers, WebVTT/SRT subtitles, and native MP3 320 kbps / FLAC / Opus transcoding — with full UTF-8/Unicode Windows filename support.
-- **VELOX Studio Desktop (`velox_gui.exe`):**
-  - **Architectural Studio Workspace:** Slim left vector icon rail (`Queue`, `Batch`, `Stats`, `Theme`, `Settings`), drag-and-drop hero canvas, live per-chunk segment bar, and dedicated **Studio Telemetry & Lifetime Stats** dashboard.
-  - **4 Signature Themes + Custom Accent Color & Live UI Scale (85%–135%):** *Obsidian*, *Alabaster*, *Graphite*, and *Crimson* (Red Noir), custom RGB accent picker with automatic WCAG contrast, custom wallpaper & 3-layer glass/window opacity, *Always on Top*, and silent **Launch at Windows Startup** (`--minimized`).
-  - **In-App SHA-256 Verified Self-Updater:** Checks GitHub Releases asynchronously, downloads the installer, verifies its SHA-256 digest against `SHA256SUMS.txt` using a built-in FIPS 180-4 implementation, and launches setup in one click.
-  - **Crash Minidump & Diagnostics Export:** Automatic Windows `MiniDumpWriteDump` unhandled exception capture (`%APPDATA%\VELOX\crashes\`) and 1-click diagnostic report bundle export.
-  - **Raycast / Linear-Style Command Palette (`Ctrl+K`)**, **Batch Link Import (`Ctrl+B` / `.txt` drop)**, and **Night Mode** (Play Sound / Sleep PC / Shut Down PC with a cancelable 15s countdown).
-  - **100% Universal i18n (8 Languages):** English (default), Türkçe, Deutsch, Español, Français, Português, Italiano, Русский.
+- **3-Layer Evergreen Self-Healing Engine:** Shares the remote hot-patchable [`clients.json`](clients.json) profile catalog (24h local cache + emergency refresh), live `INNERTUBE_CLIENT_VERSION` discovery (`TVHTML5` + Watch Page `QuickJS-ng` `base.js`), and automatic `.m3u8` HLS fallback.
+- **Segmented HTTP/2 Downloader:** Bounded `std::jthread` HTTP Range pool (8–10 MB adaptive chunks, 150ms+ pacing, automatic HTTP 403/410 URL refresh from exact byte offset), atomic `.velox.part` + `.velox.meta` resume, `TokenBucketLimiter` bandwidth cap, disk-space & duplicate guards, filename templates, and native HLS (`.m3u8`) / DASH (`.mpd`) segment downloading.
+- **Lossless Remuxing & Audio Mastering:** Direct FFmpeg `libavformat` / `libavcodec` / `libswresample` RAII wrappers for 4K/1080p MP4/MKV/WebM remuxing (`+faststart`), embedded cover art (`attached_pic`), chapters, WebVTT/SRT auto-subtitles, and MP3 320 kbps / FLAC / Opus transcoding.
+- **Studio GUI (`velox_gui.exe`):** 4 themes (*Obsidian*, *Alabaster*, *Graphite*, *Crimson*) + Custom Accent RGB picker + live UI Scale (`85%–135%`), wallpaper & 3-layer glass opacity, Command Palette (`Ctrl+K`), Batch Import (`Ctrl+B` / `.txt` drop), Night Mode (Sound / Sleep / Shutdown), Windows Startup (`--minimized` tray), Crash Minidump + Diagnostics Export, SHA-256 Verified Self-Updater, and **8-language i18n** (`en`, `tr`, `de`, `es`, `fr`, `pt`, `it`, `ru`).
 
 ---
 
-## Core Architecture
+## Shared Evergreen Architecture
 
-| Layer | Implementation |
-|---|---|
-| **Transport** | `libcurl` + `nghttp2` (HTTP/2 ALPN Multiplexing) + Native Windows Schannel TLS 1.3 |
-| **Dynamic Runtime** | Embedded `QuickJS-ng` (ES2023 sandbox with memory, stack & execution timeout guards) |
-| **Extractors** | `YouTubeExtractor` (InnerTube `VISIONOS`/`IOS_PRODUCER`/`IOS`/`ANDROID` + HLS fallback + Playlists/Channels + Chapters + Subtitles) & `GenericWebExtractor` (Direct Media, OpenGraph, JSON-LD, HTML5, HLS `.m3u8`, DASH `.mpd`) |
-| **Downloader** | `SegmentedDownloader` (`std::jthread` bounded Range pool, 64 KiB write buffering, `.velox.part`/`.velox.meta` atomic resume, `TokenBucketLimiter`, 403 auto-refresh, disk-space & duplicate guards) |
-| **Media Pipeline** | Direct FFmpeg 8.1 `libavformat` / `libavcodec` / `libswresample` RAII wrappers |
-| **Desktop GUI** | DirectX 11 + Dear ImGui + native Win32 OLE Drag-and-Drop, DWM dark titlebar & System Tray |
-| **Reliability & QA** | `Catch2` v3.7.1 + `CTest` automated test suite (2,444 assertions), rotating file `Logger`, Windows `MiniDumpWriteDump` crash guard, SHA-256 Self-Updater, GitHub Actions CI/CD, Inno Setup 6 Windows Installer |
+```mermaid
+flowchart LR
+    Catalog["clients.json (Remote Hot-Patch Catalog)"]
+    Catalog -->|"24h Atomic Cache + Self-Heal"| Desktop["VELOX Desktop (C++20 / libcurl+nghttp2 / QuickJS-ng / FFmpeg)"]
+    Catalog -->|"24h Atomic Cache + Self-Heal"| Android["VELOX Android (Kotlin / OkHttp HTTP/2 / Media3 / MediaMuxer)"]
+    Desktop --> WinLinux["Windows DX11 Studio + CLI & Linux CLI"]
+    Android --> MobileOut["Offline Music Studio + Synced Lyrics + EQ + 4x1 Widget + 4K MP4"]
+```
+
+### Repository Structure
+
+```text
+Velox-Yt/
+├── clients.json                     # Shared evergreen InnerTube client catalog (Desktop + Android)
+├── .github/workflows/release.yml    # Automated 4-job CI/CD (Windows x64, Linux x64, Android APK, Release)
+├── media-engine/                    # Native C++20 Desktop Engine, DirectX 11 GUI, CLI & Catch2 tests
+│   ├── include/core/                # http_client, extractor, decipher, downloader, muxer, config, updater
+│   ├── src/gui/                     # DirectX 11 + Dear ImGui Studio workspace & tray integration
+│   ├── tests/                       # Catch2 v3 + CTest suite (2,645+ assertions)
+│   └── installer/                   # Inno Setup 6 Windows installer script
+└── android/                         # Native Kotlin + Jetpack Compose + Media3 Android App
+    └── app/src/
+        ├── main/java/com/velox/studio/
+        │   ├── core/                # YouTubeEngine, MediaDownloadEngine, MediaValidator, MediaTagger, LyricsEngine, VeloxLog
+        │   ├── data/                # Models, LibraryStore (atomic JSON + backup/stats), AtomicFiles
+        │   ├── player/              # VeloxPlaybackService, PlayerController (Crossfade/Radio), VeloxAudioEffects
+        │   ├── widget/              # VeloxWidgetProvider (4x1 Home Screen Widget)
+        │   └── ui/                  # HomeScreen, SearchScreen, LibraryScreen, VeloxRootScreen, EqualizerSheet, StatsSheet, VeloxSplashOverlay
+        └── test/                    # JUnit resilience, 20-track batch, discovery, lyrics, stats & DSP tests
+```
 
 ---
 
-## Build & Test (Windows / MinGW-w64 or MSVC & Linux)
+## Build & Test From Source
+
+### Desktop (Windows MinGW-w64 / MSVC & Linux)
 
 ```powershell
-cmake -S media-engine -B media-engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S media-engine -B media-engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELOX_BUILD_TESTS=ON
 cmake --build media-engine/build --target velox_gui media_engine velox_tests -j 4
 ctest --test-dir media-engine/build --output-on-failure
 ```
 
-## CLI Usage (`velox.exe`)
+### Android APK (JDK 17 + Gradle 8.9)
+
+```bash
+cd android
+gradle testReleaseUnitTest assembleRelease --no-daemon
+# Output: android/app/build/outputs/apk/release/app-release.apk
+```
+
+### CLI Quick Usage (`velox`)
 
 ```powershell
-# Recommended 1080p download (with cover art, chapters & metadata):
+# Recommended 1080p MP4 with embedded cover art, chapters & metadata:
 velox "https://example.com/video-url"
 
-# Maximum available quality (4K / 2160p) with 10 MB/s bandwidth cap:
+# Best quality (up to 4K/2160p) with 10 MB/s bandwidth cap & English subtitles:
 velox "https://example.com/video-url" -q best -r 10M --sub-lang en
 
 # Lossless FLAC or 320 kbps MP3 audio extraction with cover art:
-velox "https://example.com/video-url" -q audio --audio-format mp3
 velox "https://example.com/video-url" -q audio --audio-format flac
+velox "https://example.com/video-url" -q audio --audio-format mp3
 
 # Native HLS (.m3u8) / DASH (.mpd) parallel segment download:
 velox "https://example.com/stream/master.m3u8" -q 1080p -t 8
-
-# Save defaults to velox.json & check GitHub Releases for updates:
-velox -o "D:\Videos" -r 15M --save-config
-velox --check-update
 ```
 
-## Packaging a Windows Release
+---
 
-```powershell
-.\media-engine\scripts\package_release.ps1 -Version "2.2.0"
-```
+## Automated Quality Verification
 
-Produces `media-engine/dist/VELOX-v2.0.0-win64-portable.zip`, `media-engine/dist/SHA256SUMS.txt`, and `media-engine/dist/VELOX-Setup-v2.0.0-win64.exe` (via Inno Setup 6).
+Every push and release tag automatically runs across GitHub Actions:
+- **Windows x64:** CMake + Ninja Release build + Catch2/CTest suite + Inno Setup 6 `.exe` + Portable `.zip` + `SHA256SUMS.txt`.
+- **Linux x64:** Native GCC C++20 build + CTest suite + `.tar.gz` + `SHA256SUMS-linux.txt`.
+- **Android APK:** JUnit unit & resilience suite (`YouTubeEngineTest`, `PipelineResilienceTest` 20-track batch simulation, `DiscoveryAndPlaylistTest`, `VipFeaturesAndStabilityTest`, `LyricsEngineTest`) + R8 minified release `.apk` + `SHA256SUMS-android.txt`.
 
 ---
 
 ## License
 
-Licensed under the [MIT License](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party library attributions including FFmpeg (LGPL v2.1+).
+Licensed under the [MIT License](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party attributions including FFmpeg (LGPL v2.1+), QuickJS-ng, libcurl, nghttp2, OkHttp, and AndroidX Media3.
