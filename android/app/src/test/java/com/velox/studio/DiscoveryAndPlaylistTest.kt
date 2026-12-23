@@ -79,7 +79,10 @@ class DiscoveryAndPlaylistTest {
 
         val pl = YouTubeEngine.parsePlaylistFromJson(sampleNextJson, "RDseed1234567")
         assertEquals("My Mix", pl.title)
-        assertEquals(3, pl.items.size)
+        // Only the 2 playlistPanelVideoRenderer items belong to the playlist (compactVideoRenderer is sidebar-only)
+        assertEquals(2, pl.items.size)
+        assertEquals("seed1234567", pl.items[0].videoId)
+        assertEquals("rec00000001", pl.items[1].videoId)
     }
 
     @Test
