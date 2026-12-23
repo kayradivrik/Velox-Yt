@@ -2,6 +2,7 @@ package com.velox.studio.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,12 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.velox.studio.core.SupportHelper
 import com.velox.studio.data.DownloadJob
 import com.velox.studio.data.DownloadState
 import com.velox.studio.data.LibraryTrack
@@ -133,6 +137,7 @@ private fun DownloadJobCard(
     onPlay: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val context = LocalContext.current
     val stateLabel = when (job.state) {
         DownloadState.QUEUED -> strings.stateQueued
         DownloadState.EXTRACTING -> strings.stateExtracting
@@ -230,6 +235,39 @@ private fun DownloadJobCard(
                     color = pal.textPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp
+                )
+            }
+        }
+
+        if (job.state == DownloadState.FAILED) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(pal.bgSurfaceElevated)
+                    .border(1.dp, pal.danger.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                    .clickable {
+                        SupportHelper.sendDeveloperEmail(
+                            context = context,
+                            subject = "[VELOX Download Failed] ${job.title}",
+                            failedItemInfo = "${job.title} (${job.videoId}) · ${job.qualityLabel}",
+                            errorMessage = job.errorMessage
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Rounded.Email, null, tint = pal.danger, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${strings.reportToDev} (${SupportHelper.SUPPORT_EMAIL})",
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

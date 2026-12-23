@@ -100,6 +100,7 @@ import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.velox.studio.core.LyricsData
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.SupportHelper
 import com.velox.studio.data.DownloadState
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.player.PlaybackUiState
@@ -1194,9 +1195,21 @@ private fun QualityInspectorSheet(
                 }
             }
             inspector.error.isNotBlank() -> {
+                val ctx = LocalContext.current
                 Text(inspector.error, color = pal.danger, fontSize = 13.sp)
-                Spacer(Modifier.height(16.dp))
-                TextButton(onClick = onClose) { Text(strings.cancel, color = pal.accentBg) }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = {
+                        SupportHelper.sendDeveloperEmail(
+                            context = ctx,
+                            subject = "[VELOX Extraction Error]",
+                            errorMessage = inspector.error
+                        )
+                    }) {
+                        Text(strings.reportToDev, color = pal.danger, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = onClose) { Text(strings.cancel, color = pal.accentBg) }
+                }
             }
             inspector.media != null -> {
                 val media = inspector.media
@@ -1478,9 +1491,21 @@ private fun PlaylistImportSheet(
                 }
             }
             state.error.isNotBlank() -> {
+                val ctx = LocalContext.current
                 Text(state.error, color = pal.danger, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onClose) { Text(strings.cancel, color = pal.accentBg) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = {
+                        SupportHelper.sendDeveloperEmail(
+                            context = ctx,
+                            subject = "[VELOX Playlist Error]",
+                            errorMessage = state.error
+                        )
+                    }) {
+                        Text(strings.reportToDev, color = pal.danger, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = onClose) { Text(strings.cancel, color = pal.accentBg) }
+                }
             }
             state.playlist != null -> {
                 val pl = state.playlist

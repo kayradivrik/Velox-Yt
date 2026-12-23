@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velox.studio.BuildConfig
 import com.velox.studio.core.LogLevel
+import com.velox.studio.core.SupportHelper
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.ThemeId
 
@@ -650,6 +651,71 @@ fun SettingsScreen(
                                 lineHeight = 14.sp
                             )
                         }
+                    }
+                }
+            }
+
+            // 8. Developer Support & Contact (projects.kayra@gmail.com)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.supportHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = strings.supportDesc,
+                    color = pal.textSecondary,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = SupportHelper.SUPPORT_EMAIL,
+                    color = pal.accentBg,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.accentBg)
+                            .clickable {
+                                SupportHelper.sendDeveloperEmail(
+                                    context = context,
+                                    subject = "[VELOX Support] v${BuildConfig.VERSION_NAME}"
+                                )
+                            },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.messageDeveloper, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { SupportHelper.copySupportEmail(context) }
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.copyEmailBtn, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }

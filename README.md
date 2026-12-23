@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v2.9.0-dc2626?style=flat-square" alt="Release v2.9.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v2.9.1-dc2626?style=flat-square" alt="Release v2.9.1" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20ImGui-18181b?style=flat-square" alt="C++20" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Direct Downloads (`v2.9.0`)
+## Direct Downloads (`v2.9.1`)
 
 | Platform | Package | Highlights | Download |
 |---|---|---|---|
-| **Android 8.0+ (SDK 26–35)** | `VELOX-v2.9.0-android.apk` | Music Player, Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, 1080p/4K Muxer, In-App Updater | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-android.apk) |
-| **Windows x64 (Installer)** | `VELOX-Setup-v2.9.0-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-Setup-v2.9.0-win64.exe) |
-| **Windows x64 (Portable)** | `VELOX-v2.9.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-win64-portable.zip) |
-| **Linux x64 (CLI)** | `VELOX-v2.9.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.0/VELOX-v2.9.0-linux-x64.tar.gz) |
+| **Android 8.0+ (SDK 26–35)** | `VELOX-v2.9.1-android.apk` | Music Player, Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, 1080p/4K Muxer, In-App Updater | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.1/VELOX-v2.9.1-android.apk) |
+| **Windows x64 (Installer)** | `VELOX-Setup-v2.9.1-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.1/VELOX-Setup-v2.9.1-win64.exe) |
+| **Windows x64 (Portable)** | `VELOX-v2.9.1-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.1/VELOX-v2.9.1-win64-portable.zip) |
+| **Linux x64 (CLI)** | `VELOX-v2.9.1-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v2.9.1/VELOX-v2.9.1-linux-x64.tar.gz) |
 
 > [!IMPORTANT]
 > **Legal & Ethical Use Disclaimer:** VELOX Studio is an independent, open-source educational and personal-archiving project. It is **not** affiliated with, endorsed by, or associated with Google LLC or YouTube. VELOX explicitly rejects DRM-protected streams and never decrypts browser cookie databases. Users are solely responsible for ensuring they have the legal right or permission to access or archive any media and for complying with applicable copyright laws and platform Terms of Service.
@@ -167,6 +167,13 @@ Every push and release tag automatically runs across GitHub Actions:
 - **Windows x64:** CMake + Ninja Release build + Catch2/CTest suite + Inno Setup 6 `.exe` + Portable `.zip` + `SHA256SUMS.txt`.
 - **Linux x64:** Native GCC C++20 build + CTest suite + `.tar.gz` + `SHA256SUMS-linux.txt`.
 - **Android APK:** JUnit unit & resilience suite (`YouTubeEngineTest`, `PipelineResilienceTest` 20-track batch simulation, `DiscoveryAndPlaylistTest`, `VipFeaturesAndStabilityTest`, `LyricsEngineTest`) + R8 minified release `.apk` + `SHA256SUMS-android.txt`.
+
+---
+
+## Support & Contact
+
+- **Developer Email:** [projects.kayra@gmail.com](mailto:projects.kayra@gmail.com)
+- **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/kayradivrik/Velox-Yt/issues) or tap **Report to Developer** directly inside the Android app to send pre-filled diagnostic logs.
 
 ---
 
