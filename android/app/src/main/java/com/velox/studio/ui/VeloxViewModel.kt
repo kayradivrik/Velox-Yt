@@ -2,9 +2,11 @@ package com.velox.studio.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.velox.studio.BuildConfig
@@ -12,6 +14,7 @@ import com.velox.studio.VeloxApp
 import com.velox.studio.core.LyricsData
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.EqPresetId
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.ExtractedPlaylist
@@ -29,6 +32,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 
 data class InspectorState(
     val visible: Boolean = false,
@@ -125,6 +131,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _engineStatusMsg = MutableStateFlow("")
     val engineStatusMsg: StateFlow<String> = _engineStatusMsg.asStateFlow()
+
+    private val _updateDownloadProgress = MutableStateFlow<Float?>(null)
+    val updateDownloadProgress: StateFlow<Float?> = _updateDownloadProgress.asStateFlow()
 
     private val _lyrics = MutableStateFlow<LyricsData?>(null)
     val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
@@ -380,6 +389,89 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoplayRadio(enabled: Boolean) {
         libraryStore.updateSettings { it.copy(autoplayRadioEnabled = enabled) }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 12)
+        libraryStore.updateSettings { it.copy(crossfadeSeconds = clamped) }
+    }
+
+    /**
+     * In-App 1-Tap APK Self-Updater: downloads the new release APK atomically into cacheDir/updates/
+     * with live progress and opens Android's native Package Installer via FileProvider (no browser needed).
+     */
+    fun downloadAndInstallUpdate(apkUrl: String, version: String) {
+        if (apkUrl.isBlank() || _updateDownloadProgress.value != null) return
+        _updateDownloadProgress.value = 0f
+        _engineStatusMsg.value = "Downloading v$version..."
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val dir = File(app.cacheDir, "updates").apply { mkdirs() }
+                    val partFile = File(dir, "VELOX-v$version.apk.part")
+                    val finalApk = File(dir, "VELOX-v$version.apk")
+                    val req = Request.Builder()
+                        .url(apkUrl)
+                        .header("User-Agent", "VELOX-Android/${BuildConfig.VERSION_NAME}")
+                        .get()
+                        .build()
+
+                    app.httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body ?: error("Empty APK body")
+                        val total = body.contentLength()
+                        var written = 0L
+                        val buf = ByteArray(32768)
+                        FileOutputStream(partFile).use { fos ->
+                            body.byteStream().use { inp ->
+                                while (true) {
+                                    val r = inp.read(buf)
+                                    if (r <= 0) break
+                                    fos.write(buf, 0, r)
+                                    written += r
+                                    if (total > 0L) {
+                                        _updateDownloadProgress.value = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                    }
+                                }
+                            }
+                            fos.flush()
+                            fos.fd.sync()
+                        }
+                        if (written < 2L * 1024L * 1024L) {
+                            partFile.delete()
+                            error("Downloaded APK too small ($written bytes)")
+                        }
+                    }
+                    AtomicFiles.promoteFileAtomic(partFile, finalApk)
+                    Result.success(finalApk)
+                } catch (t: Throwable) {
+                    VeloxLog.error("Updater", "In-app APK download failed", "UPD_DL_ERR", t)
+                    Result.failure(t)
+                }
+            }
+
+            _updateDownloadProgress.value = null
+            result.onSuccess { apkFile ->
+                try {
+                    val uri = FileProvider.getUriForFile(
+                        app,
+                        "${app.packageName}.fileprovider",
+                        apkFile
+                    )
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    app.startActivity(intent)
+                    _engineStatusMsg.value = "Installer opened for v$version"
+                } catch (t: Throwable) {
+                    VeloxLog.error("Updater", "Failed launching package installer", "UPD_INST_ERR", t)
+                    _engineStatusMsg.value = "Installer error: ${t.message}"
+                }
+            }.onFailure { err ->
+                _engineStatusMsg.value = "Update failed: ${err.message}"
+            }
+        }
     }
 
     fun setAutoDownloadLikedOnWifi(enabled: Boolean) {

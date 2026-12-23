@@ -27,6 +27,7 @@ data class AppSettings(
     val defaultQuality: String = "1080p", // "1080p", "best", "720p", "audio"
     val preferredAudioOnly: Boolean = true,
     val autoplayRadioEnabled: Boolean = true,
+    val crossfadeSeconds: Int = 3, // 0 = Off, 3 / 5 / 8 seconds smooth fade transition
     val autoDownloadLikedOnWifi: Boolean = false,
     val eqEnabled: Boolean = false,
     val eqPreset: EqPresetId = EqPresetId.FLAT,

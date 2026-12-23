@@ -73,6 +73,9 @@ class PlayerController(
     private var sleepTimerJob: Job? = null
     private var relatedJob: Job? = null
     private var persistDebounceJob: Job? = null
+    private var fadeInJob: Job? = null
+    private var crossfadeTriggeredForTrackId: String = ""
+    private var pendingFadeIn: Boolean = false
     private var lastPersistMs: Long = 0L
     private var lastStatsFlushMs: Long = 0L
     private var accumulatedListenMs: Long = 0L
@@ -114,6 +117,18 @@ class PlayerController(
             val playedIds = existingQueue.map { it.videoId }.toSet()
             return recommendations.firstOrNull { !playedIds.contains(it.videoId) }
                 ?: recommendations.firstOrNull()
+        }
+
+        /**
+         * Computes smooth ease-out gain multiplier (0.05..1.0) during the final [crossfadeMs]
+         * window of a track, or 1.0 when outside the crossfade zone.
+         */
+        fun computeCrossfadeGain(remainingMs: Long, crossfadeMs: Long): Float {
+            if (crossfadeMs <= 0L || remainingMs >= crossfadeMs) return 1f
+            if (remainingMs <= 0L) return 0.05f
+            val linear = (remainingMs.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
+            // Gentle perceptual curve so fade sounds natural to human ears
+            return (0.05f + 0.95f * linear * linear).coerceIn(0.05f, 1f)
         }
     }
 
@@ -171,6 +186,10 @@ class PlayerController(
             _state.value = _state.value.copy(isBuffering = buffering, durationMs = dur)
             if (playbackState == Player.STATE_READY) {
                 consecutiveFailures = 0
+                if (pendingFadeIn) {
+                    pendingFadeIn = false
+                    startSmoothFadeIn()
+                }
             }
             if (playbackState == Player.STATE_ENDED) {
                 onTrackEnded()
@@ -270,6 +289,35 @@ class PlayerController(
                             accumulatedListenMs += delta
                         }
                         lastTickMs = now
+
+                        // Smooth Crossfade fade-out + seamless early advance before end silence
+                        val cfSec = libraryStore.settings.value.crossfadeSeconds
+                        val cfMs = cfSec * 1000L
+                        val curTrackId = _state.value.currentTrack?.videoId.orEmpty()
+                        val hasNext = _state.value.currentIndex + 1 < _state.value.queue.size ||
+                            _state.value.repeatMode == Player.REPEAT_MODE_ALL ||
+                            libraryStore.settings.value.autoplayRadioEnabled
+                        if (cfMs > 0L && dur > cfMs + 2500L && hasNext &&
+                            _state.value.repeatMode != Player.REPEAT_MODE_ONE
+                        ) {
+                            val remaining = dur - pos
+                            if (remaining in 1L..cfMs) {
+                                fadeInJob?.cancel()
+                                val gain = computeCrossfadeGain(remaining, cfMs)
+                                ctrl.volume = (_state.value.volume * gain).coerceIn(0f, 1f)
+                                if (remaining <= 450L && crossfadeTriggeredForTrackId != curTrackId) {
+                                    crossfadeTriggeredForTrackId = curTrackId
+                                    pendingFadeIn = true
+                                    onTrackEnded()
+                                }
+                            } else if (fadeInJob?.isActive != true) {
+                                val targetVol = _state.value.volume
+                                if (kotlin.math.abs(ctrl.volume - targetVol) > 0.02f) {
+                                    ctrl.volume = targetVol
+                                }
+                            }
+                        }
+
                         if (now - lastStatsFlushMs >= 10_000L) {
                             lastStatsFlushMs = now
                             flushListeningSeconds()
@@ -282,7 +330,7 @@ class PlayerController(
                         lastTickMs = 0L
                     }
                 }
-                delay(400L)
+                delay(180L)
             }
         }
     }
@@ -374,6 +422,8 @@ class PlayerController(
         val activeTrack = offline ?: requested
 
         flushListeningSeconds()
+        fadeInJob?.cancel()
+        crossfadeTriggeredForTrackId = ""
         _state.value = _state.value.copy(
             currentIndex = index,
             currentTrack = activeTrack,
@@ -445,7 +495,7 @@ class PlayerController(
 
             if (ctrl != null) {
                 loadedMediaOnce = true
-                ctrl.volume = _state.value.volume
+                ctrl.volume = if (pendingFadeIn) (_state.value.volume * 0.08f) else _state.value.volume
                 ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
@@ -510,10 +560,34 @@ class PlayerController(
     }
 
     fun setVolume(volume: Float) {
+        fadeInJob?.cancel()
         val clamped = volume.coerceIn(0f, 1f)
         controller?.volume = clamped
         _state.value = _state.value.copy(volume = clamped)
         persistSessionAsync(immediate = false)
+    }
+
+    private fun startSmoothFadeIn() {
+        val ctrl = controller ?: return
+        val cfSec = libraryStore.settings.value.crossfadeSeconds
+        if (cfSec <= 0) {
+            ctrl.volume = _state.value.volume
+            return
+        }
+        fadeInJob?.cancel()
+        val steps = 16
+        val totalMs = minOf(cfSec * 450L, 2200L)
+        val stepDelay = (totalMs / steps).coerceAtLeast(40L)
+        fadeInJob = scope.launch {
+            for (i in 1..steps) {
+                if (!isActive) break
+                val frac = i.toFloat() / steps.toFloat()
+                val targetVol = _state.value.volume
+                controller?.volume = (targetVol * (0.08f + 0.92f * frac)).coerceIn(0f, 1f)
+                delay(stepDelay)
+            }
+            controller?.volume = _state.value.volume
+        }
     }
 
     fun cyclePlaybackSpeed() {

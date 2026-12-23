@@ -96,4 +96,13 @@ class VipFeaturesAndStabilityTest {
         assertEquals(0, VeloxAudioEffects.clampBassStrength(-50))
         assertEquals(1000, VeloxAudioEffects.clampBassStrength(2500))
     }
+
+    @Test
+    fun crossfadeGainCurveFadesSmoothlyWithinWindow() {
+        assertEquals(1.0f, com.velox.studio.player.PlayerController.computeCrossfadeGain(10_000L, 5_000L), 0.001f)
+        val mid = com.velox.studio.player.PlayerController.computeCrossfadeGain(2_500L, 5_000L)
+        assertTrue("Mid-fade gain should be between 0.2 and 0.6", mid in 0.2f..0.6f)
+        assertEquals(0.05f, com.velox.studio.player.PlayerController.computeCrossfadeGain(0L, 5_000L), 0.001f)
+        assertEquals(1.0f, com.velox.studio.player.PlayerController.computeCrossfadeGain(1_000L, 0L), 0.001f)
+    }
 }

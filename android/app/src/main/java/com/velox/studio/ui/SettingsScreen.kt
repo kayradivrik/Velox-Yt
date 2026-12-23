@@ -25,7 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +60,7 @@ fun SettingsScreen(
     val playback by viewModel.playerController.state.collectAsState()
     val statusMsg by viewModel.engineStatusMsg.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
+    val updateProgress by viewModel.updateDownloadProgress.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val logEntries by VeloxLog.entries.collectAsState()
 
@@ -210,6 +213,43 @@ fun SettingsScreen(
                         checkedTrackColor = pal.accentBg
                     )
                 )
+            }
+
+            // 3b. Crossfade Smooth Track Transition Selector (Off / 3s / 5s / 8s)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.crossfadeHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0, 3, 5, 8).forEach { sec ->
+                        val active = settings.crossfadeSeconds == sec
+                        val lbl = if (sec == 0) strings.sleepOff else "${sec}s"
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurface)
+                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
+                                .clickable { viewModel.setCrossfadeSeconds(sec) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = lbl,
+                                color = if (active) pal.accentFg else pal.textPrimary,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
             }
 
             // 4. Audio FX (Equalizer + Bass Boost) & VELOX Wrapped Stats
@@ -449,22 +489,50 @@ fun SettingsScreen(
 
                 val up = updateInfo
                 if (up != null && up.updateAvailable) {
-                    val targetUrl = up.apkDownloadUrl.ifBlank { up.releaseUrl }
-                    if (targetUrl.isNotBlank()) {
+                    if (updateProgress != null) {
+                        LinearProgressIndicator(
+                            progress = { updateProgress!!.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = pal.accentBg,
+                            trackColor = pal.border
+                        )
+                    } else if (up.apkDownloadUrl.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.accentBg)
+                                .clickable { viewModel.downloadAndInstallUpdate(up.apkDownloadUrl, up.latestVersion) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${strings.installUpdateInApp} (v${up.latestVersion})",
+                                color = pal.accentFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else if (up.releaseUrl.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(pal.accentBg)
                                 .clickable {
                                     try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(up.releaseUrl)))
                                     } catch (err: Throwable) {
                                         VeloxLog.error("SettingsUI", "Could not open release URL", "OPEN_URL_ERR", err)
                                     }
-                                }
-                                .padding(vertical = 11.dp),
-                            horizontalArrangement = Arrangement.Center
+                                },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "${strings.updateAvailable}: v${up.latestVersion}",
