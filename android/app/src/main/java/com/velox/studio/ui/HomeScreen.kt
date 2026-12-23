@@ -215,54 +215,61 @@ fun HomeScreen(
                 } else {
                     if (isEnglish) preset?.labelEn.orEmpty() else preset?.labelTr.orEmpty()
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = secTitle,
+                        color = pal.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selectedMoodId == "for_you" && discoverSubtitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = secTitle,
-                            color = pal.textPrimary,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp
+                            text = "${strings.basedOnTrack}: $discoverSubtitle",
+                            color = pal.textMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (selectedMoodId == "for_you" && discoverSubtitle.isNotBlank()) {
-                            Text(
-                                text = "${strings.basedOnTrack}: $discoverSubtitle",
-                                color = pal.textMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                     if (discoverTracks.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = strings.playAll,
-                                color = pal.accentFg,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(pal.accentBg)
-                                    .clickable { viewModel.playSearchItem(discoverTracks.first(), discoverTracks) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                            Text(
-                                text = strings.downloadAll,
-                                color = pal.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
+                                    .clickable { viewModel.playSearchItem(discoverTracks.first(), discoverTracks) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.playAll, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(pal.bgSurface)
-                                    .border(1.dp, pal.border, RoundedCornerShape(16.dp))
-                                    .clickable { viewModel.downloadBatchAudio(discoverTracks, secTitle) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                                    .clickable { viewModel.downloadBatchAudio(discoverTracks, secTitle) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.Download, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.downloadAll, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -447,22 +454,24 @@ private fun HeroSpotlightCard(
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(pal.accentBg)
                             .clickable { onPlay() }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.playNowBtn, color = pal.accentFg, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(strings.playNowBtn, color = pal.accentFg, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x55FFFFFF))
                             .clickable { onDownload() }
-                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                            .padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -473,15 +482,17 @@ private fun HeroSpotlightCard(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isOffline) strings.savedOffline else "M4A",
+                            text = if (isOffline) strings.savedOfflineShort else "M4A",
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(Color(0x44FFFFFF))
                             .clickable { onAddQueue() },

@@ -10,16 +10,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -102,6 +106,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val inspector by viewModel.inspector.collectAsState()
     val playlistInspector by viewModel.playlistInspector.collectAsState()
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
+    val libraryTracks by viewModel.libraryStore.tracks.collectAsState()
     val playlists by viewModel.libraryStore.playlists.collectAsState()
     val banner by viewModel.statusBanner.collectAsState()
     val splashFinished by viewModel.splashFinished.collectAsState()
@@ -165,21 +170,21 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
                             icon = { Icon(Icons.Rounded.Home, contentDescription = strings.navDiscover) },
-                            label = { Text(strings.navDiscover, fontSize = 10.sp, maxLines = 1) },
+                            label = { Text(strings.navDiscover, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = itemColors
                         )
                         NavigationBarItem(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
                             icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navSearch) },
-                            label = { Text(strings.navSearch, fontSize = 10.sp, maxLines = 1) },
+                            label = { Text(strings.navSearch, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = itemColors
                         )
                         NavigationBarItem(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
                             icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = strings.navLibrary) },
-                            label = { Text(strings.navLibrary, fontSize = 10.sp, maxLines = 1) },
+                            label = { Text(strings.navLibrary, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = itemColors
                         )
                         NavigationBarItem(
@@ -197,14 +202,14 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                     Icon(Icons.Rounded.Download, contentDescription = strings.navDownloads)
                                 }
                             },
-                            label = { Text(strings.navDownloads, fontSize = 10.sp, maxLines = 1) },
+                            label = { Text(strings.navDownloads, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = itemColors
                         )
                         NavigationBarItem(
                             selected = selectedTab == 4,
                             onClick = { selectedTab = 4 },
                             icon = { Icon(Icons.Rounded.Settings, contentDescription = strings.navSettings) },
-                            label = { Text(strings.navSettings, fontSize = 10.sp, maxLines = 1) },
+                            label = { Text(strings.navSettings, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = itemColors
                         )
                     }
@@ -236,8 +241,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // Full-Screen Now Playing Sheet (Spotify-grade Studio Player)
+        // Full-Screen Now Playing Sheet (Responsive, Scroll-Safe Studio Player)
         if (showNowPlaying && playback.currentTrack != null) {
+            val curTrack = playback.currentTrack!!
+            val isOfflineReady = curTrack.isDownloaded || libraryTracks.any {
+                it.videoId == curTrack.videoId && !it.isVideo && !it.isMissing
+            }
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showNowPlaying = false },
@@ -247,7 +256,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             ) {
                 NowPlayingSheet(
                     playback = playback,
-                    isLiked = likedIds.contains(playback.currentTrack!!.videoId),
+                    isLiked = likedIds.contains(curTrack.videoId),
+                    isOfflineReady = isOfflineReady,
                     autoplayEnabled = settings.autoplayRadioEnabled,
                     strings = strings,
                     onClose = { showNowPlaying = false },
@@ -261,9 +271,9 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onOpenQueueAndSimilar = { showQueueSheet = true },
                     onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
-                    onToggleLike = { viewModel.libraryStore.toggleLike(playback.currentTrack!!.videoId) },
-                    onDownloadOffline = { viewModel.quickDownloadTrack(playback.currentTrack!!) },
-                    onAddToPlaylist = { trackForPlaylistDialog = playback.currentTrack },
+                    onToggleLike = { viewModel.libraryStore.toggleLike(curTrack.videoId) },
+                    onDownloadOffline = { viewModel.quickDownloadTrack(curTrack) },
+                    onAddToPlaylist = { trackForPlaylistDialog = curTrack },
                     onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) }
                 )
             }
@@ -488,6 +498,7 @@ private fun MiniPlayerBar(
 private fun NowPlayingSheet(
     playback: PlaybackUiState,
     isLiked: Boolean,
+    isOfflineReady: Boolean,
     autoplayEnabled: Boolean,
     strings: UiStrings,
     onClose: () -> Unit,
@@ -517,24 +528,24 @@ private fun NowPlayingSheet(
             .fillMaxWidth()
             .background(pal.bgCanvas)
     ) {
-        // Subtle Ambient Blurred Album Art Backdrop (Apple Music / Tidal depth)
+        // Subtle Ambient Blurred Album Art Backdrop
         AsyncImage(
             model = coverModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(340.dp)
+                .height(300.dp)
                 .blur(56.dp)
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
+                .height(320.dp)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            pal.bgCanvas.copy(alpha = 0.55f),
+                            pal.bgCanvas.copy(alpha = 0.50f),
                             pal.bgCanvas.copy(alpha = 0.88f),
                             pal.bgCanvas
                         )
@@ -542,373 +553,433 @@ private fun NowPlayingSheet(
                 )
         )
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
-            .navigationBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = strings.nowPlaying,
-                color = pal.textMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 1.5.sp
-            )
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.textSecondary)
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        AsyncImage(
-            model = coverModel,
-            contentDescription = track.title,
-            contentScale = ContentScale.Crop,
+        Column(
             modifier = Modifier
-                .size(280.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, pal.border, RoundedCornerShape(18.dp))
-                .background(pal.bgSurface)
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Subtle Top Drag Indicator
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(pal.textMuted.copy(alpha = 0.4f))
+            )
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    text = track.title,
-                    color = pal.textPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = strings.nowPlaying,
+                    color = pal.textMuted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 1.5.sp
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = track.artist,
-                    color = pal.textSecondary,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (playback.audioSpecLabel.isNotBlank()) {
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.textSecondary)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Responsive square cover art — fits every screen cleanly without pushing controls off-screen
+            AsyncImage(
+                model = coverModel,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .sizeIn(maxWidth = 256.dp, maxHeight = 256.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, pal.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                    .background(pal.bgSurface)
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 22.sp
+                    )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = playback.audioSpecLabel,
-                        color = pal.textMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
+                        text = track.artist,
+                        color = pal.textSecondary,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (playback.audioSpecLabel.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = playback.audioSpecLabel,
+                            color = pal.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            }
-            IconButton(onClick = onToggleLike) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = null,
-                    tint = if (isLiked) pal.accentBg else pal.textSecondary
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        val durMs = playback.durationMs.coerceAtLeast(1000L)
-        val posFraction = (playback.positionMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-        Slider(
-            value = posFraction,
-            onValueChange = { frac -> onSeek((frac * durMs).toLong()) },
-            modifier = Modifier.fillMaxWidth(),
-            colors = SliderDefaults.colors(
-                thumbColor = pal.accentBg,
-                activeTrackColor = pal.accentBg,
-                inactiveTrackColor = pal.border
-            )
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = formatDuration(playback.positionMs / 1000L),
-                color = pal.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
-            )
-            Text(
-                text = formatDuration(durMs / 1000L),
-                color = pal.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onToggleShuffle) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = null,
-                    tint = if (playback.shuffleEnabled) pal.accentBg else pal.textMuted
-                )
-            }
-            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = null,
-                    tint = pal.textPrimary,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(pal.accentBg)
-                    .clickable { onTogglePlay() },
-                contentAlignment = Alignment.Center
-            ) {
-                if (playback.isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        color = pal.accentFg,
-                        strokeWidth = 2.5.dp
-                    )
-                } else {
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = onToggleLike) {
                     Icon(
-                        imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = null,
-                        tint = pal.accentFg,
-                        modifier = Modifier.size(34.dp)
+                        tint = if (isLiked) pal.accentBg else pal.textSecondary
                     )
                 }
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = null,
-                    tint = pal.textPrimary,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            IconButton(onClick = onCycleRepeat) {
-                Icon(
-                    imageVector = if (playback.repeatMode == Player.REPEAT_MODE_ONE) {
-                        Icons.Rounded.RepeatOne
-                    } else {
-                        Icons.Rounded.Repeat
-                    },
-                    contentDescription = null,
-                    tint = if (playback.repeatMode != Player.REPEAT_MODE_OFF) pal.accentBg else pal.textMuted
-                )
-            }
-        }
 
-        if (playback.playbackError.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = playback.playbackError,
-                color = pal.danger,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.danger, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
-        }
 
-        Spacer(Modifier.height(12.dp))
-
-        // Player Volume Control (persisted atomically with queue & seek state)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.VolumeUp,
-                contentDescription = strings.volumeLabel,
-                tint = pal.textMuted,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
+            val durMs = playback.durationMs.coerceAtLeast(1000L)
+            val posFraction = (playback.positionMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
             Slider(
-                value = playback.volume,
-                onValueChange = onVolumeChange,
-                modifier = Modifier.weight(1f),
+                value = posFraction,
+                onValueChange = { frac -> onSeek((frac * durMs).toLong()) },
+                modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
-                    thumbColor = pal.textPrimary,
-                    activeTrackColor = pal.textPrimary,
+                    thumbColor = pal.accentBg,
+                    activeTrackColor = pal.accentBg,
                     inactiveTrackColor = pal.border
                 )
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${(playback.volume * 100).toInt()}%",
-                color = pal.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Bottom Studio Action Pills: Queue/Similar | Speed | Radio | Offline Download | Playlist | Sleep
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                    .clickable { onOpenQueueAndSimilar() }
-                    .padding(vertical = 9.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Rounded.QueueMusic, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "${strings.upNextTab} / ${strings.similarTracksTab}",
-                    color = pal.textPrimary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = formatDuration(playback.positionMs / 1000L),
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = formatDuration(durMs / 1000L),
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
                 )
             }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Primary Transport Controls
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (autoplayEnabled) pal.accentBg else pal.bgSurface)
-                    .border(1.dp, if (autoplayEnabled) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
-                    .clickable { onToggleAutoplay() }
-                    .padding(vertical = 9.dp, horizontal = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Rounded.Radio,
-                    null,
-                    tint = if (autoplayEnabled) pal.accentFg else pal.textMuted,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = if (autoplayEnabled) strings.radioOn else strings.radioOff,
-                    color = if (autoplayEnabled) pal.accentFg else pal.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                IconButton(onClick = onToggleShuffle) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = null,
+                        tint = if (playback.shuffleEnabled) pal.accentBg else pal.textMuted
+                    )
+                }
+                IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = null,
+                        tint = pal.textPrimary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(CircleShape)
+                        .background(pal.accentBg)
+                        .clickable { onTogglePlay() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (playback.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = pal.accentFg,
+                            strokeWidth = 2.5.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = pal.accentFg,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = pal.textPrimary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                IconButton(onClick = onCycleRepeat) {
+                    Icon(
+                        imageVector = if (playback.repeatMode == Player.REPEAT_MODE_ONE) {
+                            Icons.Rounded.RepeatOne
+                        } else {
+                            Icons.Rounded.Repeat
+                        },
+                        contentDescription = null,
+                        tint = if (playback.repeatMode != Player.REPEAT_MODE_OFF) pal.accentBg else pal.textMuted
+                    )
+                }
             }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                    .clickable { onCycleSpeed() }
-                    .padding(vertical = 9.dp, horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+
+            if (playback.playbackError.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "${"%.2g".format(playback.playbackSpeed)}x",
-                    color = pal.textPrimary,
+                    text = playback.playbackError,
+                    color = pal.danger,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.bgSurface)
+                        .border(1.dp, pal.danger, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 )
             }
-        }
 
-        Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val isOffline = track.isDownloaded
+            // Slim Volume Row
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !isOffline) { onDownloadOffline() }
-                    .padding(vertical = 10.dp, horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    .fillMaxWidth()
+                    .height(34.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (isOffline) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                    contentDescription = null,
-                    tint = if (isOffline) pal.accentBg else pal.textPrimary,
-                    modifier = Modifier.size(18.dp)
+                    imageVector = Icons.Rounded.VolumeUp,
+                    contentDescription = strings.volumeLabel,
+                    tint = pal.textMuted,
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
+                Slider(
+                    value = playback.volume,
+                    onValueChange = onVolumeChange,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = pal.textPrimary,
+                        activeTrackColor = pal.textPrimary,
+                        inactiveTrackColor = pal.border
+                    )
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isOffline) strings.savedOffline else strings.downloadOffline,
-                    color = pal.textPrimary,
-                    fontSize = 12.sp,
-                    maxLines = 1
+                    text = "${(playback.volume * 100).toInt()}%",
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
                 )
             }
 
-            IconButton(
-                onClick = onAddToPlaylist,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+            Spacer(Modifier.height(12.dp))
+
+            // Uniform 44dp Studio Action Dock — Row 1 (Queue/Similar | Radio | Speed)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = pal.textPrimary)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal.bgSurface)
+                        .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                        .clickable { onOpenQueueAndSimilar() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.QueueMusic, null, tint = pal.accentBg, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${strings.upNextTab} / ${strings.similarTracksTab}",
+                        color = pal.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (autoplayEnabled) pal.accentBg else pal.bgSurface)
+                        .border(
+                            1.dp,
+                            if (autoplayEnabled) pal.accentBg else pal.border,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onToggleAutoplay() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Radio,
+                        null,
+                        tint = if (autoplayEnabled) pal.accentFg else pal.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (autoplayEnabled) strings.radioOn else strings.radioOff,
+                        color = if (autoplayEnabled) pal.accentFg else pal.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal.bgSurface)
+                        .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                        .clickable { onCycleSpeed() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${"%.2g".format(playback.playbackSpeed)}x",
+                        color = pal.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
-            IconButton(
-                onClick = { showSleepDialog = true },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bedtime,
-                    contentDescription = null,
-                    tint = if (playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.textPrimary
-                )
-            }
-        }
-
-        if (playback.sleepTimerRemainingSec > 0) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "${strings.sleepTimer}: ${formatDuration(playback.sleepTimerRemainingSec.toLong())}",
-                color = pal.accentBg,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
-            )
+
+            // Uniform 44dp Studio Action Dock — Row 2 (Offline Ready / Download | Add to Playlist | Sleep Timer)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isOfflineReady) pal.bgSurfaceElevated else pal.bgSurface)
+                        .border(
+                            1.dp,
+                            if (isOfflineReady) pal.accentBg.copy(alpha = 0.55f) else pal.border,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable(enabled = !isOfflineReady) { onDownloadOffline() }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isOfflineReady) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = if (isOfflineReady) pal.accentBg else pal.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = if (isOfflineReady) strings.savedOffline else strings.downloadOffline,
+                        color = pal.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal.bgSurface)
+                        .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                        .clickable { onAddToPlaylist() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.PlaylistAdd,
+                        contentDescription = strings.addToPlaylist,
+                        tint = pal.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal.bgSurface)
+                        .border(
+                            1.dp,
+                            if (playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.border,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { showSleepDialog = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = strings.sleepTimer,
+                        tint = if (playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.textPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            if (playback.sleepTimerRemainingSec > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "${strings.sleepTimer}: ${formatDuration(playback.sleepTimerRemainingSec.toLong())}",
+                    color = pal.accentBg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(10.dp))
-    }
     }
 
     if (showSleepDialog) {

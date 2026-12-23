@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
@@ -28,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +82,7 @@ fun SettingsScreen(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 1. Theme Selector (4 Signature VELOX Studio Themes)
+            // 1. Theme Selector (2x2 Grid with Theme Swatches — never wraps on narrow screens)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = strings.themeHeader,
@@ -85,28 +90,48 @@ fun SettingsScreen(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeId.entries.forEach { tid ->
-                        val active = settings.theme == tid
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) pal.accentBg else pal.bgSurface)
-                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
-                                .clickable { viewModel.setTheme(tid) }
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = tid.displayName,
-                                color = if (active) pal.accentFg else pal.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            )
+                ThemeId.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { tid ->
+                            val active = settings.theme == tid
+                            val swatch = when (tid) {
+                                ThemeId.OBSIDIAN -> Color(0xFF09090B)
+                                ThemeId.CRIMSON -> Color(0xFFDC2626)
+                                ThemeId.ALABASTER -> Color(0xFFFAFAFA)
+                                ThemeId.GRAPHITE -> Color(0xFF3F3F46)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) pal.accentBg else pal.bgSurface)
+                                    .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
+                                    .clickable { viewModel.setTheme(tid) }
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(1.dp, pal.border, CircleShape)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = tid.displayName,
+                                    color = if (active) pal.accentFg else pal.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }

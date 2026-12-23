@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -129,24 +131,26 @@ fun LibraryScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val tabs = listOf(strings.libMusic, strings.libLiked, strings.libPlaylists, strings.libVideos)
-                tabs.forEachIndexed { idx, label ->
+            val tabs = listOf(strings.libMusic, strings.libLiked, strings.libPlaylists, strings.libVideos)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(tabs) { idx, label ->
                     val active = subTab == idx
                     Text(
                         text = label,
                         color = if (active) pal.accentFg else pal.textSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(if (active) pal.accentBg else pal.bgSurface)
-                            .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(18.dp))
                             .clickable {
                                 subTab = idx
                                 selectedPlaylistId = null
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
             }
