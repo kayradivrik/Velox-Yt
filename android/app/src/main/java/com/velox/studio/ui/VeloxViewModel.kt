@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.velox.studio.BuildConfig
 import com.velox.studio.VeloxApp
+import com.velox.studio.core.LyricsData
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.EqPresetId
@@ -58,6 +59,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     val downloadEngine = app.downloadEngine
     val playerController = app.playerController
     val youtubeEngine = app.youtubeEngine
+    val lyricsEngine = app.lyricsEngine
 
     companion object {
         val MOOD_PRESETS = listOf(
@@ -123,6 +125,15 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _engineStatusMsg = MutableStateFlow("")
     val engineStatusMsg: StateFlow<String> = _engineStatusMsg.asStateFlow()
+
+    private val _lyrics = MutableStateFlow<LyricsData?>(null)
+    val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
+
+    private val _isLoadingLyrics = MutableStateFlow(false)
+    val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
+
+    private var lastLyricsVideoId: String = ""
+    private var lyricsJob: Job? = null
 
     init {
         loadDiscoverFeed("for_you")
@@ -551,6 +562,26 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 _engineStatusMsg.value = err.message ?: "Offline"
+            }
+        }
+    }
+
+    fun loadLyricsForTrack(track: LibraryTrack) {
+        if (track.videoId.isBlank() || track.videoId == lastLyricsVideoId) return
+        lastLyricsVideoId = track.videoId
+        lyricsJob?.cancel()
+        _lyrics.value = null
+        _isLoadingLyrics.value = true
+        lyricsJob = viewModelScope.launch {
+            val data = lyricsEngine.getLyrics(
+                videoId = track.videoId,
+                rawTitle = track.title,
+                rawArtist = track.artist,
+                durationSeconds = track.durationSeconds
+            )
+            if (lastLyricsVideoId == track.videoId) {
+                _lyrics.value = data
+                _isLoadingLyrics.value = false
             }
         }
     }

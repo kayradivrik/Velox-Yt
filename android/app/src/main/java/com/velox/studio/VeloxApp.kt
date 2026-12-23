@@ -1,12 +1,14 @@
 package com.velox.studio
 
 import android.app.Application
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.MediaDownloadEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.PlayerController
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class VeloxApp : Application() {
@@ -16,6 +18,8 @@ class VeloxApp : Application() {
     lateinit var libraryStore: LibraryStore
         private set
     lateinit var youtubeEngine: YouTubeEngine
+        private set
+    lateinit var lyricsEngine: LyricsEngine
         private set
     lateinit var downloadEngine: MediaDownloadEngine
         private set
@@ -33,6 +37,7 @@ class VeloxApp : Application() {
         libraryStore = LibraryStore(this)
         VeloxLog.init(libraryStore.logFile)
         youtubeEngine = YouTubeEngine(httpClient, libraryStore.clientsCacheFile)
+        lyricsEngine = LyricsEngine(httpClient, File(filesDir, "lyrics"))
         downloadEngine = MediaDownloadEngine(this, youtubeEngine, libraryStore)
         downloadEngine.sweepStalePartFiles()
         playerController = PlayerController(this, youtubeEngine, libraryStore)
