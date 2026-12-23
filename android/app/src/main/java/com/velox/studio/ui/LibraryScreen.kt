@@ -424,33 +424,6 @@ private fun TrackCollectionView(
                     Text(strings.shuffle, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                 }
             }
-            if (subTab != 2) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = filterQuery,
-                    onValueChange = { filterQuery = it },
-                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = {
-                        if (filterQuery.isNotEmpty()) {
-                            IconButton(onClick = { filterQuery = "" }) {
-                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = pal.bgInput,
-                        unfocusedContainerColor = pal.bgInput,
-                        focusedBorderColor = pal.accentBg,
-                        unfocusedBorderColor = pal.border,
-                        focusedTextColor = pal.textPrimary,
-                        unfocusedTextColor = pal.textPrimary
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
 
         items(tracks, key = { it.id }) { track ->
@@ -514,33 +487,6 @@ private fun TrackCollectionView(
                 IconButton(onClick = { onDelete(track) }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
                 }
-            }
-            if (subTab != 2) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = filterQuery,
-                    onValueChange = { filterQuery = it },
-                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = {
-                        if (filterQuery.isNotEmpty()) {
-                            IconButton(onClick = { filterQuery = "" }) {
-                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = pal.bgInput,
-                        unfocusedContainerColor = pal.bgInput,
-                        focusedBorderColor = pal.accentBg,
-                        unfocusedBorderColor = pal.border,
-                        focusedTextColor = pal.textPrimary,
-                        unfocusedTextColor = pal.textPrimary
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
     }
