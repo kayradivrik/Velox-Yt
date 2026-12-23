@@ -50,6 +50,9 @@ class LibraryStore(private val baseDir: File) {
     private val _recentlyPlayed = MutableStateFlow<List<LibraryTrack>>(emptyList())
     val recentlyPlayed: StateFlow<List<LibraryTrack>> = _recentlyPlayed.asStateFlow()
 
+    private val _stats = MutableStateFlow(ListeningStats())
+    val stats: StateFlow<ListeningStats> = _stats.asStateFlow()
+
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -80,6 +83,7 @@ class LibraryStore(private val baseDir: File) {
             _playlists.value = snap.playlists
             _recentSearches.value = snap.recentSearches.take(12)
             _recentlyPlayed.value = snap.recentlyPlayed.take(20)
+            _stats.value = snap.stats
             if (missingCount > 0) {
                 VeloxLog.warn(
                     "LibraryStore",
@@ -129,7 +133,8 @@ class LibraryStore(private val baseDir: File) {
             likedVideoIds = _likedIds.value.toList(),
             playlists = _playlists.value,
             recentSearches = _recentSearches.value.take(12),
-            recentlyPlayed = _recentlyPlayed.value.take(20)
+            recentlyPlayed = _recentlyPlayed.value.take(20),
+            stats = _stats.value
         )
         try {
             AtomicFiles.writeTextAtomic(libraryFile, json.encodeToString(snap))
@@ -212,13 +217,17 @@ class LibraryStore(private val baseDir: File) {
     }
 
     @Synchronized
-    fun toggleLike(videoId: String) {
+    fun toggleLike(videoId: String): Boolean {
         val next = _likedIds.value.toMutableSet()
-        if (!next.add(videoId)) {
+        val nowLiked = if (next.add(videoId)) {
+            true
+        } else {
             next.remove(videoId)
+            false
         }
         _likedIds.value = next
         saveLibrary()
+        return nowLiked
     }
 
     @Synchronized
@@ -283,6 +292,153 @@ class LibraryStore(private val baseDir: File) {
         val next = listOf(track) + _recentlyPlayed.value.filterNot { it.videoId == track.videoId }
         _recentlyPlayed.value = next.take(20)
         saveLibrary()
+    }
+
+    @Synchronized
+    fun recordPlayStart(track: LibraryTrack) {
+        if (track.videoId.isBlank()) return
+        val cur = _stats.value
+        val prev = cur.trackStats[track.videoId]
+        val updatedEntry = TrackStatEntry(
+            videoId = track.videoId,
+            title = track.title,
+            artist = track.artist,
+            thumbnailUrl = track.thumbnailUrl,
+            playCount = (prev?.playCount ?: 0) + 1,
+            listenedSeconds = prev?.listenedSeconds ?: 0L
+        )
+        val cleanArtist = track.artist.replace(" - Topic", "", ignoreCase = true).trim().ifBlank { "YouTube" }
+        val nextTrackStats = cur.trackStats.toMutableMap().apply { put(track.videoId, updatedEntry) }
+        val nextArtistPlays = cur.artistPlays.toMutableMap().apply {
+            put(cleanArtist, (get(cleanArtist) ?: 0) + 1)
+        }
+        _stats.value = cur.copy(
+            totalPlays = cur.totalPlays + 1,
+            trackStats = nextTrackStats,
+            artistPlays = nextArtistPlays
+        )
+        saveLibrary()
+    }
+
+    @Synchronized
+    fun addListenedSeconds(track: LibraryTrack, deltaSeconds: Long) {
+        if (deltaSeconds <= 0L || track.videoId.isBlank()) return
+        val cur = _stats.value
+        val prev = cur.trackStats[track.videoId]
+        val updatedEntry = TrackStatEntry(
+            videoId = track.videoId,
+            title = track.title,
+            artist = track.artist,
+            thumbnailUrl = track.thumbnailUrl,
+            playCount = prev?.playCount ?: 1,
+            listenedSeconds = (prev?.listenedSeconds ?: 0L) + deltaSeconds
+        )
+        val cleanArtist = track.artist.replace(" - Topic", "", ignoreCase = true).trim().ifBlank { "YouTube" }
+        val nextTrackStats = cur.trackStats.toMutableMap().apply { put(track.videoId, updatedEntry) }
+        val nextArtistSec = cur.artistSeconds.toMutableMap().apply {
+            put(cleanArtist, (get(cleanArtist) ?: 0L) + deltaSeconds)
+        }
+        _stats.value = cur.copy(
+            totalListenedSeconds = cur.totalListenedSeconds + deltaSeconds,
+            trackStats = nextTrackStats,
+            artistSeconds = nextArtistSec
+        )
+        saveLibrary()
+    }
+
+    @Synchronized
+    fun exportBackupJson(): String {
+        val payload = VeloxBackupPayload(
+            schemaVersion = 1,
+            exportedAtEpochMs = System.currentTimeMillis(),
+            likedVideoIds = _likedIds.value.toList(),
+            playlists = _playlists.value,
+            tracksMetadata = _tracks.value,
+            stats = _stats.value
+        )
+        return json.encodeToString(payload)
+    }
+
+    data class BackupImportSummary(
+        val addedLikes: Int,
+        val addedPlaylists: Int,
+        val mergedStatsPlays: Int
+    )
+
+    @Synchronized
+    fun importBackupJson(rawJson: String): Result<BackupImportSummary> {
+        return try {
+            val payload = json.decodeFromString<VeloxBackupPayload>(rawJson)
+            if (payload.schemaVersion <= 0) {
+                return Result.failure(IllegalArgumentException("Unsupported backup schema"))
+            }
+
+            // 1. Idempotent merge of Liked IDs
+            val curLikes = _likedIds.value
+            val mergedLikes = curLikes + payload.likedVideoIds.filter { it.isNotBlank() }
+            val addedLikes = mergedLikes.size - curLikes.size
+            _likedIds.value = mergedLikes
+
+            // 2. Idempotent merge of Playlists by name (preserving existing playlists & merging track IDs)
+            val existingByName = _playlists.value.associateBy { it.name.lowercase() }.toMutableMap()
+            var addedPlaylists = 0
+            for (inPl in payload.playlists) {
+                val key = inPl.name.trim().lowercase()
+                if (key.isBlank()) continue
+                val existing = existingByName[key]
+                if (existing == null) {
+                    existingByName[key] = inPl
+                    addedPlaylists++
+                } else {
+                    existingByName[key] = existing.copy(
+                        trackIds = (existing.trackIds + inPl.trackIds).distinct()
+                    )
+                }
+            }
+            _playlists.value = existingByName.values.toList()
+
+            // 3. Merge Listening Stats (keep higher counts per track/artist so re-import is idempotent)
+            val curStats = _stats.value
+            val mergedTrackStats = curStats.trackStats.toMutableMap()
+            for ((vid, incoming) in payload.stats.trackStats) {
+                val prev = mergedTrackStats[vid]
+                if (prev == null) {
+                    mergedTrackStats[vid] = incoming
+                } else {
+                    mergedTrackStats[vid] = prev.copy(
+                        playCount = maxOf(prev.playCount, incoming.playCount),
+                        listenedSeconds = maxOf(prev.listenedSeconds, incoming.listenedSeconds)
+                    )
+                }
+            }
+            val mergedArtistSec = curStats.artistSeconds.toMutableMap()
+            for ((artist, sec) in payload.stats.artistSeconds) {
+                mergedArtistSec[artist] = maxOf(mergedArtistSec[artist] ?: 0L, sec)
+            }
+            val mergedArtistPlays = curStats.artistPlays.toMutableMap()
+            for ((artist, cnt) in payload.stats.artistPlays) {
+                mergedArtistPlays[artist] = maxOf(mergedArtistPlays[artist] ?: 0, cnt)
+            }
+            val mergedStats = ListeningStats(
+                totalPlays = maxOf(curStats.totalPlays, payload.stats.totalPlays),
+                totalListenedSeconds = maxOf(curStats.totalListenedSeconds, payload.stats.totalListenedSeconds),
+                trackStats = mergedTrackStats,
+                artistSeconds = mergedArtistSec,
+                artistPlays = mergedArtistPlays
+            )
+            _stats.value = mergedStats
+
+            saveLibrary()
+            VeloxLog.info(
+                "LibraryStore",
+                "Imported backup: +$addedLikes likes, +$addedPlaylists playlists",
+                "BACKUP_IMPORT"
+            )
+            Result.success(BackupImportSummary(addedLikes, addedPlaylists, mergedStats.totalPlays))
+        } catch (t: Throwable) {
+            VeloxLog.error("LibraryStore", "Backup import failed (current library untouched)", "BACKUP_ERR", t)
+            Result.failure(t)
+        }
     }
 
     fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {

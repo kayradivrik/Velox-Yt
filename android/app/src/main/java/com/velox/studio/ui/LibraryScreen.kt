@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -67,7 +68,8 @@ import java.io.File
 fun LibraryScreen(
     viewModel: VeloxViewModel,
     strings: UiStrings,
-    onAddToPlaylist: (LibraryTrack) -> Unit
+    onAddToPlaylist: (LibraryTrack) -> Unit,
+    onOpenStats: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
@@ -115,18 +117,36 @@ fun LibraryScreen(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
-                if (subTab == 2) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(pal.accentBg)
-                            .clickable { showCreatePlaylist = true }
+                            .background(pal.bgSurface)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { onOpenStats() }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.BarChart, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.newPlaylist, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Wrapped", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (subTab == 2) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.accentBg)
+                                .clickable { showCreatePlaylist = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.newPlaylist, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -196,7 +216,7 @@ fun LibraryScreen(
                         viewModel.playLibraryTrack(shuffled.first(), shuffled)
                     }
                 },
-                onToggleLike = { viewModel.libraryStore.toggleLike(it.videoId) },
+                onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
                 onDelete = { viewModel.libraryStore.removeTrack(it.id) }
             )
@@ -212,7 +232,7 @@ fun LibraryScreen(
                         viewModel.playLibraryTrack(shuffled.first(), shuffled)
                     }
                 },
-                onToggleLike = { viewModel.libraryStore.toggleLike(it.videoId) },
+                onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
                 onDelete = { viewModel.libraryStore.removeTrack(it.id) }
             )
@@ -253,7 +273,7 @@ fun LibraryScreen(
                                     viewModel.playLibraryTrack(sh.first(), sh)
                                 }
                             },
-                            onToggleLike = { viewModel.libraryStore.toggleLike(it.videoId) },
+                            onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                             onAddToPlaylist = onAddToPlaylist,
                             onDelete = { viewModel.libraryStore.removeTrackFromPlaylist(openPl.id, it.id) }
                         )
@@ -327,7 +347,7 @@ fun LibraryScreen(
                     }
                 },
                 onShuffleAll = {},
-                onToggleLike = { viewModel.libraryStore.toggleLike(it.videoId) },
+                onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
                 onDelete = { viewModel.libraryStore.removeTrack(it.id) }
             )

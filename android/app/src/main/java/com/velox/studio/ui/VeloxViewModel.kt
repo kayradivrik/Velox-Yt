@@ -1,12 +1,17 @@
 package com.velox.studio.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.velox.studio.BuildConfig
 import com.velox.studio.VeloxApp
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.EqPresetId
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.ExtractedPlaylist
 import com.velox.studio.data.LibraryTrack
@@ -14,12 +19,15 @@ import com.velox.studio.data.QualityOption
 import com.velox.studio.data.SearchItem
 import com.velox.studio.data.ThemeId
 import com.velox.studio.data.UpdateInfo
+import com.velox.studio.player.VeloxAudioEffects
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class InspectorState(
     val visible: Boolean = false,
@@ -361,6 +369,161 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoplayRadio(enabled: Boolean) {
         libraryStore.updateSettings { it.copy(autoplayRadioEnabled = enabled) }
+    }
+
+    fun setAutoDownloadLikedOnWifi(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(autoDownloadLikedOnWifi = enabled) }
+    }
+
+    /**
+     * Smart Offline Sync: toggles Like and, when newly liked with Wi-Fi Auto-Download enabled,
+     * silently enqueues an offline M4A download if on unmetered Wi-Fi.
+     */
+    fun toggleLikeWithSmartSync(track: LibraryTrack) {
+        val nowLiked = libraryStore.toggleLike(track.videoId)
+        if (nowLiked && libraryStore.settings.value.autoDownloadLikedOnWifi) {
+            val alreadyOffline = libraryStore.findDownloadedAudio(track.videoId) != null
+            if (!alreadyOffline && isOnUnmeteredWifi()) {
+                downloadEngine.enqueueQuickAudio(
+                    videoId = track.videoId,
+                    title = track.title,
+                    artist = track.artist,
+                    thumbnailUrl = track.thumbnailUrl
+                )
+                VeloxLog.info("SmartSync", "Auto-queued liked track '${track.title}' on Wi-Fi", "WIFI_SYNC")
+                showBanner("Wi-Fi Auto-Save -> ${track.title}")
+            }
+        }
+    }
+
+    fun syncAllLikedNow() {
+        val liked = libraryStore.likedIds.value
+        if (liked.isEmpty()) {
+            showBanner("No liked tracks")
+            return
+        }
+        val knownTracks = (libraryStore.tracks.value + libraryStore.recentlyPlayed.value).associateBy { it.videoId }
+        var queued = 0
+        for (vid in liked) {
+            if (libraryStore.findDownloadedAudio(vid) != null) continue
+            val t = knownTracks[vid]
+            downloadEngine.enqueueQuickAudio(
+                videoId = vid,
+                title = t?.title ?: "Track $vid",
+                artist = t?.artist ?: "YouTube",
+                thumbnailUrl = t?.thumbnailUrl ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            )
+            queued++
+        }
+        VeloxLog.info("SmartSync", "Manual liked sync queued $queued missing track(s)", "SYNC_LIKED")
+        showBanner(if (queued > 0) "Syncing $queued liked track(s)" else "All liked tracks already offline")
+    }
+
+    fun isOnUnmeteredWifi(): Boolean {
+        return try {
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } catch (t: Throwable) {
+            VeloxLog.warn("SmartSync", "Wi-Fi capability check failed", "NET_CHK", t)
+            false
+        }
+    }
+
+    // Native 5-Band Equalizer & Bass Boost Controls
+    fun setEqEnabled(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(eqEnabled = enabled) }
+        val s = libraryStore.settings.value
+        VeloxAudioEffects.applySettings(s.eqEnabled, s.eqPreset, s.eqBandLevelsMb, s.bassBoostStrength)
+    }
+
+    fun selectEqPreset(preset: EqPresetId) {
+        val (bands, bass) = VeloxAudioEffects.presetCurveFor(preset)
+        libraryStore.updateSettings {
+            it.copy(
+                eqEnabled = true,
+                eqPreset = preset,
+                eqBandLevelsMb = bands,
+                bassBoostStrength = bass
+            )
+        }
+        VeloxAudioEffects.applySettings(true, preset, bands, bass)
+    }
+
+    fun updateEqBand(bandIndex: Int, levelMb: Int) {
+        val cur = libraryStore.settings.value
+        val nextBands = cur.eqBandLevelsMb.toMutableList()
+        while (nextBands.size < 5) nextBands.add(0)
+        if (bandIndex in 0..4) {
+            nextBands[bandIndex] = VeloxAudioEffects.clampBandMb(levelMb)
+        }
+        libraryStore.updateSettings {
+            it.copy(
+                eqEnabled = true,
+                eqPreset = EqPresetId.CUSTOM,
+                eqBandLevelsMb = nextBands
+            )
+        }
+        VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, cur.bassBoostStrength)
+    }
+
+    fun updateBassBoost(strength: Int) {
+        val clamped = VeloxAudioEffects.clampBassStrength(strength)
+        val cur = libraryStore.settings.value
+        libraryStore.updateSettings {
+            it.copy(
+                eqEnabled = true,
+                bassBoostStrength = clamped
+            )
+        }
+        VeloxAudioEffects.applySettings(true, cur.eqPreset, cur.eqBandLevelsMb, clamped)
+    }
+
+    // Single-File Backup & Restore via Android Storage Access Framework
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val payload = libraryStore.exportBackupJson()
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error("Cannot open output stream")
+                    Result.success(payload.length)
+                } catch (t: Throwable) {
+                    VeloxLog.error("Backup", "Export failed", "EXPORT_ERR", t)
+                    Result.failure(t)
+                }
+            }
+            res.onSuccess { bytes ->
+                showBanner("Backup saved (${bytes / 1024} KB)")
+            }.onFailure { err ->
+                showBanner("Backup failed: ${err.message}")
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val text = app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Cannot read backup file")
+                    libraryStore.importBackupJson(text)
+                } catch (t: Throwable) {
+                    VeloxLog.error("Backup", "Import read failed", "IMPORT_ERR", t)
+                    Result.failure(t)
+                }
+            }
+            res.onSuccess { summary ->
+                showBanner("Restored +${summary.addedLikes} likes, +${summary.addedPlaylists} playlists")
+            }.onFailure { err ->
+                showBanner("Restore failed: ${err.message}")
+            }
+        }
     }
 
     fun refreshRemoteProfiles() {

@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -13,6 +14,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.velox.studio.MainActivity
+import com.velox.studio.VeloxApp
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -85,6 +87,29 @@ class VeloxPlaybackService : MediaSessionService() {
             .build()
         player = exo
 
+        fun bindEffects(sessionId: Int) {
+            val app = application as? VeloxApp ?: return
+            val s = app.libraryStore.settings.value
+            VeloxAudioEffects.attachToSession(
+                audioSessionId = sessionId,
+                enabled = s.eqEnabled,
+                preset = s.eqPreset,
+                bandLevelsMb = s.eqBandLevelsMb,
+                bassStrength = s.bassBoostStrength
+            )
+        }
+
+        if (exo.audioSessionId != C.AUDIO_SESSION_ID_UNSET && exo.audioSessionId > 0) {
+            bindEffects(exo.audioSessionId)
+        }
+        exo.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
+                    bindEffects(audioSessionId)
+                }
+            }
+        })
+
         val sessionActivityIntent = PendingIntent.getActivity(
             this,
             0,
@@ -111,6 +136,7 @@ class VeloxPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        VeloxAudioEffects.release()
         mediaSession?.run {
             player.release()
             release()

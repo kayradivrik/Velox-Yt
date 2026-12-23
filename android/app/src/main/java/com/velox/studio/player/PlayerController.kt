@@ -17,8 +17,10 @@ import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.PlaybackSnapshot
 import com.velox.studio.data.SearchItem
+import com.velox.studio.widget.VeloxWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -63,12 +65,18 @@ class PlayerController(
     private val libraryStore: LibraryStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val persistDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var relatedJob: Job? = null
+    private var persistDebounceJob: Job? = null
     private var lastPersistMs: Long = 0L
+    private var lastStatsFlushMs: Long = 0L
+    private var accumulatedListenMs: Long = 0L
+    private var lastTickMs: Long = 0L
     private var consecutiveFailures: Int = 0
     private var restoredPendingSeekMs: Long = 0L
     private var loadedMediaOnce: Boolean = false
@@ -146,9 +154,15 @@ class PlayerController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) consecutiveFailures = 0
+            if (isPlaying) {
+                consecutiveFailures = 0
+                lastTickMs = System.currentTimeMillis()
+            } else {
+                flushListeningSeconds()
+                persistSessionAsync(immediate = true)
+            }
             _state.value = _state.value.copy(isPlaying = isPlaying)
-            if (!isPlaying) persistSessionNow()
+            pushWidgetUpdate()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -165,7 +179,7 @@ class PlayerController(
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             _state.value = _state.value.copy(repeatMode = repeatMode)
-            persistSessionNow()
+            persistSessionAsync(immediate = true)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -250,9 +264,22 @@ class PlayerController(
                         _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
                     }
                     val now = System.currentTimeMillis()
-                    if (ctrl.isPlaying && now - lastPersistMs >= 5000L) {
-                        lastPersistMs = now
-                        persistSessionNow()
+                    if (ctrl.isPlaying) {
+                        if (lastTickMs > 0L) {
+                            val delta = (now - lastTickMs).coerceIn(0L, 2000L)
+                            accumulatedListenMs += delta
+                        }
+                        lastTickMs = now
+                        if (now - lastStatsFlushMs >= 10_000L) {
+                            lastStatsFlushMs = now
+                            flushListeningSeconds()
+                        }
+                        if (now - lastPersistMs >= 6000L) {
+                            lastPersistMs = now
+                            persistSessionAsync(immediate = true)
+                        }
+                    } else {
+                        lastTickMs = 0L
                     }
                 }
                 delay(400L)
@@ -289,7 +316,7 @@ class PlayerController(
         }
         val nextQ = s.queue + track
         _state.value = s.copy(queue = nextQ)
-        persistSessionNow()
+        persistSessionAsync(immediate = true)
         VeloxLog.info("Player", "Added '${track.title}' to queue (size=${nextQ.size})", "QUEUE_ADD")
     }
 
@@ -302,7 +329,7 @@ class PlayerController(
         val insertAt = (s.currentIndex + 1).coerceIn(0, s.queue.size)
         val nextQ = s.queue.toMutableList().apply { add(insertAt, track) }
         _state.value = s.copy(queue = nextQ)
-        persistSessionNow()
+        persistSessionAsync(immediate = true)
         VeloxLog.info("Player", "Queued '${track.title}' as Play Next", "QUEUE_NEXT")
     }
 
@@ -312,7 +339,7 @@ class PlayerController(
         val nextQ = s.queue.toMutableList().apply { removeAt(index) }
         val nextCurIdx = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex
         _state.value = s.copy(queue = nextQ, currentIndex = nextCurIdx)
-        persistSessionNow()
+        persistSessionAsync(immediate = true)
     }
 
     private fun loadAndPlayIndex(index: Int, skipDepth: Int = 0, initialSeekMs: Long = 0L) {
@@ -346,6 +373,7 @@ class PlayerController(
         val offline = libraryStore.findDownloadedAudio(requested.videoId)
         val activeTrack = offline ?: requested
 
+        flushListeningSeconds()
         _state.value = _state.value.copy(
             currentIndex = index,
             currentTrack = activeTrack,
@@ -355,8 +383,12 @@ class PlayerController(
             audioSpecLabel = formatTrackSpec(activeTrack),
             playbackError = ""
         )
-        libraryStore.recordRecentlyPlayed(activeTrack)
-        persistSessionNow()
+        scope.launch(persistDispatcher) {
+            libraryStore.recordRecentlyPlayed(activeTrack)
+            libraryStore.recordPlayStart(activeTrack)
+        }
+        persistSessionAsync(immediate = true)
+        pushWidgetUpdate()
         refreshRecommendationsForTrack(activeTrack)
 
         scope.launch {
@@ -464,7 +496,7 @@ class PlayerController(
         }
         if (ctrl.isPlaying) {
             ctrl.pause()
-            persistSessionNow()
+            persistSessionAsync(immediate = true)
         } else {
             ctrl.play()
         }
@@ -474,14 +506,14 @@ class PlayerController(
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)
         _state.value = _state.value.copy(positionMs = clamped)
-        persistSessionNow()
+        persistSessionAsync(immediate = false)
     }
 
     fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
         controller?.volume = clamped
         _state.value = _state.value.copy(volume = clamped)
-        persistSessionNow()
+        persistSessionAsync(immediate = false)
     }
 
     fun cyclePlaybackSpeed() {
@@ -584,7 +616,7 @@ class PlayerController(
 
     fun toggleShuffle() {
         _state.value = _state.value.copy(shuffleEnabled = !_state.value.shuffleEnabled)
-        persistSessionNow()
+        persistSessionAsync(immediate = true)
     }
 
     fun cycleRepeatMode() {
@@ -594,7 +626,7 @@ class PlayerController(
             else -> Player.REPEAT_MODE_OFF
         }
         _state.value = _state.value.copy(repeatMode = next)
-        persistSessionNow()
+        persistSessionAsync(immediate = true)
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -613,23 +645,54 @@ class PlayerController(
             }
             if (remSec <= 0) {
                 controller?.pause()
-                persistSessionNow()
+                persistSessionAsync(immediate = true)
             }
         }
     }
 
-    private fun persistSessionNow() {
+    private fun flushListeningSeconds() {
+        val deltaSec = accumulatedListenMs / 1000L
+        if (deltaSec <= 0L) return
+        accumulatedListenMs %= 1000L
+        val track = _state.value.currentTrack ?: return
+        scope.launch(persistDispatcher) {
+            libraryStore.addListenedSeconds(track, deltaSec)
+        }
+    }
+
+    private fun pushWidgetUpdate() {
         val s = _state.value
-        libraryStore.savePlaybackSnapshot(
-            PlaybackSnapshot(
-                queue = s.queue.take(100),
-                currentIndex = s.currentIndex,
-                positionMs = s.positionMs,
-                volume = s.volume,
-                shuffleEnabled = s.shuffleEnabled,
-                repeatMode = s.repeatMode
+        val cur = s.currentTrack
+        scope.launch(Dispatchers.IO) {
+            VeloxWidgetProvider.updateAllWidgets(
+                context = context,
+                title = cur?.title.orEmpty(),
+                artist = cur?.artist.orEmpty(),
+                localCoverPath = cur?.localCoverPath.orEmpty(),
+                isPlaying = s.isPlaying
             )
+        }
+    }
+
+    /**
+     * Serialized off-main-thread atomic session persistence with 300ms debounce for sliders
+     * so fd.sync() NEVER blocks UI rendering frames during seek/volume drags.
+     */
+    private fun persistSessionAsync(immediate: Boolean) {
+        val s = _state.value
+        val snapshot = PlaybackSnapshot(
+            queue = s.queue.take(100),
+            currentIndex = s.currentIndex,
+            positionMs = s.positionMs,
+            volume = s.volume,
+            shuffleEnabled = s.shuffleEnabled,
+            repeatMode = s.repeatMode
         )
+        persistDebounceJob?.cancel()
+        persistDebounceJob = scope.launch(persistDispatcher) {
+            if (!immediate) delay(300L)
+            libraryStore.savePlaybackSnapshot(snapshot)
+        }
     }
 
     private fun formatTrackSpec(track: LibraryTrack): String {
@@ -640,7 +703,8 @@ class PlayerController(
     }
 
     fun release() {
-        persistSessionNow()
+        flushListeningSeconds()
+        persistSessionAsync(immediate = true)
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         relatedJob?.cancel()

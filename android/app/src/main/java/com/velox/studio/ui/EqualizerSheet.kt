@@ -1,0 +1,204 @@
+package com.velox.studio.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.velox.studio.data.EqPresetId
+import com.velox.studio.player.VeloxAudioEffects
+import kotlin.math.roundToInt
+
+/**
+ * Native 5-Band Equalizer + Bass Boost bottom sheet backed by Android AudioEffect.
+ */
+@Composable
+fun EqualizerSheet(
+    viewModel: VeloxViewModel,
+    strings: UiStrings
+) {
+    val pal = LocalVeloxPalette.current
+    val settings by viewModel.libraryStore.settings.collectAsState()
+    val fxState by VeloxAudioEffects.state.collectAsState()
+
+    val minMb = fxState.minLevelMb.toFloat()
+    val maxMb = fxState.maxLevelMb.toFloat()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = strings.eqTitle,
+                    color = pal.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (fxState.supported) "Android AudioFX · 5-Band DSP" else strings.eqStartPlaybackHint,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+            }
+            Switch(
+                checked = settings.eqEnabled,
+                onCheckedChange = { viewModel.setEqEnabled(it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = pal.accentFg,
+                    checkedTrackColor = pal.accentBg
+                )
+            )
+        }
+
+        // Preset Pills
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(EqPresetId.entries) { preset ->
+                val active = settings.eqPreset == preset && settings.eqEnabled
+                Text(
+                    text = preset.displayName,
+                    color = if (active) pal.accentFg else pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                        .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(18.dp))
+                        .clickable { viewModel.selectEqPreset(preset) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
+        }
+
+        // 5-Band Frequency Sliders
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(pal.bgCanvas)
+                .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            for (i in 0 until 5) {
+                val levelMb = settings.eqBandLevelsMb.getOrElse(i) { 0 }
+                val label = fxState.bandLabels.getOrElse(i) { "B${i + 1}" }
+                val dbText = "%+.1f dB".format(levelMb / 100f)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = label,
+                        color = pal.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        modifier = Modifier.width(50.dp)
+                    )
+                    Slider(
+                        value = levelMb.toFloat().coerceIn(minMb, maxMb),
+                        onValueChange = { viewModel.updateEqBand(i, it.roundToInt()) },
+                        valueRange = minMb..maxMb,
+                        enabled = settings.eqEnabled,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = pal.accentBg,
+                            activeTrackColor = pal.accentBg,
+                            inactiveTrackColor = pal.border
+                        )
+                    )
+                    Text(
+                        text = dbText,
+                        color = pal.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        modifier = Modifier.width(54.dp)
+                    )
+                }
+            }
+        }
+
+        // Bass Boost Slider
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(pal.bgCanvas)
+                .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.bassBoostLabel,
+                    color = pal.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "${(settings.bassBoostStrength / 10)}%",
+                    color = pal.accentBg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Slider(
+                value = settings.bassBoostStrength.toFloat().coerceIn(0f, 1000f),
+                onValueChange = { viewModel.updateBassBoost(it.roundToInt()) },
+                valueRange = 0f..1000f,
+                enabled = settings.eqEnabled,
+                modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(
+                    thumbColor = pal.accentBg,
+                    activeTrackColor = pal.accentBg,
+                    inactiveTrackColor = pal.border
+                )
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+    }
+}

@@ -11,12 +11,27 @@ enum class ThemeId(val displayName: String) {
 }
 
 @Serializable
+enum class EqPresetId(val displayName: String) {
+    FLAT("Flat"),
+    BASS_BOOST("Bass Boost"),
+    ROCK("Rock"),
+    POP("Pop"),
+    VOCAL("Vocal"),
+    CUSTOM("Custom")
+}
+
+@Serializable
 data class AppSettings(
     val theme: ThemeId = ThemeId.OBSIDIAN,
     val language: String = "tr", // "tr" or "en"
     val defaultQuality: String = "1080p", // "1080p", "best", "720p", "audio"
     val preferredAudioOnly: Boolean = true,
-    val autoplayRadioEnabled: Boolean = true
+    val autoplayRadioEnabled: Boolean = true,
+    val autoDownloadLikedOnWifi: Boolean = false,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EqPresetId = EqPresetId.FLAT,
+    val eqBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0), // 5-band millibels (-1500..1500)
+    val bassBoostStrength: Int = 0 // 0..1000
 )
 
 @Serializable
@@ -128,12 +143,42 @@ data class UserPlaylist(
 )
 
 @Serializable
+data class TrackStatEntry(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String = "",
+    val playCount: Int = 0,
+    val listenedSeconds: Long = 0L
+)
+
+@Serializable
+data class ListeningStats(
+    val totalPlays: Int = 0,
+    val totalListenedSeconds: Long = 0L,
+    val trackStats: Map<String, TrackStatEntry> = emptyMap(),
+    val artistSeconds: Map<String, Long> = emptyMap(),
+    val artistPlays: Map<String, Int> = emptyMap()
+)
+
+@Serializable
 data class LibrarySnapshot(
     val tracks: List<LibraryTrack> = emptyList(),
     val likedVideoIds: List<String> = emptyList(),
     val playlists: List<UserPlaylist> = emptyList(),
     val recentSearches: List<String> = emptyList(),
-    val recentlyPlayed: List<LibraryTrack> = emptyList()
+    val recentlyPlayed: List<LibraryTrack> = emptyList(),
+    val stats: ListeningStats = ListeningStats()
+)
+
+@Serializable
+data class VeloxBackupPayload(
+    val schemaVersion: Int = 1,
+    val exportedAtEpochMs: Long = System.currentTimeMillis(),
+    val likedVideoIds: List<String> = emptyList(),
+    val playlists: List<UserPlaylist> = emptyList(),
+    val tracksMetadata: List<LibraryTrack> = emptyList(),
+    val stats: ListeningStats = ListeningStats()
 )
 
 @Serializable

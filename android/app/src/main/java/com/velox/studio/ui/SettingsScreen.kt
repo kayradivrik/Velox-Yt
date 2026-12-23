@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +48,9 @@ import com.velox.studio.data.ThemeId
 @Composable
 fun SettingsScreen(
     viewModel: VeloxViewModel,
-    strings: UiStrings
+    strings: UiStrings,
+    onOpenEqualizer: () -> Unit = {},
+    onOpenStats: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
@@ -56,6 +60,17 @@ fun SettingsScreen(
     val updateInfo by viewModel.updateInfo.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val logEntries by VeloxLog.entries.collectAsState()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBackupFromUri(uri)
+    }
 
     Column(
         modifier = Modifier
@@ -197,7 +212,146 @@ fun SettingsScreen(
                 )
             }
 
-            // 4. Sleep Timer Quick Presets
+            // 4. Audio FX (Equalizer + Bass Boost) & VELOX Wrapped Stats
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.audioToolsHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgSurface)
+                            .border(
+                                1.dp,
+                                if (settings.eqEnabled) pal.accentBg else pal.border,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onOpenEqualizer() }
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (settings.eqEnabled) "EQ · ${settings.eqPreset.displayName}" else strings.eqTitle,
+                            color = pal.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgSurface)
+                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                            .clickable { onOpenStats() }
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "VELOX Wrapped",
+                            color = pal.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 5. Smart Offline Sync & Single-File Backup / Restore
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.backupHeader,
+                    color = pal.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.smartSyncTitle, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(strings.smartSyncDesc, color = pal.textSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.autoDownloadLikedOnWifi,
+                        onCheckedChange = { viewModel.setAutoDownloadLikedOnWifi(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = pal.accentFg,
+                            checkedTrackColor = pal.accentBg
+                        )
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.bgSurfaceElevated)
+                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                        .clickable { viewModel.syncAllLikedNow() },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.syncLikedNow, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { exportBackupLauncher.launch("velox_backup.json") },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.exportBackup, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clickable { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.importBackup, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // 6. Sleep Timer Quick Presets
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val activeLabel = if (playback.sleepTimerRemainingSec > 0) {
                     "${strings.sleepTimer} (${formatDuration(playback.sleepTimerRemainingSec.toLong())})"

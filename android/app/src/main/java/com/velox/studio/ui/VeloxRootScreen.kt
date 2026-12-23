@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
@@ -115,6 +116,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -233,10 +236,16 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     2 -> LibraryScreen(
                         viewModel = viewModel,
                         strings = strings,
-                        onAddToPlaylist = { trackForPlaylistDialog = it }
+                        onAddToPlaylist = { trackForPlaylistDialog = it },
+                        onOpenStats = { showStatsSheet = true }
                     )
                     3 -> DownloadsScreen(viewModel = viewModel, strings = strings)
-                    4 -> SettingsScreen(viewModel = viewModel, strings = strings)
+                    4 -> SettingsScreen(
+                        viewModel = viewModel,
+                        strings = strings,
+                        onOpenEqualizer = { showEqSheet = true },
+                        onOpenStats = { showStatsSheet = true }
+                    )
                 }
             }
         }
@@ -269,9 +278,10 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onCycleSpeed = { viewModel.playerController.cyclePlaybackSpeed() },
                     onToggleAutoplay = { viewModel.setAutoplayRadio(!settings.autoplayRadioEnabled) },
                     onOpenQueueAndSimilar = { showQueueSheet = true },
+                    onOpenEqualizer = { showEqSheet = true },
                     onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
-                    onToggleLike = { viewModel.libraryStore.toggleLike(curTrack.videoId) },
+                    onToggleLike = { viewModel.toggleLikeWithSmartSync(curTrack) },
                     onDownloadOffline = { viewModel.quickDownloadTrack(curTrack) },
                     onAddToPlaylist = { trackForPlaylistDialog = curTrack },
                     onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) }
@@ -292,6 +302,34 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     viewModel = viewModel,
                     strings = strings,
                     onClose = { showQueueSheet = false }
+                )
+            }
+        }
+
+        // Native 5-Band Equalizer & Bass Boost Sheet
+        if (showEqSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showEqSheet = false },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                EqualizerSheet(viewModel = viewModel, strings = strings)
+            }
+        }
+
+        // VELOX Wrapped Listening Stats Sheet
+        if (showStatsSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showStatsSheet = false },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                StatsSheet(
+                    viewModel = viewModel,
+                    strings = strings,
+                    onDismiss = { showStatsSheet = false }
                 )
             }
         }
@@ -510,6 +548,7 @@ private fun NowPlayingSheet(
     onCycleSpeed: () -> Unit,
     onToggleAutoplay: () -> Unit,
     onOpenQueueAndSimilar: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
@@ -927,6 +966,23 @@ private fun NowPlayingSheet(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal.bgSurface)
+                        .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                        .clickable { onOpenEqualizer() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Equalizer,
+                        contentDescription = strings.eqTitle,
+                        tint = pal.textPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 

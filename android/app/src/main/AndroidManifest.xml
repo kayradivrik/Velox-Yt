@@ -48,5 +48,20 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Native 4x1 VELOX Home Screen Music Widget -->
+        <receiver
+            android:name=".widget.VeloxWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.velox.studio.widget.PREV" />
+                <action android:name="com.velox.studio.widget.TOGGLE" />
+                <action android:name="com.velox.studio.widget.NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/velox_widget_info" />
+        </receiver>
     </application>
 </manifest>
