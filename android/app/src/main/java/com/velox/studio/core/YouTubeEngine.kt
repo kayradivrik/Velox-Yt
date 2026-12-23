@@ -57,6 +57,8 @@ class YouTubeEngine(
             "https://raw.githubusercontent.com/kayradivrik/Velox-Yt/main/clients.json"
         const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/kayradivrik/Velox-Yt/releases/latest"
+        private const val WEB_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         private val VIDEO_ID_PATTERNS = listOf(
             Regex("""(?:youtube\.com|music\.youtube\.com)/watch\?(?:[^#]*&)?v=([a-zA-Z0-9_-]{11})"""),
@@ -185,6 +187,20 @@ class YouTubeEngine(
             return out to webVer
         }
 
+        fun parseAutocompleteJson(jsonText: String): List<String> {
+            return try {
+                val arr = Json.parseToJsonElement(jsonText).jsonArray
+                val suggestions = arr.getOrNull(1)?.jsonArray ?: return emptyList()
+                suggestions.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(8)
+            } catch (t: Throwable) {
+                VeloxLog.warn("YouTubeEngine", "Autocomplete parse warning", "SUGGEST_PARSE", t)
+                emptyList()
+            }
+        }
+
         fun parseRelatedTracksFromJson(
             jsonText: String,
             excludeVideoId: String = "",
@@ -200,7 +216,8 @@ class YouTubeEngine(
                     rendererKeys = setOf("playlistPanelVideoRenderer", "compactVideoRenderer", "videoRenderer"),
                     out = out,
                     seen = seen,
-                    maxCount = maxCount
+                    maxCount = maxCount,
+                    includeLockupViewModels = true
                 )
             } catch (t: Throwable) {
                 VeloxLog.warn("YouTubeEngine", "Failed parsing related tracks JSON", "REL_PARSE_ERR", t)
@@ -277,7 +294,8 @@ class YouTubeEngine(
             rendererKeys: Set<String>,
             out: MutableList<SearchItem>,
             seen: MutableSet<String>,
-            maxCount: Int
+            maxCount: Int,
+            includeLockupViewModels: Boolean = false
         ) {
             if (out.size >= maxCount) return
             when (node) {
@@ -308,19 +326,84 @@ class YouTubeEngine(
                             }
                         }
                     }
+                    if (includeLockupViewModels) {
+                        val lvm = node["lockupViewModel"] as? JsonObject
+                        if (lvm != null) {
+                            parseLockupViewModel(lvm)?.let { item ->
+                                if (item.videoId.length == 11 && seen.add(item.videoId)) {
+                                    out.add(item)
+                                }
+                            }
+                        }
+                    }
                     for (v in node.values) {
                         if (out.size >= maxCount) return
-                        walkGenericVideoRenderers(v, rendererKeys, out, seen, maxCount)
+                        walkGenericVideoRenderers(v, rendererKeys, out, seen, maxCount, includeLockupViewModels)
                     }
                 }
                 is JsonArray -> {
                     for (el in node) {
                         if (out.size >= maxCount) return
-                        walkGenericVideoRenderers(el, rendererKeys, out, seen, maxCount)
+                        walkGenericVideoRenderers(el, rendererKeys, out, seen, maxCount, includeLockupViewModels)
                     }
                 }
                 else -> Unit
             }
+        }
+
+        private fun parseLockupViewModel(lvm: JsonObject): SearchItem? {
+            val contentId = lvm["contentId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (contentId.length != 11) return null
+            val contentType = lvm["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (contentType.isNotBlank() && !contentType.contains("VIDEO", ignoreCase = true)) return null
+
+            val meta = lvm["metadata"]?.jsonObject?.get("lockupMetadataViewModel") as? JsonObject ?: return null
+            val title = meta["title"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (title.isBlank()) return null
+
+            val rows = meta["metadata"]?.jsonObject
+                ?.get("contentMetadataViewModel")?.jsonObject
+                ?.get("metadataRows") as? JsonArray
+            val firstRowText = rows?.firstOrNull()?.let { it as? JsonObject }
+                ?.get("metadataParts")?.let { it as? JsonArray }
+                ?.firstOrNull()?.let { it as? JsonObject }
+                ?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+            // Try to find duration badge inside thumbnail overlays
+            val durText = findFirstDurationBadge(lvm).orEmpty()
+            if (durText.isBlank()) return null
+
+            return SearchItem(
+                videoId = contentId,
+                title = title,
+                artist = firstRowText.ifBlank { "YouTube" },
+                durationText = durText,
+                durationSeconds = parseDurationTextToSeconds(durText),
+                thumbnailUrl = "https://i.ytimg.com/vi/$contentId/hqdefault.jpg"
+            )
+        }
+
+        private fun findFirstDurationBadge(node: JsonElement): String? {
+            when (node) {
+                is JsonObject -> {
+                    val txt = node["text"]?.jsonPrimitive?.contentOrNull
+                    if (!txt.isNullOrBlank() && Regex("""^\d{1,2}:\d{2}(:\d{2})?$""").matches(txt.trim())) {
+                        return txt.trim()
+                    }
+                    for (v in node.values) {
+                        val found = findFirstDurationBadge(v)
+                        if (found != null) return found
+                    }
+                }
+                is JsonArray -> {
+                    for (el in node) {
+                        val found = findFirstDurationBadge(el)
+                        if (found != null) return found
+                    }
+                }
+                else -> Unit
+            }
+            return null
         }
 
         private fun extractTextStatic(el: JsonElement?): String {
@@ -543,11 +626,41 @@ class YouTubeEngine(
         }
     }
 
-    suspend fun search(query: String): Result<List<SearchItem>> = withContext(Dispatchers.IO) {
+    /**
+     * Fetches instant live YouTube autocomplete suggestions while typing (~50ms).
+     */
+    suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        try {
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
+            val shortClient = httpClient.newBuilder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", WEB_USER_AGENT)
+                .get()
+                .build()
+            shortClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                parseAutocompleteJson(resp.body?.string().orEmpty())
+            }
+        } catch (t: Throwable) {
+            VeloxLog.warn("YouTubeEngine", "Autocomplete fetch failed", "SUGGEST_NET", t)
+            emptyList()
+        }
+    }
+
+    suspend fun search(query: String, lang: String = "tr"): Result<List<SearchItem>> = withContext(Dispatchers.IO) {
         runCatching {
             if (query.isBlank()) return@runCatching emptyList()
             getActiveProfiles(false)
             val visitor = fetchVisitorData()
+            val hl = if (lang == "en") "en" else "tr"
+            val gl = if (lang == "en") "US" else "TR"
 
             val payload = buildJsonObject {
                 put("query", query.trim())
@@ -555,8 +668,8 @@ class YouTubeEngine(
                     putJsonObject("client") {
                         put("clientName", "WEB")
                         put("clientVersion", webBrowseVersion)
-                        put("hl", "en")
-                        put("gl", "US")
+                        put("hl", hl)
+                        put("gl", gl)
                         if (visitor.isNotBlank()) put("visitorData", visitor)
                     }
                 }
@@ -565,6 +678,7 @@ class YouTubeEngine(
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("User-Agent", WEB_USER_AGENT)
                 .header("X-YouTube-Client-Name", "1")
                 .header("X-YouTube-Client-Version", webBrowseVersion)
                 .header("Origin", "https://www.youtube.com")
@@ -579,7 +693,14 @@ class YouTubeEngine(
             val root = json.parseToJsonElement(body)
             val results = mutableListOf<SearchItem>()
             val seen = mutableSetOf<String>()
-            walkSearchResults(root, results, seen)
+            walkGenericVideoRenderers(
+                node = root,
+                rendererKeys = setOf("videoRenderer"),
+                out = results,
+                seen = seen,
+                maxCount = 30,
+                includeLockupViewModels = true
+            )
             results
         }
     }
@@ -614,6 +735,7 @@ class YouTubeEngine(
                 val req = Request.Builder()
                     .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", WEB_USER_AGENT)
                     .header("X-YouTube-Client-Name", "1")
                     .header("X-YouTube-Client-Version", webBrowseVersion)
                     .header("Origin", "https://www.youtube.com")
@@ -692,6 +814,7 @@ class YouTubeEngine(
                 val req = Request.Builder()
                     .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", WEB_USER_AGENT)
                     .header("X-YouTube-Client-Name", "1")
                     .header("X-YouTube-Client-Version", webBrowseVersion)
                     .header("Origin", "https://www.youtube.com")
@@ -718,6 +841,7 @@ class YouTubeEngine(
                 val req = Request.Builder()
                     .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", WEB_USER_AGENT)
                     .header("X-YouTube-Client-Name", "1")
                     .header("X-YouTube-Client-Version", webBrowseVersion)
                     .header("Origin", "https://www.youtube.com")

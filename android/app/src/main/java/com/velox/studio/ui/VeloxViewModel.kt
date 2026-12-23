@@ -14,6 +14,8 @@ import com.velox.studio.data.QualityOption
 import com.velox.studio.data.SearchItem
 import com.velox.studio.data.ThemeId
 import com.velox.studio.data.UpdateInfo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,8 +65,14 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val _splashFinished = MutableStateFlow(false)
+    val splashFinished: StateFlow<Boolean> = _splashFinished.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
 
     private val _searchResults = MutableStateFlow<List<SearchItem>>(emptyList())
     val searchResults: StateFlow<List<SearchItem>> = _searchResults.asStateFlow()
@@ -74,6 +82,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _searchError = MutableStateFlow("")
     val searchError: StateFlow<String> = _searchError.asStateFlow()
+
+    private var suggestJob: Job? = null
 
     // Discover / Home Recommendations Feed
     private val _selectedMoodId = MutableStateFlow("for_you")
@@ -87,6 +97,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _discoverSubtitle = MutableStateFlow("")
     val discoverSubtitle: StateFlow<String> = _discoverSubtitle.asStateFlow()
+
+    private val _discoverError = MutableStateFlow("")
+    val discoverError: StateFlow<String> = _discoverError.asStateFlow()
 
     private val _inspector = MutableStateFlow(InspectorState())
     val inspector: StateFlow<InspectorState> = _inspector.asStateFlow()
@@ -107,11 +120,29 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         loadDiscoverFeed("for_you")
     }
 
+    fun markSplashFinished() {
+        _splashFinished.value = true
+    }
+
     fun updateSearchQuery(q: String) {
         _searchQuery.value = q
+        suggestJob?.cancel()
         if (q.isBlank()) {
             _searchResults.value = emptyList()
+            _searchSuggestions.value = emptyList()
             _searchError.value = ""
+            return
+        }
+        if (q.trim().startsWith("http", ignoreCase = true)) {
+            _searchSuggestions.value = emptyList()
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            delay(180L)
+            val list = youtubeEngine.fetchSearchSuggestions(q)
+            if (_searchQuery.value == q && _searchResults.value.isEmpty()) {
+                _searchSuggestions.value = list
+            }
         }
     }
 
@@ -127,9 +158,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadDiscoverFeed(moodId: String) {
         val lang = libraryStore.settings.value.language
         _isLoadingDiscover.value = true
+        _discoverError.value = ""
         viewModelScope.launch {
             if (moodId == "for_you") {
-                // Personalize from Recently Played -> Liked -> Downloaded Library -> fallback Trending Hits!
                 val recent = libraryStore.recentlyPlayed.value.firstOrNull { it.videoId.length == 11 }
                 val likedId = libraryStore.likedIds.value.firstOrNull { it.length == 11 }
                 val libTrack = libraryStore.tracks.value.firstOrNull { !it.isVideo && it.videoId.length == 11 }
@@ -146,18 +177,27 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                 }
-                // Brand-new install fallback: real live music hits
                 val fallbackQuery = if (lang == "en") "Top pop hits songs 2025" else "Türkçe hit şarkılar 2025"
-                val res = youtubeEngine.search(fallbackQuery)
-                _discoverTracks.value = res.getOrDefault(emptyList())
-                _discoverSubtitle.value = ""
+                val res = youtubeEngine.search(fallbackQuery, lang = lang)
+                res.onSuccess { items ->
+                    _discoverTracks.value = items
+                    _discoverSubtitle.value = ""
+                    if (items.isEmpty()) _discoverError.value = "No recommendations loaded"
+                }.onFailure { err ->
+                    _discoverError.value = err.message ?: "Offline"
+                }
                 _isLoadingDiscover.value = false
             } else {
                 val preset = MOOD_PRESETS.firstOrNull { it.id == moodId } ?: MOOD_PRESETS[1]
                 val q = if (lang == "en") preset.queryEn else preset.queryTr
-                val res = youtubeEngine.search(q)
-                _discoverTracks.value = res.getOrDefault(emptyList())
-                _discoverSubtitle.value = ""
+                val res = youtubeEngine.search(q, lang = lang)
+                res.onSuccess { items ->
+                    _discoverTracks.value = items
+                    _discoverSubtitle.value = ""
+                    if (items.isEmpty()) _discoverError.value = "No songs found"
+                }.onFailure { err ->
+                    _discoverError.value = err.message ?: "Offline"
+                }
                 _isLoadingDiscover.value = false
             }
         }
@@ -186,10 +226,12 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         libraryStore.recordSearchQuery(text)
+        _searchSuggestions.value = emptyList()
         _isSearching.value = true
         _searchError.value = ""
+        val lang = libraryStore.settings.value.language
         viewModelScope.launch {
-            val res = youtubeEngine.search(text)
+            val res = youtubeEngine.search(text, lang = lang)
             _isSearching.value = false
             res.onSuccess { items ->
                 _searchResults.value = items

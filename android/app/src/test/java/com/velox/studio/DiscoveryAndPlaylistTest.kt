@@ -117,4 +117,50 @@ class DiscoveryAndPlaylistTest {
         assertEquals(1, store2.recentlyPlayed.value.size)
         assertEquals("dQw4w9WgXcQ", store2.recentlyPlayed.value.first().videoId)
     }
+
+    @Test
+    fun parsesYoutubeAutocompleteAndLockupViewModelCleanly() {
+        val suggestJson = """["duman",["duman kufi","duman senden daha güzel","duman kufi"]]"""
+        val suggestions = YouTubeEngine.parseAutocompleteJson(suggestJson)
+        assertEquals(listOf("duman kufi", "duman senden daha güzel"), suggestions)
+
+        val lockupJson = """
+            {
+              "lockupViewModel": {
+                "contentId": "lk000000001",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "contentImage": {
+                  "thumbnailViewModel": {
+                    "overlays": [
+                      { "badge": { "text": "3:42" } }
+                    ]
+                  }
+                },
+                "metadata": {
+                  "lockupMetadataViewModel": {
+                    "title": { "content": "Modern Lockup Track" },
+                    "metadata": {
+                      "contentMetadataViewModel": {
+                        "metadataRows": [
+                          {
+                            "metadataParts": [
+                              { "text": { "content": "VELOX Artist" } }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsed = YouTubeEngine.parseRelatedTracksFromJson(lockupJson)
+        assertEquals(1, parsed.size)
+        assertEquals("lk000000001", parsed[0].videoId)
+        assertEquals("Modern Lockup Track", parsed[0].title)
+        assertEquals("VELOX Artist", parsed[0].artist)
+        assertEquals(222L, parsed[0].durationSeconds)
+    }
 }

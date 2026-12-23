@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -74,7 +75,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -100,6 +104,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
     val playlists by viewModel.libraryStore.playlists.collectAsState()
     val banner by viewModel.statusBanner.collectAsState()
+    val splashFinished by viewModel.splashFinished.collectAsState()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -123,6 +128,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
 
     VeloxTheme(themeId = settings.theme) {
         val pal = LocalVeloxPalette.current
+        Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = pal.bgCanvas,
@@ -143,7 +149,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             onNext = { viewModel.playerController.skipNext() }
                         )
                     }
-                    HorizontalDivider(color = pal.border, thickness = 1.dp)
+                    HorizontalDivider(color = pal.border.copy(alpha = 0.6f), thickness = 0.5.dp)
                     NavigationBar(
                         containerColor = pal.bgHeader,
                         tonalElevation = 0.dp
@@ -158,20 +164,27 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         NavigationBarItem(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navDiscover) },
-                            label = { Text(strings.navDiscover, fontSize = 11.sp) },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = strings.navDiscover) },
+                            label = { Text(strings.navDiscover, fontSize = 10.sp, maxLines = 1) },
                             colors = itemColors
                         )
                         NavigationBarItem(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = strings.navLibrary) },
-                            label = { Text(strings.navLibrary, fontSize = 11.sp) },
+                            icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navSearch) },
+                            label = { Text(strings.navSearch, fontSize = 10.sp, maxLines = 1) },
                             colors = itemColors
                         )
                         NavigationBarItem(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
+                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = strings.navLibrary) },
+                            label = { Text(strings.navLibrary, fontSize = 10.sp, maxLines = 1) },
+                            colors = itemColors
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
                             icon = {
                                 BadgedBox(badge = {
                                     if (activeDownloadCount > 0) {
@@ -184,14 +197,14 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                     Icon(Icons.Rounded.Download, contentDescription = strings.navDownloads)
                                 }
                             },
-                            label = { Text(strings.navDownloads, fontSize = 11.sp) },
+                            label = { Text(strings.navDownloads, fontSize = 10.sp, maxLines = 1) },
                             colors = itemColors
                         )
                         NavigationBarItem(
-                            selected = selectedTab == 3,
-                            onClick = { selectedTab = 3 },
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
                             icon = { Icon(Icons.Rounded.Settings, contentDescription = strings.navSettings) },
-                            label = { Text(strings.navSettings, fontSize = 11.sp) },
+                            label = { Text(strings.navSettings, fontSize = 10.sp, maxLines = 1) },
                             colors = itemColors
                         )
                     }
@@ -205,14 +218,20 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     .statusBarsPadding()
             ) {
                 when (selectedTab) {
-                    0 -> SearchScreen(viewModel = viewModel, strings = strings)
-                    1 -> LibraryScreen(
+                    0 -> HomeScreen(
+                        viewModel = viewModel,
+                        strings = strings,
+                        onOpenSearch = { selectedTab = 1 },
+                        onOpenLibrary = { selectedTab = 2 }
+                    )
+                    1 -> SearchScreen(viewModel = viewModel, strings = strings)
+                    2 -> LibraryScreen(
                         viewModel = viewModel,
                         strings = strings,
                         onAddToPlaylist = { trackForPlaylistDialog = it }
                     )
-                    2 -> DownloadsScreen(viewModel = viewModel, strings = strings)
-                    3 -> SettingsScreen(viewModel = viewModel, strings = strings)
+                    3 -> DownloadsScreen(viewModel = viewModel, strings = strings)
+                    4 -> SettingsScreen(viewModel = viewModel, strings = strings)
                 }
             }
         }
@@ -287,7 +306,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onDownloadAll = { pl ->
                         viewModel.downloadBatchAudio(pl.items, pl.title)
                         viewModel.dismissPlaylistInspector()
-                        selectedTab = 2
+                        selectedTab = 3
                     },
                     onClose = { viewModel.dismissPlaylistInspector() }
                 )
@@ -307,7 +326,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     strings = strings,
                     onPickOption = { media, opt ->
                         viewModel.startOptionDownload(media, opt)
-                        selectedTab = 2
+                        selectedTab = 3
                     },
                     onClose = { viewModel.dismissInspector() }
                 )
@@ -364,6 +383,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 }
             )
         }
+
+        // Precision VELOX Launch Intro Animation (runs once per cold launch while Home pre-fetches)
+        if (!splashFinished) {
+            VeloxSplashOverlay(onFinished = { viewModel.markSplashFinished() })
+        }
+        }
     }
 }
 
@@ -383,21 +408,16 @@ private fun MiniPlayerBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(pal.bgSurface)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(pal.bgSurfaceElevated)
+            .border(1.dp, pal.border, RoundedCornerShape(14.dp))
             .clickable { onExpand() }
     ) {
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp),
-            color = pal.accentBg,
-            trackColor = pal.border
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
@@ -408,7 +428,7 @@ private fun MiniPlayerBar(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(pal.bgInput)
             )
             Spacer(Modifier.width(12.dp))
@@ -453,6 +473,14 @@ private fun MiniPlayerBar(
                 )
             }
         }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp),
+            color = pal.accentBg,
+            trackColor = pal.border.copy(alpha = 0.5f)
+        )
     }
 }
 
@@ -481,11 +509,42 @@ private fun NowPlayingSheet(
     val pal = LocalVeloxPalette.current
     val track = playback.currentTrack ?: return
     var showSleepDialog by remember { mutableStateOf(false) }
+    val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+        ?.let { File(it) } ?: track.thumbnailUrl
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(pal.bgCanvas)
+    ) {
+        // Subtle Ambient Blurred Album Art Backdrop (Apple Music / Tidal depth)
+        AsyncImage(
+            model = coverModel,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .blur(56.dp)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            pal.bgCanvas.copy(alpha = 0.55f),
+                            pal.bgCanvas.copy(alpha = 0.88f),
+                            pal.bgCanvas
+                        )
+                    )
+                )
+        )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(pal.bgCanvas)
             .padding(horizontal = 24.dp, vertical = 20.dp)
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -509,8 +568,6 @@ private fun NowPlayingSheet(
 
         Spacer(Modifier.height(12.dp))
 
-        val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-            ?.let { File(it) } ?: track.thumbnailUrl
         AsyncImage(
             model = coverModel,
             contentDescription = track.title,
@@ -852,6 +909,7 @@ private fun NowPlayingSheet(
         }
         Spacer(Modifier.height(10.dp))
     }
+    }
 
     if (showSleepDialog) {
         AlertDialog(
@@ -1154,7 +1212,7 @@ private fun QueueAndSimilarSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(playback.recommendedTracks, key = { it.videoId }) { rec ->
-                        SearchTrackRow(
+                        EditorialTrackRow(
                             item = rec,
                             isOffline = downloadedIds.contains(rec.videoId),
                             onPlay = {
