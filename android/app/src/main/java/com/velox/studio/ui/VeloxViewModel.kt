@@ -769,6 +769,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = ""
     }
 
+    fun notifyUser(msg: String) {
+        showBanner(msg)
+    }
+
     fun saveLocalProfile(name: String, bio: String) {
         libraryStore.updateProfile(name = name, bio = bio, markCompleted = true)
     }

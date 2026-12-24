@@ -1,5 +1,11 @@
 package com.velox.studio.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -42,8 +49,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,7 +89,42 @@ fun SearchScreen(
     }
     val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
     val isEnglish = settings.language == "en"
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                VeloxHaptics.confirm(view)
+                keyboard?.hide()
+                viewModel.updateSearchQuery(spoken)
+                viewModel.submitSearch(spoken)
+            }
+        }
+    }
+
+    fun launchVoiceSearch() {
+        VeloxHaptics.tick(view)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isEnglish) "en-US" else "tr-TR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, strings.voiceSearchPrompt)
+        }
+        try {
+            voiceSearchLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.notifyUser(strings.voiceSearchUnavailable)
+        } catch (_: Throwable) {
+            viewModel.notifyUser(strings.voiceSearchUnavailable)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -140,9 +184,19 @@ fun SearchScreen(
             singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted) },
             trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                        Icon(Icons.Rounded.Close, null, tint = pal.textMuted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                            Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    IconButton(onClick = { launchVoiceSearch() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = strings.voiceSearchPrompt,
+                            tint = pal.accentBg,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
                 }
             },
@@ -155,7 +209,7 @@ fun SearchScreen(
                 focusedContainerColor = pal.bgSurface,
                 unfocusedContainerColor = pal.bgSurface,
                 focusedBorderColor = pal.accentBg,
-                unfocusedBorderColor = pal.border,
+                unfocusedBorderColor = Color.Transparent,
                 focusedTextColor = pal.textPrimary,
                 unfocusedTextColor = pal.textPrimary,
                 cursorColor = pal.accentBg
