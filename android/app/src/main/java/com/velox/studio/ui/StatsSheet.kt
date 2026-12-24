@@ -75,34 +75,25 @@ fun StatsSheet(
             VeloxAvatar(
                 avatarPath = settings.profileAvatarPath,
                 displayName = settings.profileName,
-                size = 46.dp
+                size = 48.dp
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "VELOX WRAPPED",
-                    color = pal.accentBg,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    text = if (settings.profileName.isNotBlank()) "${settings.profileName} · ${strings.wrappedTitle}" else strings.wrappedTitle,
+                    text = if (settings.profileName.isNotBlank()) "${settings.profileName} · Wrapped" else "VELOX Wrapped",
                     color = pal.textPrimary,
-                    fontSize = 19.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (settings.profileBio.isNotBlank()) {
-                    Text(
-                        text = settings.profileBio,
-                        color = pal.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = settings.profileBio.ifBlank { strings.wrappedTitle },
+                    color = pal.textMuted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 

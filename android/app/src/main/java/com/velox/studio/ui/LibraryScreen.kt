@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -119,8 +120,9 @@ fun LibraryScreen(
                 Text(
                     text = strings.navLibrary,
                     color = pal.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -128,16 +130,15 @@ fun LibraryScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurface)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(pal.bgSurfaceElevated)
                             .clickable { onOpenStats() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.BarChart, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Wrapped", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Wrapped", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (subTab == 2) {
                         Row(
@@ -163,19 +164,18 @@ fun LibraryScreen(
                     Text(
                         text = label,
                         color = if (active) pal.accentFg else pal.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (active) pal.accentBg else pal.bgSurface)
-                            .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
                             .clickable {
                                 subTab = idx
                                 selectedPlaylistId = null
                             }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 15.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -195,14 +195,14 @@ fun LibraryScreen(
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = pal.bgInput,
-                        unfocusedContainerColor = pal.bgInput,
+                        focusedContainerColor = pal.bgSurface,
+                        unfocusedContainerColor = pal.bgSurface,
                         focusedBorderColor = pal.accentBg,
-                        unfocusedBorderColor = pal.border,
+                        unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = pal.textPrimary,
                         unfocusedTextColor = pal.textPrimary
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

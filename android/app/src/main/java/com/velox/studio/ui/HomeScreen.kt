@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -94,41 +95,31 @@ fun HomeScreen(
             .background(pal.bgCanvas),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // 1. Minimalist Studio Header
+        // 1. Clean Flagship Greeting Header
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                    .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "VELOX STUDIO",
-                        color = pal.textMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        letterSpacing = 2.sp
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = displayGreeting,
-                        color = pal.textPrimary,
-                        fontSize = if (settings.profileName.isNotBlank()) 21.sp else 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = displayGreeting,
+                    color = pal.textPrimary,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (together.isInRoom) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0x2222C55E))
-                                .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                                 .clickable { onOpenTogether() }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -148,26 +139,21 @@ fun HomeScreen(
                             Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(21.dp))
                         }
                     }
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = strings.navSearch, tint = pal.textPrimary)
-                    }
                     IconButton(onClick = { viewModel.refreshDiscover() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
                     }
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(4.dp))
                     VeloxAvatar(
                         avatarPath = settings.profileAvatarPath,
                         displayName = settings.profileName,
                         size = 34.dp,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .clickable { onOpenProfile() }
+                        modifier = Modifier.clickable { onOpenProfile() }
                     )
                 }
             }
         }
 
-        // 2. Mood & Genre Pill Strip (1-tap discovery)
+        // 2. Mood & Genre Tonal Pill Strip (borderless native feel)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
@@ -179,22 +165,17 @@ fun HomeScreen(
                     Text(
                         text = label,
                         color = if (active) pal.accentFg else pal.textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .background(if (active) pal.accentBg else pal.bgSurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (active) pal.accentBg else pal.border,
-                                shape = RoundedCornerShape(20.dp)
-                            )
+                            .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
                             .clickable { viewModel.selectMood(preset.id) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 15.dp, vertical = 8.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
         }
 
         // 3. Hero Spotlight Card (Top Recommended Song)
@@ -224,14 +205,14 @@ fun HomeScreen(
             item {
                 Column {
                     Text(
-                        text = strings.recentlyPlayed,
-                        color = pal.textMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.5.sp,
+                        text = if (isEnglish) "Recently Played" else "Son Çalınanlar",
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
                         modifier = Modifier.padding(horizontal = 18.dp)
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -427,7 +408,7 @@ private fun HeroSpotlightCard(
             model = item.thumbnailUrl,
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().scale(1.34f)
         )
         Box(
             modifier = Modifier
@@ -456,8 +437,8 @@ private fun HeroSpotlightCard(
                 Text(
                     text = eyebrow,
                     color = Color.White.copy(alpha = 0.88f),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     letterSpacing = 1.5.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))

@@ -25,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -93,8 +96,9 @@ fun SettingsScreen(
             Text(
                 text = strings.settingsTitle,
                 color = pal.textPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp
             )
         }
 
@@ -102,13 +106,12 @@ fun SettingsScreen(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 0. 100% Local Profile Card
+            // 0. 100% Local Profile Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(14.dp))
                     .clickable { onOpenProfile() }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -124,42 +127,34 @@ fun SettingsScreen(
                         text = settings.profileName.ifBlank { strings.profileGuestName },
                         color = pal.textPrimary,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = settings.profileBio.ifBlank { strings.profileSectionHeader },
                         color = pal.textMuted,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(pal.bgSurfaceElevated)
-                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = strings.profileEditBtn,
-                        color = pal.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = strings.profileEditBtn,
+                    tint = pal.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
-            // 1. Theme Selector (2x2 Grid with Theme Swatches — never wraps on narrow screens)
+            // 1. Theme Selector (2x2 Clean Tonal Grid)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = strings.themeHeader,
                     color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
                 ThemeId.entries.chunked(2).forEach { pair ->
                     Row(
@@ -180,7 +175,6 @@ fun SettingsScreen(
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (active) pal.accentBg else pal.bgSurface)
-                                    .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
                                     .clickable { viewModel.setTheme(tid) }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -213,8 +207,8 @@ fun SettingsScreen(
                 Text(
                     text = strings.languageHeader,
                     color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -227,7 +221,6 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) pal.accentBg else pal.bgSurface)
-                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
                                 .clickable { viewModel.setLanguage(code) }
                                 .padding(vertical = 12.dp),
                             horizontalArrangement = Arrangement.Center
