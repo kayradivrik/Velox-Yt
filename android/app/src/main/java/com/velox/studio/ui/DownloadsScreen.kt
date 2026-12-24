@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -30,9 +31,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.SupportHelper
 import com.velox.studio.data.DownloadJob
 import com.velox.studio.data.DownloadState
@@ -63,26 +67,36 @@ fun DownloadsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(pal.bgHeader)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = strings.downloadsTitle,
                 color = pal.textPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp
             )
             if (jobs.isNotEmpty()) {
                 TextButton(onClick = { viewModel.downloadEngine.clearFinished() }) {
-                    Text(strings.clearDone, color = pal.accentBg, fontSize = 12.sp)
+                    Text(strings.clearDone, color = pal.accentBg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
         if (jobs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(strings.noDownloads, color = pal.textSecondary, fontSize = 13.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Rounded.DownloadDone,
+                        contentDescription = null,
+                        tint = pal.textMuted.copy(alpha = 0.5f),
+                        modifier = Modifier.size(38.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(strings.noDownloads, color = pal.textSecondary, fontSize = 14.sp)
+                }
             }
         } else {
             LazyColumn(
@@ -150,28 +164,37 @@ private fun DownloadJobCard(
         DownloadState.CANCELLED -> strings.stateCancelled
     }
 
+    val (cleanTitle, cleanArtist) = remember(job.title, job.artist) {
+        LyricsEngine.cleanDisplayMetadata(job.title, job.artist)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(pal.bgSurface)
-            .border(1.dp, pal.border, RoundedCornerShape(12.dp))
             .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(
-                model = job.thumbnailUrl,
-                contentDescription = job.title,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
-                    .size(width = 64.dp, height = 46.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(width = 62.dp, height = 46.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(pal.bgInput)
-            )
+            ) {
+                AsyncImage(
+                    model = job.thumbnailUrl,
+                    contentDescription = cleanTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scale(1.34f)
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = job.title,
+                    text = cleanTitle,
                     color = pal.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
@@ -179,7 +202,7 @@ private fun DownloadJobCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${job.artist} · ${job.qualityLabel}",
+                    text = "$cleanArtist · ${job.qualityLabel}",
                     color = pal.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,

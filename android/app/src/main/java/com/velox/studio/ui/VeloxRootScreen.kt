@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +97,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -184,13 +188,17 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                 VeloxHaptics.tick(rootView)
                                 viewModel.playerController.togglePlayPause()
                             },
+                            onPrev = {
+                                VeloxHaptics.tick(rootView)
+                                viewModel.playerController.skipPrevious()
+                            },
                             onNext = {
                                 VeloxHaptics.tick(rootView)
                                 viewModel.playerController.skipNext()
                             }
                         )
                     }
-                    HorizontalDivider(color = pal.border.copy(alpha = 0.6f), thickness = 0.5.dp)
+                    HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
                     NavigationBar(
                         containerColor = pal.bgHeader,
                         tonalElevation = 0.dp
@@ -200,7 +208,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             selectedTextColor = pal.textPrimary,
                             unselectedIconColor = pal.textMuted,
                             unselectedTextColor = pal.textMuted,
-                            indicatorColor = pal.bgSurfaceElevated
+                            indicatorColor = pal.accentBg.copy(alpha = 0.14f)
                         )
                         NavigationBarItem(
                             selected = selectedTab == 0,
@@ -666,6 +674,7 @@ private fun MiniPlayerBar(
     playback: PlaybackUiState,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
+    onPrev: () -> Unit,
     onNext: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
@@ -673,86 +682,127 @@ private fun MiniPlayerBar(
     val progress = if (playback.durationMs > 0L) {
         (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
 
-    Column(
+    val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+        ?.let { File(it) } ?: track.thumbnailUrl
+    val (miniTitle, miniArtist) = remember(track.title, track.artist) {
+        LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .graphicsLayer { translationX = (dragOffsetX * 0.28f).coerceIn(-48f, 48f) }
+            .clip(RoundedCornerShape(16.dp))
             .background(pal.bgSurfaceElevated)
-            .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+            .pointerInput(track.videoId) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragOffsetX < -90f) {
+                            onNext()
+                        } else if (dragOffsetX > 90f) {
+                            onPrev()
+                        }
+                        dragOffsetX = 0f
+                    },
+                    onDragCancel = { dragOffsetX = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragOffsetX += dragAmount }
+                )
+            }
             .clickable { onExpand() }
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-                ?.let { File(it) } ?: track.thumbnailUrl
+        // Subtle ambient cover color tint (dark themes only so light theme stays crisp)
+        if (pal.isDark) {
             AsyncImage(
                 model = coverModel,
-                contentDescription = track.title,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(pal.bgInput)
+                    .matchParentSize()
+                    .scale(1.5f)
+                    .blur(32.dp)
             )
-            Spacer(Modifier.width(12.dp))
-            val (miniTitle, miniArtist) = remember(track.title, track.artist) {
-                LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = miniTitle,
-                    color = pal.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = miniArtist,
-                    color = pal.textSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (playback.isBuffering) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = pal.accentBg,
-                    strokeWidth = 2.dp
-                )
-                Spacer(Modifier.width(8.dp))
-            } else {
-                IconButton(onClick = onTogglePlay) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(pal.bgSurfaceElevated.copy(alpha = 0.80f))
+            )
+        }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(pal.bgInput)
+                ) {
+                    AsyncImage(
+                        model = coverModel,
+                        contentDescription = miniTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.34f)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = miniTitle,
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = miniArtist,
+                        color = pal.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (playback.isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = pal.accentBg,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    IconButton(onClick = onTogglePlay) {
+                        Icon(
+                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = pal.textPrimary
+                        )
+                    }
+                }
+                IconButton(onClick = onNext) {
                     Icon(
-                        imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        imageVector = Icons.Rounded.SkipNext,
                         contentDescription = null,
-                        tint = pal.textPrimary
+                        tint = pal.textSecondary
                     )
                 }
             }
-            IconButton(onClick = onNext) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = null,
-                    tint = pal.textSecondary
-                )
-            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = pal.accentBg,
+                trackColor = pal.textPrimary.copy(alpha = 0.12f)
+            )
         }
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp),
-            color = pal.accentBg,
-            trackColor = pal.border.copy(alpha = 0.5f)
-        )
     }
 }
 

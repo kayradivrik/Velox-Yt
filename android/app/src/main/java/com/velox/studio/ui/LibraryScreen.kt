@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -518,15 +519,21 @@ private fun TrackCollectionView(
             ) {
                 val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
                     ?.let { File(it) } ?: track.thumbnailUrl
-                AsyncImage(
-                    model = coverModel,
-                    contentDescription = cleanTitle,
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(pal.bgInput)
-                )
+                ) {
+                    AsyncImage(
+                        model = coverModel,
+                        contentDescription = cleanTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.34f)
+                    )
+                }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

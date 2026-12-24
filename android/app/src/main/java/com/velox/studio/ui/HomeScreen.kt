@@ -30,10 +30,12 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import java.util.Calendar
  * Zero URL clutter — opens straight into Personalized Recommendations, Hero Spotlight,
  * Recently Played shelf, and 1-tap Mood Radio mixes.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: VeloxViewModel,
@@ -89,42 +92,50 @@ fun HomeScreen(
     val greeting = remember(isEnglish) { timeGreeting(isEnglish) }
     val displayGreeting = if (settings.profileName.isNotBlank()) "$greeting, ${settings.profileName}" else greeting
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isLoadingDiscover,
+        onRefresh = { viewModel.refreshDiscover() },
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.bgCanvas),
+            .background(pal.bgCanvas)
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // 1. Clean Flagship Greeting Header
+        // 1. Clean Flagship Greeting Header (Pull down anywhere to refresh!)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
+                    .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = displayGreeting,
                     color = pal.textPrimary,
-                    fontSize = 23.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = (-0.6).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    modifier = Modifier.weight(1f).padding(end = 10.dp)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (together.isInRoom) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0x2222C55E))
                                 .clickable { onOpenTogether() }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "${together.members.size}",
@@ -135,18 +146,21 @@ fun HomeScreen(
                             )
                         }
                     } else {
-                        IconButton(onClick = onOpenTogether) {
-                            Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(21.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(pal.bgSurfaceElevated)
+                                .clickable { onOpenTogether() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(19.dp))
                         }
                     }
-                    IconButton(onClick = { viewModel.refreshDiscover() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(4.dp))
                     VeloxAvatar(
                         avatarPath = settings.profileAvatarPath,
                         displayName = settings.profileName,
-                        size = 34.dp,
+                        size = 36.dp,
                         modifier = Modifier.clickable { onOpenProfile() }
                     )
                 }
@@ -379,6 +393,7 @@ fun HomeScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -399,8 +414,8 @@ private fun HeroSpotlightCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
-            .height(216.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .height(232.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(pal.bgSurface)
             .clickable { onPlay() }
     ) {
@@ -416,9 +431,9 @@ private fun HeroSpotlightCard(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x3309090B),
-                            Color(0x9909090B),
-                            Color(0xEE09090B)
+                            Color(0x1F09090B),
+                            Color(0x8809090B),
+                            Color(0xF209090B)
                         )
                     )
                 )
@@ -543,25 +558,42 @@ private fun EditorialRecentCard(
     }
     Column(
         modifier = Modifier
-            .width(114.dp)
+            .width(124.dp)
             .clickable { onClick() }
     ) {
         val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
             ?.let { File(it) } ?: track.thumbnailUrl
-        AsyncImage(
-            model = coverModel,
-            contentDescription = cleanTitle,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
-                .size(114.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(124.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(pal.bgSurface)
-        )
-        Spacer(Modifier.height(7.dp))
+        ) {
+            AsyncImage(
+                model = coverModel,
+                contentDescription = cleanTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(1.34f)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(7.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
             text = cleanTitle,
             color = pal.textPrimary,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -599,15 +631,19 @@ fun EditorialTrackRow(
             .padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(pal.bgSurface)
+        ) {
             AsyncImage(
                 model = item.thumbnailUrl,
                 contentDescription = cleanTitle,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(pal.bgSurface)
+                    .fillMaxSize()
+                    .scale(1.34f)
             )
             if (item.durationText.isNotBlank()) {
                 Text(
@@ -618,9 +654,9 @@ fun EditorialTrackRow(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(3.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xCC09090B))
-                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
         }

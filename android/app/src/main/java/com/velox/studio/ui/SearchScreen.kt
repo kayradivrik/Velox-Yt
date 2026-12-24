@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -149,8 +151,7 @@ fun SearchScreen(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(18.dp))
+                    .background(pal.bgSurfaceElevated)
                     .clickable {
                         val clip = clipboard.getText()?.text.orEmpty()
                         val url = YouTubeEngine.extractFirstUrl(clip) ?: clip.trim()
@@ -159,12 +160,12 @@ fun SearchScreen(
                             viewModel.submitSearch(url)
                         }
                     }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.ContentPaste, null, tint = pal.accentBg, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(strings.pasteLinkBtn, color = pal.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(strings.pasteLinkBtn, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -346,25 +347,23 @@ fun SearchScreen(
                         item {
                             Column {
                                 Text(
-                                    text = strings.recentSearches,
-                                    color = pal.textMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.5.sp
+                                    text = if (isEnglish) "Recent Searches" else "Son Aramalar",
+                                    color = pal.textPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(recentSearches) { pastQ ->
                                         Row(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(18.dp))
-                                                .background(pal.bgSurface)
-                                                .border(1.dp, pal.border, RoundedCornerShape(18.dp))
+                                                .background(pal.bgSurfaceElevated)
                                                 .clickable {
                                                     viewModel.updateSearchQuery(pastQ)
                                                     viewModel.submitSearch(pastQ)
                                                 }
-                                                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                                .padding(start = 13.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(pastQ, color = pal.textPrimary, fontSize = 12.sp)
@@ -386,32 +385,47 @@ fun SearchScreen(
 
                     item {
                         Text(
-                            text = strings.browseGenresHeader,
-                            color = pal.textMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.5.sp
+                            text = if (isEnglish) "Browse Genres" else "Türlere Göz At",
+                            color = pal.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
+                    val genrePalettes = listOf(
+                        Color(0xFF7F1D1D) to Color(0xFF280B0E), // Crimson Noir
+                        Color(0xFF312E81) to Color(0xFF12122B), // Midnight Indigo
+                        Color(0xFF115E59) to Color(0xFF0A2422), // Deep Teal
+                        Color(0xFF92400E) to Color(0xFF2B1508), // Warm Amber
+                        Color(0xFF581C87) to Color(0xFF1D0D2B), // Noir Violet
+                        Color(0xFF1E3A8A) to Color(0xFF0D1733), // Studio Cobalt
+                        Color(0xFF166534) to Color(0xFF0A2615), // Pine Forest
+                        Color(0xFF831843) to Color(0xFF290B18)  // Velvet Rose
+                    )
+
                     val genres = VeloxViewModel.MOOD_PRESETS.drop(1) // exclude "for_you"
                     val rows = genres.chunked(2)
-                    items(rows) { pair ->
+                    items(rows.indices.toList()) { rowIdx ->
+                        val pair = rows[rowIdx]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            pair.forEach { preset ->
+                            pair.forEachIndexed { colIdx, preset ->
+                                val paletteIdx = (rowIdx * 2 + colIdx) % genrePalettes.size
+                                val (cTop, cBot) = genrePalettes[paletteIdx]
                                 val label = if (isEnglish) preset.labelEn else preset.labelTr
                                 val q = if (isEnglish) preset.queryEn else preset.queryTr
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(74.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(pal.bgSurface)
-                                        .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                                        .height(84.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            Brush.linearGradient(colors = listOf(cTop, cBot))
+                                        )
                                         .clickable {
+                                            VeloxHaptics.tick(view)
                                             keyboard?.hide()
                                             viewModel.updateSearchQuery(label)
                                             viewModel.submitSearch(q)
@@ -420,17 +434,17 @@ fun SearchScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(24.dp)
-                                            .height(3.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(pal.accentBg)
-                                            .align(Alignment.TopStart)
+                                            .size(54.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.08f))
                                     )
                                     Text(
                                         text = label,
-                                        color = pal.textPrimary,
+                                        color = Color.White,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
+                                        fontSize = 15.sp,
+                                        letterSpacing = (-0.2).sp,
                                         modifier = Modifier.align(Alignment.BottomStart)
                                     )
                                 }
