@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
@@ -190,6 +191,7 @@ class PlayerController(
             _state.value = _state.value.copy(isPlaying = isPlaying)
             pushWidgetUpdate()
             broadcastTogetherStateIfAllowed(isHeartbeat = false)
+            pushFriendNowPlayingPresence()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -525,6 +527,7 @@ class PlayerController(
                     pendingAutoPlayAfterLoad = true
                 }
                 broadcastTogetherStateIfAllowed(isHeartbeat = false)
+                pushFriendNowPlayingPresence()
             } else {
                 VeloxLog.error("Player", "MediaController still null after reconnect", "CTRL_NULL")
                 _state.value = _state.value.copy(
@@ -603,6 +606,14 @@ class PlayerController(
             positionMs = pos,
             isHeartbeat = isHeartbeat
         )
+    }
+
+    private fun pushFriendNowPlayingPresence() {
+        val client = togetherClient ?: return
+        if (!client.state.value.isOnline) return
+        val cur = _state.value.currentTrack ?: return
+        val (cleanTitle, cleanArtist) = LyricsEngine.cleanDisplayMetadata(cur.title, cur.artist)
+        client.updateNowPlayingPresence(cleanTitle, cleanArtist, _state.value.isPlaying)
     }
 
     private fun applyRemoteSyncState(remote: RemoteSyncState, clockOffsetMs: Long) {

@@ -476,6 +476,50 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             )
         }
 
+        // Live Incoming Friend Room Invite Dialog (1-Tap Join!)
+        together.pendingInvite?.let { inv ->
+            AlertDialog(
+                onDismissRequest = { viewModel.togetherClient.dismissPendingInvite() },
+                containerColor = pal.bgSurface,
+                titleContentColor = pal.textPrimary,
+                textContentColor = pal.textSecondary,
+                title = {
+                    Text(
+                        text = strings.incomingInviteTitle,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${inv.fromName} (${inv.fromVeloxId})",
+                            color = pal.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        if (inv.trackTitle.isNotBlank()) {
+                            Text(
+                                text = "♪ ${inv.trackTitle}",
+                                color = pal.accentBg,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.togetherClient.acceptPendingInvite() }) {
+                        Text(strings.togetherJoinRoom, color = pal.accentBg, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.togetherClient.dismissPendingInvite() }) {
+                        Text(strings.cancel, color = pal.textSecondary)
+                    }
+                }
+            )
+        }
+
         // Precision VELOX Launch Intro Animation (runs once per cold launch while Home pre-fetches)
         if (!splashFinished) {
             VeloxSplashOverlay(onFinished = { viewModel.markSplashFinished() })

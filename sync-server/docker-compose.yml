@@ -8,5 +8,7 @@ services:
     environment:
       - PORT=8765
       - HOST=0.0.0.0
-      - ACCESS_KEY=BURAYA_GIZLI_SIFRENI_YAZ
+      # Must be >= 12 characters (generate with: openssl rand -hex 16)
+      - ACCESS_KEY=BURAYA_EN_AZ_12_KARAKTER_GIZLI_SIFRE_YAZ
       - MAX_ROOMS=4
+      - MAX_ONLINE_USERS=20

@@ -35,7 +35,15 @@ data class AppSettings(
     val bassBoostStrength: Int = 0, // 0..1000
     val togetherServerUrl: String = "",
     val togetherAccessKey: String = "",
-    val togetherDisplayName: String = "VELOX"
+    val togetherDisplayName: String = "VELOX",
+    val myVeloxId: String = ""
+)
+
+@Serializable
+data class VeloxFriend(
+    val veloxId: String,
+    val nickname: String,
+    val addedAtEpochMs: Long = System.currentTimeMillis()
 )
 
 @Serializable
@@ -172,6 +180,7 @@ data class LibrarySnapshot(
     val playlists: List<UserPlaylist> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val recentlyPlayed: List<LibraryTrack> = emptyList(),
+    val friends: List<VeloxFriend> = emptyList(),
     val stats: ListeningStats = ListeningStats()
 )
 

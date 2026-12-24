@@ -1,11 +1,13 @@
 package com.velox.studio
 
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.TogetherSyncClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 class TogetherSyncTest {
 
@@ -79,5 +81,59 @@ class TogetherSyncTest {
         assertEquals("wss://sync.example.com", TogetherSyncClient.normalizeServerUrl("https://sync.example.com/"))
         assertEquals("ws://10.0.0.2:8765", TogetherSyncClient.normalizeServerUrl("http://10.0.0.2:8765/"))
         assertEquals("wss://sync.example.com", TogetherSyncClient.normalizeServerUrl("wss://sync.example.com"))
+    }
+
+    @Test
+    fun generatesAndNormalizesVeloxFriendIdsCorrectly() {
+        val id1 = LibraryStore.generateVeloxId()
+        val id2 = LibraryStore.generateVeloxId()
+        assertTrue(id1.matches(Regex("^VLX-[A-Z0-9]{6}$")))
+        assertTrue(id2.matches(Regex("^VLX-[A-Z0-9]{6}$")))
+
+        assertEquals("VLX-7K9M2Q", LibraryStore.normalizeVeloxId("vlx-7k9m2q"))
+        assertEquals("VLX-7K9M2Q", LibraryStore.normalizeVeloxId(" 7k9m2q "))
+        assertEquals("VLX-AB12CD", LibraryStore.normalizeVeloxId("VLX-AB 12 CD"))
+        assertEquals("", LibraryStore.normalizeVeloxId("bad!"))
+        assertEquals("", LibraryStore.normalizeVeloxId("12"))
+    }
+
+    @Test
+    fun localFriendsListPersistsAtomicallyAndRejectsSelfOrInvalidIds() {
+        val tempDir = Files.createTempDirectory("velox_friends_test").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            val myId = store.settings.value.myVeloxId
+            assertTrue(myId.matches(Regex("^VLX-[A-Z0-9]{6}$")))
+
+            // Self-add must fail
+            assertTrue(store.addFriend(myId, "Me").isFailure)
+
+            // Invalid code must fail
+            assertTrue(store.addFriend("!!invalid!!", "Bad").isFailure)
+
+            // Valid friend add (without prefix, lowercase) must normalize and persist
+            val friendCode = if (myId == "VLX-7K9M2Q") "VLX-8P4R3T" else "VLX-7K9M2Q"
+            val rawSuffix = friendCode.removePrefix("VLX-").lowercase()
+            val added = store.addFriend(rawSuffix, "Sevgilim")
+            assertTrue(added.isSuccess)
+            assertEquals(friendCode, added.getOrThrow().veloxId)
+            assertEquals("Sevgilim", added.getOrThrow().nickname)
+            assertEquals(1, store.friends.value.size)
+
+            // Reload from disk to verify atomic persistence of both myVeloxId and friends
+            val reloaded = LibraryStore(tempDir)
+            assertEquals(myId, reloaded.settings.value.myVeloxId)
+            assertEquals(1, reloaded.friends.value.size)
+            assertEquals(friendCode, reloaded.friends.value.first().veloxId)
+            assertEquals("Sevgilim", reloaded.friends.value.first().nickname)
+
+            // Remove friend and confirm persistence
+            reloaded.removeFriend(friendCode)
+            assertEquals(0, reloaded.friends.value.size)
+            val reloadedAfterRemove = LibraryStore(tempDir)
+            assertEquals(0, reloadedAfterRemove.friends.value.size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

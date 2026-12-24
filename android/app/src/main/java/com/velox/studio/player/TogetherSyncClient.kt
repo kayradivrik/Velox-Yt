@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -31,13 +32,32 @@ import kotlin.math.abs
 enum class TogetherConnectionState {
     DISCONNECTED,
     CONNECTING,
+    ONLINE,
     IN_ROOM
 }
 
 data class TogetherMember(
     val id: String,
+    val veloxId: String = "",
     val name: String,
     val isHost: Boolean
+)
+
+data class FriendPresence(
+    val veloxId: String,
+    val name: String = "",
+    val online: Boolean = false,
+    val roomCode: String = "",
+    val trackTitle: String = "",
+    val trackArtist: String = "",
+    val isPlaying: Boolean = false
+)
+
+data class PendingInvite(
+    val fromName: String,
+    val fromVeloxId: String,
+    val roomCode: String,
+    val trackTitle: String
 )
 
 data class RemoteSyncState(
@@ -60,21 +80,24 @@ data class TogetherUiState(
     val hostId: String = "",
     val hostOnlyControl: Boolean = true,
     val members: List<TogetherMember> = emptyList(),
+    val friendPresence: Map<String, FriendPresence> = emptyMap(),
+    val pendingInvite: PendingInvite? = null,
     val rttMs: Long = 0L,
     val clockOffsetMs: Long = 0L,
     val lastReaction: String = "",
     val errorMessage: String = ""
 ) {
+    val isOnline: Boolean get() = connectionState == TogetherConnectionState.ONLINE || connectionState == TogetherConnectionState.IN_ROOM
     val isInRoom: Boolean get() = connectionState == TogetherConnectionState.IN_ROOM && roomCode.isNotBlank()
     val isHost: Boolean get() = isInRoom && myClientId.isNotBlank() && myClientId == hostId
     val canControlPlayback: Boolean get() = isInRoom && (isHost || !hostOnlyControl)
 }
 
 /**
- * Low-latency WebSocket client for VELOX Together (Birlikte Dinle).
- * - Uses OkHttp's native WebSocket (zero extra dependencies).
- * - Measures NTP-style server clock offset & RTT using best-RTT ping selection.
- * - Auto-reconnects on mobile 4G drops and rejoins the active room cleanly.
+ * Hardened, Low-Latency WebSocket Client for VELOX Together & Private Friends.
+ * - Authenticates via private ACCESS_KEY (never hardcoded in app).
+ * - Maintains live Friend Presence ("Now Playing") + 1-Tap Room Invites.
+ * - NTP clock offset calibration + >400ms drift correction + auto-reconnect.
  */
 class TogetherSyncClient(
     private val httpClient: OkHttpClient
@@ -92,13 +115,18 @@ class TogetherSyncClient(
     @Volatile
     private var activeServerUrl: String = ""
     @Volatile
-    private var pendingModeCreate: Boolean = false
+    private var activeAccessKey: String = ""
+    @Volatile
+    private var activeVeloxId: String = ""
+    @Volatile
+    private var activeDisplayName: String = "VELOX"
+    @Volatile
+    private var activeFriendIds: List<String> = emptyList()
+
+    @Volatile
+    private var pendingAfterAuthAction: String = "" // "", "CREATE", "JOIN"
     @Volatile
     private var pendingRoomCode: String = ""
-    @Volatile
-    private var pendingDisplayName: String = "VELOX"
-    @Volatile
-    private var pendingAccessKey: String = ""
     @Volatile
     private var pendingHostOnly: Boolean = true
 
@@ -113,25 +141,18 @@ class TogetherSyncClient(
     @Volatile
     var onReactionReceived: ((String) -> Unit)? = null
 
+    @Volatile
+    var onInfoBanner: ((String) -> Unit)? = null
+
     companion object {
         const val DRIFT_THRESHOLD_MS = 400L
 
-        /**
-         * NTP-style clock offset calculation:
-         * RTT = t1 - t0
-         * clockOffset = serverTimeMs - (t0 + RTT / 2)
-         * So at any local time `localNow`, estimated server time is `localNow + clockOffset`.
-         */
         fun computeClockOffset(t0Ms: Long, t1Ms: Long, serverTimeMs: Long): Pair<Long, Long> {
             val rtt = (t1Ms - t0Ms).coerceAtLeast(0L)
             val offset = serverTimeMs - (t0Ms + rtt / 2L)
             return rtt to offset
         }
 
-        /**
-         * Projects the remote playback timestamp forward to the exact current millisecond
-         * using the calibrated server clock offset.
-         */
         fun computeExpectedPositionMs(
             basePosMs: Long,
             isPlaying: Boolean,
@@ -166,30 +187,62 @@ class TogetherSyncClient(
         }
     }
 
-    fun createRoom(
+    fun connectOnline(
         serverUrl: String,
+        accessKey: String,
+        myVeloxId: String,
         displayName: String,
-        accessKey: String = "",
-        hostOnlyControl: Boolean = true
+        friendIds: List<String>
     ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
             _state.value = _state.value.copy(errorMessage = "Server URL required (e.g. ws://IP:8765)")
             return
         }
-        pendingModeCreate = true
+        activeAccessKey = accessKey.trim()
+        activeVeloxId = myVeloxId.trim().uppercase()
+        activeDisplayName = displayName.trim().ifBlank { "VELOX" }
+        activeFriendIds = friendIds
+        pendingAfterAuthAction = ""
         pendingRoomCode = ""
-        pendingDisplayName = displayName.trim().ifBlank { "Host" }
-        pendingAccessKey = accessKey.trim()
-        pendingHostOnly = hostOnlyControl
         connectInternal(norm)
+    }
+
+    fun createRoom(
+        serverUrl: String,
+        displayName: String,
+        accessKey: String = "",
+        myVeloxId: String = activeVeloxId,
+        friendIds: List<String> = activeFriendIds,
+        hostOnlyControl: Boolean = true
+    ) {
+        val norm = normalizeServerUrl(serverUrl)
+        if (norm.isBlank()) {
+            _state.value = _state.value.copy(errorMessage = "Server URL required")
+            return
+        }
+        activeAccessKey = accessKey.trim()
+        if (myVeloxId.isNotBlank()) activeVeloxId = myVeloxId.trim().uppercase()
+        activeDisplayName = displayName.trim().ifBlank { "Host" }
+        activeFriendIds = friendIds
+        pendingHostOnly = hostOnlyControl
+
+        if (_state.value.isOnline && activeServerUrl == norm && webSocket != null) {
+            sendCreateRoomFrame()
+        } else {
+            pendingAfterAuthAction = "CREATE"
+            pendingRoomCode = ""
+            connectInternal(norm)
+        }
     }
 
     fun joinRoom(
         serverUrl: String,
         roomCode: String,
         displayName: String,
-        accessKey: String = ""
+        accessKey: String = "",
+        myVeloxId: String = activeVeloxId,
+        friendIds: List<String> = activeFriendIds
     ) {
         val norm = normalizeServerUrl(serverUrl)
         val cleanCode = roomCode.filter { it.isDigit() }.take(6)
@@ -201,11 +254,66 @@ class TogetherSyncClient(
             _state.value = _state.value.copy(errorMessage = "Enter a 6-digit room code")
             return
         }
-        pendingModeCreate = false
+        activeAccessKey = accessKey.trim()
+        if (myVeloxId.isNotBlank()) activeVeloxId = myVeloxId.trim().uppercase()
+        activeDisplayName = displayName.trim().ifBlank { "Guest" }
+        activeFriendIds = friendIds
         pendingRoomCode = cleanCode
-        pendingDisplayName = displayName.trim().ifBlank { "Guest" }
-        pendingAccessKey = accessKey.trim()
-        connectInternal(norm)
+
+        if (_state.value.isOnline && activeServerUrl == norm && webSocket != null) {
+            sendJoinRoomFrame(cleanCode)
+        } else {
+            pendingAfterAuthAction = "JOIN"
+            connectInternal(norm)
+        }
+    }
+
+    fun updateWatchedFriends(friendIds: List<String>) {
+        activeFriendIds = friendIds
+        if (!_state.value.isOnline) return
+        sendJson(buildJsonObject {
+            put("type", "SET_FRIENDS")
+            putJsonArray("friendIds") {
+                friendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+            }
+        }.toString())
+    }
+
+    fun updateNowPlayingPresence(trackTitle: String, trackArtist: String, isPlaying: Boolean) {
+        if (!_state.value.isOnline) return
+        sendJson(buildJsonObject {
+            put("type", "UPDATE_PRESENCE")
+            put("trackTitle", trackTitle.take(120))
+            put("trackArtist", trackArtist.take(80))
+            put("isPlaying", isPlaying)
+        }.toString())
+    }
+
+    fun inviteFriend(targetVeloxId: String, trackTitle: String, hostOnlyControl: Boolean = true) {
+        if (!_state.value.isOnline) {
+            _state.value = _state.value.copy(errorMessage = "Connect to your private server first")
+            return
+        }
+        sendJson(buildJsonObject {
+            put("type", "INVITE_FRIEND")
+            put("targetVeloxId", targetVeloxId.trim().uppercase())
+            put("trackTitle", trackTitle.take(120))
+            put("hostOnlyControl", hostOnlyControl)
+        }.toString())
+    }
+
+    fun acceptPendingInvite() {
+        val inv = _state.value.pendingInvite ?: return
+        _state.value = _state.value.copy(pendingInvite = null)
+        if (_state.value.isOnline && webSocket != null) {
+            sendJoinRoomFrame(inv.roomCode)
+        } else if (activeServerUrl.isNotBlank()) {
+            joinRoom(activeServerUrl, inv.roomCode, activeDisplayName, activeAccessKey, activeVeloxId, activeFriendIds)
+        }
+    }
+
+    fun dismissPendingInvite() {
+        _state.value = _state.value.copy(pendingInvite = null)
     }
 
     fun setControlMode(hostOnlyControl: Boolean) {
@@ -249,18 +357,54 @@ class TogetherSyncClient(
     }
 
     fun leaveRoom() {
+        if (_state.value.isInRoom) {
+            sendJson("""{"type":"LEAVE_ROOM"}""")
+            pendingRoomCode = ""
+            _state.value = _state.value.copy(
+                connectionState = TogetherConnectionState.ONLINE,
+                roomCode = "",
+                hostId = "",
+                members = emptyList()
+            )
+        } else {
+            disconnectAll()
+        }
+    }
+
+    fun disconnectAll() {
         manualDisconnect = true
         reconnectJob?.cancel()
         pingJob?.cancel()
         try {
-            sendJson("""{"type":"LEAVE_ROOM"}""")
-            webSocket?.close(1000, "User left room")
+            webSocket?.close(1000, "User disconnected")
         } catch (t: Throwable) {
             VeloxLog.warn("Together", "Close warning", "WS_CLOSE", t)
         }
         webSocket = null
         bestRttMs = Long.MAX_VALUE
+        pendingRoomCode = ""
+        pendingAfterAuthAction = ""
         _state.value = TogetherUiState(serverUrl = activeServerUrl)
+    }
+
+    private fun sendCreateRoomFrame() {
+        sendJson(buildJsonObject {
+            put("type", "CREATE_ROOM")
+            put("displayName", activeDisplayName)
+            put("accessKey", activeAccessKey)
+            put("veloxId", activeVeloxId)
+            put("hostOnlyControl", pendingHostOnly)
+        }.toString())
+    }
+
+    private fun sendJoinRoomFrame(code: String) {
+        sendJson(buildJsonObject {
+            put("type", "JOIN_ROOM")
+            put("roomCode", code)
+            put("displayName", activeDisplayName)
+            put("accessKey", activeAccessKey)
+            put("veloxId", activeVeloxId)
+        }.toString())
     }
 
     private fun connectInternal(url: String) {
@@ -270,7 +414,7 @@ class TogetherSyncClient(
         try {
             webSocket?.cancel()
         } catch (_: Throwable) {
-            // Best-effort cleanup before opening fresh socket
+            // Cleanup old socket
         }
 
         activeServerUrl = url
@@ -295,25 +439,18 @@ class TogetherSyncClient(
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 reconnectAttempts = 0
-                VeloxLog.info("Together", "Connected to $url", "WS_OPEN")
-                startClockSyncPings()
-
-                val joinFrame = if (pendingModeCreate && pendingRoomCode.isBlank()) {
-                    buildJsonObject {
-                        put("type", "CREATE_ROOM")
-                        put("displayName", pendingDisplayName)
-                        put("accessKey", pendingAccessKey)
-                        put("hostOnlyControl", pendingHostOnly)
-                    }.toString()
-                } else {
-                    buildJsonObject {
-                        put("type", "JOIN_ROOM")
-                        put("roomCode", pendingRoomCode)
-                        put("displayName", pendingDisplayName)
-                        put("accessKey", pendingAccessKey)
-                    }.toString()
-                }
-                webSocket.send(joinFrame)
+                VeloxLog.info("Together", "Connected to private server", "WS_OPEN")
+                // Authenticate immediately within the 5s fail-closed server deadline
+                val authFrame = buildJsonObject {
+                    put("type", "AUTH")
+                    put("accessKey", activeAccessKey)
+                    put("veloxId", activeVeloxId)
+                    put("displayName", activeDisplayName)
+                    putJsonArray("friendIds") {
+                        activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                    }
+                }.toString()
+                webSocket.send(authFrame)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -330,6 +467,15 @@ class TogetherSyncClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 pingJob?.cancel()
+                if (code == 1008) {
+                    // Explicit auth rejection — do NOT spam reconnect and trigger IP ban!
+                    manualDisconnect = true
+                    _state.value = _state.value.copy(
+                        connectionState = TogetherConnectionState.DISCONNECTED,
+                        errorMessage = reason.ifBlank { "Unauthorized (check ACCESS_KEY)" }
+                    )
+                    return
+                }
                 if (!manualDisconnect) {
                     scheduleReconnect(reason.ifBlank { "Disconnected ($code)" })
                 }
@@ -340,7 +486,6 @@ class TogetherSyncClient(
     private fun startClockSyncPings() {
         pingJob?.cancel()
         pingJob = scope.launch {
-            // Burst 4 fast pings at startup for sub-30ms clock calibration, then every 12s
             repeat(4) {
                 if (!isActive) return@launch
                 sendPing()
@@ -361,16 +506,18 @@ class TogetherSyncClient(
     }
 
     private fun scheduleReconnect(reason: String) {
-        val codeToRejoin = _state.value.roomCode.ifBlank { pendingRoomCode }
-        if (codeToRejoin.isBlank() || reconnectAttempts >= 5) {
+        if (activeServerUrl.isBlank() || reconnectAttempts >= 5) {
             _state.value = _state.value.copy(
                 connectionState = TogetherConnectionState.DISCONNECTED,
                 errorMessage = reason
             )
             return
         }
-        pendingModeCreate = false
-        pendingRoomCode = codeToRejoin
+        val existingRoom = _state.value.roomCode.ifBlank { pendingRoomCode }
+        if (existingRoom.isNotBlank()) {
+            pendingAfterAuthAction = "JOIN"
+            pendingRoomCode = existingRoom
+        }
         reconnectAttempts++
         val waitMs = (1000L * reconnectAttempts).coerceAtMost(5000L)
         _state.value = _state.value.copy(
@@ -389,7 +536,27 @@ class TogetherSyncClient(
     private fun handleIncomingMessage(text: String) {
         try {
             val root = json.parseToJsonElement(text).jsonObject
-            when (val type = root["type"]?.jsonPrimitive?.contentOrNull.orEmpty()) {
+            when (root["type"]?.jsonPrimitive?.contentOrNull.orEmpty()) {
+                "AUTH_OK" -> {
+                    val myId = root["clientId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    _state.value = _state.value.copy(
+                        connectionState = TogetherConnectionState.ONLINE,
+                        myClientId = myId,
+                        errorMessage = ""
+                    )
+                    startClockSyncPings()
+                    when (pendingAfterAuthAction) {
+                        "CREATE" -> {
+                            pendingAfterAuthAction = ""
+                            sendCreateRoomFrame()
+                        }
+                        "JOIN" -> {
+                            val code = pendingRoomCode
+                            pendingAfterAuthAction = ""
+                            if (code.length == 6) sendJoinRoomFrame(code)
+                        }
+                    }
+                }
                 "PONG" -> {
                     val t0 = root["t0"]?.jsonPrimitive?.longOrNull ?: return
                     val serverTime = root["serverTimeMs"]?.jsonPrimitive?.longOrNull ?: return
@@ -401,6 +568,35 @@ class TogetherSyncClient(
                     } else {
                         _state.value = _state.value.copy(rttMs = rtt)
                     }
+                }
+                "FRIENDS_SNAPSHOT" -> {
+                    val arr = root["friends"] as? JsonArray ?: return
+                    val map = mutableMapOf<String, FriendPresence>()
+                    for (el in arr) {
+                        parseFriendPresence(el as? JsonObject)?.let { map[it.veloxId] = it }
+                    }
+                    _state.value = _state.value.copy(friendPresence = map)
+                }
+                "FRIEND_PRESENCE" -> {
+                    val fp = parseFriendPresence(root["friend"] as? JsonObject) ?: return
+                    val next = _state.value.friendPresence.toMutableMap()
+                    next[fp.veloxId] = fp
+                    _state.value = _state.value.copy(friendPresence = next)
+                }
+                "ROOM_INVITE" -> {
+                    val inv = PendingInvite(
+                        fromName = root["fromName"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Friend" },
+                        fromVeloxId = root["fromVeloxId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        roomCode = root["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        trackTitle = root["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    )
+                    if (inv.roomCode.length == 6) {
+                        _state.value = _state.value.copy(pendingInvite = inv)
+                    }
+                }
+                "INVITE_SENT" -> {
+                    val toName = root["toName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    onInfoBanner?.invoke("Invite sent -> $toName")
                 }
                 "ROOM_JOINED" -> {
                     val code = root["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -416,9 +612,9 @@ class TogetherSyncClient(
                         hostId = hostId,
                         hostOnlyControl = hostOnly,
                         members = members,
+                        pendingInvite = null,
                         errorMessage = ""
                     )
-                    VeloxLog.info("Together", "Joined room $code (${members.size} listener(s))", "ROOM_OK")
                     (root["state"] as? JsonObject)?.let { stateObj ->
                         parseRemoteState(stateObj)?.let { remote ->
                             onRemoteStateReceived?.invoke(remote, _state.value.clockOffsetMs)
@@ -459,12 +655,28 @@ class TogetherSyncClient(
         }
     }
 
+    private fun parseFriendPresence(o: JsonObject?): FriendPresence? {
+        if (o == null) return null
+        val vid = o["veloxId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (vid.isBlank()) return null
+        return FriendPresence(
+            veloxId = vid,
+            name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            online = o["online"]?.jsonPrimitive?.booleanOrNull ?: false,
+            roomCode = o["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            trackTitle = o["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            trackArtist = o["trackArtist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            isPlaying = o["isPlaying"]?.jsonPrimitive?.booleanOrNull ?: false
+        )
+    }
+
     private fun parseMembers(arr: JsonArray?): List<TogetherMember> {
         if (arr == null) return emptyList()
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             TogetherMember(
                 id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                veloxId = o["veloxId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Listener" },
                 isHost = o["isHost"]?.jsonPrimitive?.booleanOrNull ?: false
             )

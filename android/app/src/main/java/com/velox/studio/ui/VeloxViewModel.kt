@@ -150,6 +150,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         togetherClient.onReactionReceived = { label ->
             showBanner(label)
         }
+        togetherClient.onInfoBanner = { msg ->
+            showBanner(msg)
+        }
     }
 
     fun markSplashFinished() {
@@ -400,6 +403,19 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         libraryStore.updateSettings { it.copy(crossfadeSeconds = clamped) }
     }
 
+    fun connectTogetherOnline(serverUrl: String, accessKey: String, displayName: String) {
+        libraryStore.updateSettings {
+            it.copy(
+                togetherServerUrl = serverUrl.trim(),
+                togetherAccessKey = accessKey.trim(),
+                togetherDisplayName = displayName.trim().ifBlank { "VELOX" }
+            )
+        }
+        val myId = libraryStore.settings.value.myVeloxId
+        val friendIds = libraryStore.friends.value.map { it.veloxId }
+        togetherClient.connectOnline(serverUrl, accessKey, myId, displayName, friendIds)
+    }
+
     fun createTogetherRoom(serverUrl: String, accessKey: String, displayName: String, hostOnlyControl: Boolean) {
         libraryStore.updateSettings {
             it.copy(
@@ -408,8 +424,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 togetherDisplayName = displayName.trim().ifBlank { "Host" }
             )
         }
-        togetherClient.createRoom(serverUrl, displayName, accessKey, hostOnlyControl)
-        // Push currently playing song once room joins
+        val myId = libraryStore.settings.value.myVeloxId
+        val friendIds = libraryStore.friends.value.map { it.veloxId }
+        togetherClient.createRoom(serverUrl, displayName, accessKey, myId, friendIds, hostOnlyControl)
         viewModelScope.launch {
             delay(800L)
             playerController.broadcastTogetherStateIfAllowed(isHeartbeat = false)
@@ -424,11 +441,42 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 togetherDisplayName = displayName.trim().ifBlank { "Guest" }
             )
         }
-        togetherClient.joinRoom(serverUrl, roomCode, displayName, accessKey)
+        val myId = libraryStore.settings.value.myVeloxId
+        val friendIds = libraryStore.friends.value.map { it.veloxId }
+        togetherClient.joinRoom(serverUrl, roomCode, displayName, accessKey, myId, friendIds)
+    }
+
+    fun addVeloxFriend(rawCode: String, nickname: String) {
+        val res = libraryStore.addFriend(rawCode, nickname)
+        res.onSuccess { friend ->
+            togetherClient.updateWatchedFriends(libraryStore.friends.value.map { it.veloxId })
+            showBanner("+ ${friend.nickname} (${friend.veloxId})")
+        }.onFailure { err ->
+            showBanner(err.message ?: "Invalid friend code")
+        }
+    }
+
+    fun removeVeloxFriend(veloxId: String) {
+        libraryStore.removeFriend(veloxId)
+        togetherClient.updateWatchedFriends(libraryStore.friends.value.map { it.veloxId })
+    }
+
+    fun inviteFriendToListen(targetVeloxId: String) {
+        val cur = playerController.state.value.currentTrack
+        val title = cur?.let { com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(it.title, it.artist).first }.orEmpty()
+        togetherClient.inviteFriend(targetVeloxId, title, hostOnlyControl = true)
+        viewModelScope.launch {
+            delay(650L)
+            playerController.broadcastTogetherStateIfAllowed(isHeartbeat = false)
+        }
     }
 
     fun leaveTogetherRoom() {
         togetherClient.leaveRoom()
+    }
+
+    fun disconnectTogetherServer() {
+        togetherClient.disconnectAll()
     }
 
     /**

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.SecureRandom
 import java.util.UUID
 
 /**
@@ -50,6 +51,9 @@ class LibraryStore(private val baseDir: File) {
     private val _recentlyPlayed = MutableStateFlow<List<LibraryTrack>>(emptyList())
     val recentlyPlayed: StateFlow<List<LibraryTrack>> = _recentlyPlayed.asStateFlow()
 
+    private val _friends = MutableStateFlow<List<VeloxFriend>>(emptyList())
+    val friends: StateFlow<List<VeloxFriend>> = _friends.asStateFlow()
+
     private val _stats = MutableStateFlow(ListeningStats())
     val stats: StateFlow<ListeningStats> = _stats.asStateFlow()
 
@@ -83,6 +87,7 @@ class LibraryStore(private val baseDir: File) {
             _playlists.value = snap.playlists
             _recentSearches.value = snap.recentSearches.take(12)
             _recentlyPlayed.value = snap.recentlyPlayed.take(20)
+            _friends.value = snap.friends
             _stats.value = snap.stats
             if (missingCount > 0) {
                 VeloxLog.warn(
@@ -98,6 +103,28 @@ class LibraryStore(private val baseDir: File) {
         }
         if (loadedSettings != null) {
             _settings.value = loadedSettings
+        }
+        // Guarantee every device has a permanent, cryptographically random VLX-XXXXXX friend ID
+        if (_settings.value.myVeloxId.isBlank()) {
+            val generated = generateVeloxId()
+            updateSettings { it.copy(myVeloxId = generated) }
+        }
+    }
+
+    companion object {
+        private val VELOX_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        private val VELOX_ID_REGEX = Regex("""^VLX-[A-Z0-9]{4,8}$""")
+
+        fun generateVeloxId(): String {
+            val rng = SecureRandom()
+            val suffix = (1..6).map { VELOX_ID_ALPHABET[rng.nextInt(VELOX_ID_ALPHABET.length)] }.joinToString("")
+            return "VLX-$suffix"
+        }
+
+        fun normalizeVeloxId(raw: String): String {
+            val upper = raw.trim().uppercase().replace(" ", "")
+            val withPrefix = if (upper.startsWith("VLX-")) upper else "VLX-$upper"
+            return if (VELOX_ID_REGEX.matches(withPrefix)) withPrefix else ""
         }
     }
 
@@ -134,6 +161,7 @@ class LibraryStore(private val baseDir: File) {
             playlists = _playlists.value,
             recentSearches = _recentSearches.value.take(12),
             recentlyPlayed = _recentlyPlayed.value.take(20),
+            friends = _friends.value,
             stats = _stats.value
         )
         try {
@@ -439,6 +467,29 @@ class LibraryStore(private val baseDir: File) {
             VeloxLog.error("LibraryStore", "Backup import failed (current library untouched)", "BACKUP_ERR", t)
             Result.failure(t)
         }
+    }
+
+    @Synchronized
+    fun addFriend(rawVeloxId: String, nickname: String): Result<VeloxFriend> {
+        val cleanId = normalizeVeloxId(rawVeloxId)
+        if (cleanId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid friend code (e.g. VLX-7K9M2Q)"))
+        }
+        if (cleanId.equals(_settings.value.myVeloxId, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Cannot add your own code"))
+        }
+        val cleanNick = nickname.trim().take(24).ifBlank { cleanId }
+        val existing = _friends.value.filterNot { it.veloxId.equals(cleanId, ignoreCase = true) }
+        val added = VeloxFriend(veloxId = cleanId, nickname = cleanNick)
+        _friends.value = listOf(added) + existing
+        saveLibrary()
+        return Result.success(added)
+    }
+
+    @Synchronized
+    fun removeFriend(veloxId: String) {
+        _friends.value = _friends.value.filterNot { it.veloxId.equals(veloxId, ignoreCase = true) }
+        saveLibrary()
     }
 
     fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {
