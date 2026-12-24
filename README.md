@@ -37,6 +37,27 @@
 
 ## Visual Showcase
 
+### VELOX Android (Music Studio & Downloader)
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="android/assets/screenshot_android_discover.png" alt="VELOX Android — Discover & Mood Radio" width="240" /><br/>
+      <sub><strong>Discover &amp; Personalized Radio</strong></sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="android/assets/screenshot_android_library.png" alt="VELOX Android — Offline Music Library" width="240" /><br/>
+      <sub><strong>Offline Library &amp; Wrapped</strong></sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="android/assets/screenshot_android_player.png" alt="VELOX Android — Full-Screen Player & Lyrics" width="240" /><br/>
+      <sub><strong>Full-Screen Player &amp; Synced Lyrics</strong></sub>
+    </td>
+  </tr>
+</table>
+
+### VELOX Desktop (Windows x64 DirectX 11 Studio)
+
 <p align="center">
   <img src="media-engine/assets/screenshot_studio_obsidian.png" alt="VELOX Studio Desktop — Obsidian Theme" width="92%" />
 </p>
