@@ -7,6 +7,7 @@ import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.PlayerController
+import com.velox.studio.player.TogetherSyncClient
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -22,6 +23,8 @@ class VeloxApp : Application() {
     lateinit var lyricsEngine: LyricsEngine
         private set
     lateinit var downloadEngine: MediaDownloadEngine
+        private set
+    lateinit var togetherClient: TogetherSyncClient
         private set
     lateinit var playerController: PlayerController
         private set
@@ -40,7 +43,8 @@ class VeloxApp : Application() {
         lyricsEngine = LyricsEngine(httpClient, File(filesDir, "lyrics"))
         downloadEngine = MediaDownloadEngine(this, youtubeEngine, libraryStore)
         downloadEngine.sweepStalePartFiles()
-        playerController = PlayerController(this, youtubeEngine, libraryStore)
+        togetherClient = TogetherSyncClient(httpClient)
+        playerController = PlayerController(this, youtubeEngine, libraryStore, togetherClient)
         playerController.connect()
     }
 }

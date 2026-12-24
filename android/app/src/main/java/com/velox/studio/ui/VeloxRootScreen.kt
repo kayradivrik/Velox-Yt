@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -121,6 +122,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val splashFinished by viewModel.splashFinished.collectAsState()
     val lyrics by viewModel.lyrics.collectAsState()
     val isLoadingLyrics by viewModel.isLoadingLyrics.collectAsState()
+    val together by viewModel.togetherClient.state.collectAsState()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -129,6 +131,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var queueSheetInitialTab by remember { mutableIntStateOf(1) }
     var showEqSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
+    var showTogetherSheet by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
 
     LaunchedEffect(playback.currentTrack?.videoId) {
@@ -245,7 +248,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         viewModel = viewModel,
                         strings = strings,
                         onOpenSearch = { selectedTab = 1 },
-                        onOpenLibrary = { selectedTab = 2 }
+                        onOpenLibrary = { selectedTab = 2 },
+                        onOpenTogether = { showTogetherSheet = true }
                     )
                     1 -> SearchScreen(viewModel = viewModel, strings = strings)
                     2 -> LibraryScreen(
@@ -285,6 +289,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     isLiked = likedIds.contains(curTrack.videoId),
                     isOfflineReady = isOfflineReady,
                     autoplayEnabled = settings.autoplayRadioEnabled,
+                    togetherActive = together.isInRoom,
+                    togetherCount = together.members.size,
                     strings = strings,
                     onClose = { showNowPlaying = false },
                     onTogglePlay = { viewModel.playerController.togglePlayPause() },
@@ -303,6 +309,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         showQueueSheet = true
                     },
                     onOpenEqualizer = { showEqSheet = true },
+                    onOpenTogether = { showTogetherSheet = true },
                     onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
                     onToggleLike = { viewModel.toggleLikeWithSmartSync(curTrack) },
@@ -356,6 +363,18 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     strings = strings,
                     onDismiss = { showStatsSheet = false }
                 )
+            }
+        }
+
+        // VELOX Together (Birlikte Dinle) Real-Time Sync Sheet
+        if (showTogetherSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showTogetherSheet = false },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                TogetherSheet(viewModel = viewModel, strings = strings)
             }
         }
 
@@ -505,9 +524,12 @@ private fun MiniPlayerBar(
                     .background(pal.bgInput)
             )
             Spacer(Modifier.width(12.dp))
+            val (miniTitle, miniArtist) = remember(track.title, track.artist) {
+                LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = miniTitle,
                     color = pal.textPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -515,7 +537,7 @@ private fun MiniPlayerBar(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = LyricsEngine.cleanArtistName(track.artist),
+                    text = miniArtist,
                     color = pal.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -565,6 +587,8 @@ private fun NowPlayingSheet(
     isLiked: Boolean,
     isOfflineReady: Boolean,
     autoplayEnabled: Boolean,
+    togetherActive: Boolean,
+    togetherCount: Int,
     strings: UiStrings,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -577,6 +601,7 @@ private fun NowPlayingSheet(
     onOpenQueue: () -> Unit,
     onOpenSimilar: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenTogether: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
@@ -592,7 +617,9 @@ private fun NowPlayingSheet(
 
     val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
         ?.let { File(it) } ?: track.thumbnailUrl
-    val cleanArtist = remember(track.artist) { LyricsEngine.cleanArtistName(track.artist) }
+    val (cleanTitle, cleanArtist) = remember(track.title, track.artist) {
+        LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+    }
     val pillBg = Color.White.copy(alpha = 0.11f)
     val activePillBg = Color.White.copy(alpha = 0.22f)
 
@@ -747,10 +774,10 @@ private fun NowPlayingSheet(
 
             Spacer(Modifier.height(18.dp))
 
-            // 3. Bold Editorial Title + Clean Artist (stripped " - Topic")
+            // 3. Bold Editorial Title + Clean Artist (stripped VEVO / - Topic / duplicate prefix)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = track.title,
+                    text = cleanTitle,
                     color = Color.White,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -803,6 +830,16 @@ private fun NowPlayingSheet(
                         bg = if (isOfflineReady) activePillBg else pillBg,
                         iconTint = if (isOfflineReady) Color(0xFF4ADE80) else Color.White,
                         onClick = { if (!isOfflineReady) onDownloadOffline() }
+                    )
+                }
+                item {
+                    TranslucentActionPill(
+                        icon = Icons.Rounded.Group,
+                        label = if (togetherActive) "${strings.togetherPillShort} ($togetherCount)" else strings.togetherPillShort,
+                        active = togetherActive,
+                        bg = if (togetherActive) Color(0x4422C55E) else pillBg,
+                        iconTint = if (togetherActive) Color(0xFF4ADE80) else Color.White,
+                        onClick = onOpenTogether
                     )
                 }
                 item {

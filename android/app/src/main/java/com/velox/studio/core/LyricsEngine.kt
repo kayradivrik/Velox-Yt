@@ -57,29 +57,60 @@ class LyricsEngine(
             RegexOption.IGNORE_CASE
         )
 
+        private val CAMEL_SPLIT = Regex("""([a-z])([A-Z])""")
+        private val TRAILING_NOISE_SUFFIX = Regex(
+            """\s*(?:VEVO|Official\s*Channel|Official\s*Music|Official|Music\s*Channel|\s*-\s*Topic)$""",
+            RegexOption.IGNORE_CASE
+        )
+
         fun cleanArtistName(raw: String): String {
-            return raw
-                .replace(" - Topic", "", ignoreCase = true)
-                .replace("VEVO", "", ignoreCase = true)
-                .replace("Official", "", ignoreCase = true)
-                .trim()
+            var s = raw.trim()
+            val hadVevo = s.endsWith("VEVO", ignoreCase = true)
+            s = s.replace(" - Topic", "", ignoreCase = true)
+            s = TRAILING_NOISE_SUFFIX.replace(s, "").trim()
+            // Split CamelCase VEVO/channel handles like "AmyWinehouse" -> "Amy Winehouse"
+            if (!s.contains(" ") && (hadVevo || s.count { it.isUpperCase() } >= 2)) {
+                s = CAMEL_SPLIT.replace(s, "$1 $2")
+            }
+            return s.replace(Regex("""\s+"""), " ").trim().ifBlank { raw.trim() }
+        }
+
+        /**
+         * Returns clean Spotify-style (DisplayTitle, DisplayArtist) pair:
+         * - Strips VEVO / - Topic / Official suffixes and splits CamelCase artist handles.
+         * - Removes redundant "Artist - " prefix and "(Official Music Video)" noise from title.
+         */
+        fun cleanDisplayMetadata(rawTitle: String, rawArtist: String): Pair<String, String> {
+            val cleanedChannel = cleanArtistName(rawArtist)
+            var title = NOISE_PARENS.replace(rawTitle, " ").replace(Regex("""\s+"""), " ").trim()
+            var artist = cleanedChannel
+
+            // Handle "Artist - Track Name" format cleanly
+            val dashIdx = title.indexOf(" - ")
+            if (dashIdx in 2..42) {
+                val left = title.substring(0, dashIdx).trim()
+                val right = title.substring(dashIdx + 3).trim()
+                if (right.length >= 2) {
+                    val sameArtist = left.equals(cleanedChannel, ignoreCase = true) ||
+                        left.replace(" ", "").equals(cleanedChannel.replace(" ", ""), ignoreCase = true)
+                    if (sameArtist) {
+                        title = right
+                        artist = left // preserve proper spacing/casing from title (e.g. "Amy Winehouse")
+                    } else if (cleanedChannel.isBlank() ||
+                        cleanedChannel.equals("YouTube", ignoreCase = true) ||
+                        !cleanedChannel.contains(" ")
+                    ) {
+                        // Reuploader handle like "TheEchelonProject" with "Gotye - Somebody That..."
+                        title = right
+                        artist = left
+                    }
+                }
+            }
+            return title.ifBlank { rawTitle.trim() } to artist.ifBlank { "YouTube" }
         }
 
         fun cleanTrackTitle(raw: String, artist: String): String {
-            var s = NOISE_PARENS.replace(raw, " ")
-            // If title is formatted as "Artist - Song Name", strip leading artist prefix
-            val cleanArt = cleanArtistName(artist)
-            if (cleanArt.length >= 2) {
-                val prefix = "$cleanArt - "
-                if (s.startsWith(prefix, ignoreCase = true)) {
-                    s = s.substring(prefix.length)
-                }
-            }
-            if (s.contains(" - ")) {
-                val afterDash = s.substringAfter(" - ").trim()
-                if (afterDash.length >= 2) s = afterDash
-            }
-            return s.replace(Regex("""\s+"""), " ").trim()
+            return cleanDisplayMetadata(raw, artist).first
         }
 
         fun parseSyncedLrc(lrc: String): List<LyricLine> {

@@ -224,7 +224,7 @@ fun SearchScreen(
                 // Search Results + 1-Tap Play All & Download All
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 20.dp)
+                    contentPadding = PaddingValues(bottom = 96.dp)
                 ) {
                     item {
                         Row(
@@ -285,7 +285,7 @@ fun SearchScreen(
                 // Idle Search Screen: Recent Searches + 2-Column Editorial Genre Cards
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     if (recentSearches.isNotEmpty()) {

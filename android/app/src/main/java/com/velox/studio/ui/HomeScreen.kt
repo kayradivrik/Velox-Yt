@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.SearchItem
 import java.io.File
@@ -64,10 +66,12 @@ fun HomeScreen(
     viewModel: VeloxViewModel,
     strings: UiStrings,
     onOpenSearch: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    onOpenTogether: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val settings by viewModel.libraryStore.settings.collectAsState()
+    val together by viewModel.togetherClient.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val recentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
     val selectedMoodId by viewModel.selectedMoodId.collectAsState()
@@ -86,7 +90,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(pal.bgCanvas),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 96.dp)
     ) {
         // 1. Minimalist Studio Header
         item {
@@ -115,6 +119,31 @@ fun HomeScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (together.isInRoom) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x2222C55E))
+                                .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                                .clickable { onOpenTogether() }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "${together.members.size}",
+                                color = Color(0xFF4ADE80),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onOpenTogether) {
+                            Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(21.dp))
+                        }
+                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Rounded.Search, contentDescription = strings.navSearch, tint = pal.textPrimary)
                     }
@@ -369,6 +398,9 @@ private fun HeroSpotlightCard(
     onAddQueue: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
+        LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -431,7 +463,7 @@ private fun HeroSpotlightCard(
 
             Column {
                 Text(
-                    text = item.title,
+                    text = cleanTitle,
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -441,7 +473,7 @@ private fun HeroSpotlightCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = item.artist,
+                    text = cleanArtist,
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -512,6 +544,9 @@ private fun EditorialRecentCard(
     onClick: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val (cleanTitle, cleanArtist) = remember(track.title, track.artist) {
+        LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+    }
     Column(
         modifier = Modifier
             .width(114.dp)
@@ -521,7 +556,7 @@ private fun EditorialRecentCard(
             ?.let { File(it) } ?: track.thumbnailUrl
         AsyncImage(
             model = coverModel,
-            contentDescription = track.title,
+            contentDescription = cleanTitle,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(114.dp)
@@ -530,7 +565,7 @@ private fun EditorialRecentCard(
         )
         Spacer(Modifier.height(7.dp))
         Text(
-            text = track.title,
+            text = cleanTitle,
             color = pal.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -538,7 +573,7 @@ private fun EditorialRecentCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = track.artist,
+            text = cleanArtist,
             color = pal.textMuted,
             fontSize = 11.sp,
             maxLines = 1,
@@ -560,6 +595,9 @@ fun EditorialTrackRow(
     onInspect: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
+        LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -570,7 +608,7 @@ fun EditorialTrackRow(
         Box {
             AsyncImage(
                 model = item.thumbnailUrl,
-                contentDescription = item.title,
+                contentDescription = cleanTitle,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(54.dp)
@@ -595,7 +633,7 @@ fun EditorialTrackRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = item.title,
+                text = cleanTitle,
                 color = pal.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
@@ -604,7 +642,7 @@ fun EditorialTrackRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (item.viewCountText.isNotBlank()) "${item.artist} · ${item.viewCountText}" else item.artist,
+                text = if (item.viewCountText.isNotBlank()) "$cleanArtist · ${item.viewCountText}" else cleanArtist,
                 color = pal.textSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,

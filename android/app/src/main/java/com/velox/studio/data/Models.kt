@@ -32,7 +32,9 @@ data class AppSettings(
     val eqEnabled: Boolean = false,
     val eqPreset: EqPresetId = EqPresetId.FLAT,
     val eqBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0), // 5-band millibels (-1500..1500)
-    val bassBoostStrength: Int = 0 // 0..1000
+    val bassBoostStrength: Int = 0, // 0..1000
+    val togetherServerUrl: String = "",
+    val togetherDisplayName: String = "VELOX"
 )
 
 @Serializable

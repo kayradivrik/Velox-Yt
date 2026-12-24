@@ -1,0 +1,36 @@
+# VELOX Together — Ultra-Light WebSocket Sync Relay (`v3.0.0`)
+
+Ultra-hafif, sıfır disk kullanan (<15 MB RAM) gerçek zamanlı şarkı senkronizasyon sunucusu.
+**Hiçbir ses/video dosyası barındırmaz ve YouTube'a tek bir istek bile atmaz** — yalnızca odadaki cihazlar arasında ~150 byte'lık oynatma koordinasyon sinyali (`videoId`, `positionMs`, `serverTimeMs`) iletir.
+
+## 2 Dakikada Linux Sunucuna Kurulum
+
+### Seçenek 1 — Docker Compose (En Kolay)
+```bash
+git clone https://github.com/kayradivrik/Velox-Yt.git
+cd Velox-Yt/sync-server
+docker compose up -d --build
+```
+
+### Seçenek 2 — Doğrudan Node.js + systemd
+```bash
+cd Velox-Yt/sync-server
+npm install --omit=dev
+PORT=8765 node server.js
+```
+
+### Sağlık Kontrolü
+```bash
+curl http://SUNUCU_IP:8765/health
+# {"status":"ok","service":"velox-together-relay","version":"3.0.0",...}
+```
+
+### Güvenlik Duvarı (UFW)
+```bash
+sudo ufw allow 8765/tcp
+```
+
+### VELOX Android Uygulamasına Bağlanma
+1. VELOX Android'de üstteki **Birlikte Dinle** (kişi simgesi) düğmesine bas.
+2. Sunucu adresi kutusuna `ws://SUNUCU_IP:8765` (veya Nginx/Caddy HTTPS arkasındaysa `wss://sync.domainin.com`) yaz.
+3. **Oda Kur** → 6 haneli kodu paylaş → partnerin **Odaya Katıl** ile bağlansın!

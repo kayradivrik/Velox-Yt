@@ -29,12 +29,16 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.LibraryTrack
 import java.io.File
@@ -408,14 +413,13 @@ private fun TrackCollectionView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp)
     ) {
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -452,52 +456,57 @@ private fun TrackCollectionView(
 
         items(tracks, key = { it.id }) { track ->
             val liked = likedIds.contains(track.videoId)
+            val (cleanTitle, cleanArtist) = remember(track.title, track.artist) {
+                LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+            }
+            var menuExpanded by remember(track.id) { mutableStateOf(false) }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
                     .clickable { onPlay(track) }
-                    .padding(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
                     ?.let { File(it) } ?: track.thumbnailUrl
                 AsyncImage(
                     model = coverModel,
-                    contentDescription = track.title,
+                    contentDescription = cleanTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(52.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(pal.bgInput)
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = track.title,
+                        text = cleanTitle,
                         color = if (track.isMissing) pal.textMuted else pal.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val brText = if (track.bitrateKbps > 0) " · ${track.bitrateKbps}k" else ""
-                    val statusTag = when {
+                    Spacer(Modifier.height(2.dp))
+                    val sizeText = formatBytes(track.fileSizeBytes)
+                    val metaTail = when {
                         track.isMissing -> " · ${strings.badgeMissing}"
                         track.isUntagged -> " · ${strings.badgeUntagged}"
+                        track.isVideo -> " · ${track.qualityLabel} · $sizeText"
+                        sizeText != "—" -> " · $sizeText"
                         else -> ""
                     }
                     Text(
-                        text = "${track.artist} · ${track.qualityLabel}$brText · ${formatBytes(track.fileSizeBytes)}$statusTag",
+                        text = "$cleanArtist$metaTail",
                         color = if (track.isMissing) pal.danger else pal.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { onToggleLike(track) }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { onToggleLike(track) }, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = null,
@@ -505,13 +514,39 @@ private fun TrackCollectionView(
                         modifier = Modifier.size(19.dp)
                     )
                 }
-                IconButton(onClick = { onAddToPlaylist(track) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.PlaylistAdd, null, tint = pal.textMuted, modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = { onDelete(track) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
+                Box {
+                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.MoreVert, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = pal.bgSurfaceElevated
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(strings.addToPlaylist, color = pal.textPrimary, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = pal.textSecondary, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist(track)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.delete, color = pal.danger, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = pal.danger, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete(track)
+                            }
+                        )
+                    }
                 }
             }
+            HorizontalDivider(
+                color = pal.border.copy(alpha = 0.4f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 80.dp, end = 16.dp)
+            )
         }
     }
 }

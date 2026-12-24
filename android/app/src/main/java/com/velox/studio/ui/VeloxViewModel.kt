@@ -64,6 +64,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     val libraryStore = app.libraryStore
     val downloadEngine = app.downloadEngine
     val playerController = app.playerController
+    val togetherClient = app.togetherClient
     val youtubeEngine = app.youtubeEngine
     val lyricsEngine = app.lyricsEngine
 
@@ -146,6 +147,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         loadDiscoverFeed("for_you")
+        togetherClient.onReactionReceived = { label ->
+            showBanner(label)
+        }
     }
 
     fun markSplashFinished() {
@@ -394,6 +398,35 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 12)
         libraryStore.updateSettings { it.copy(crossfadeSeconds = clamped) }
+    }
+
+    fun createTogetherRoom(serverUrl: String, displayName: String, hostOnlyControl: Boolean) {
+        libraryStore.updateSettings {
+            it.copy(
+                togetherServerUrl = serverUrl.trim(),
+                togetherDisplayName = displayName.trim().ifBlank { "Host" }
+            )
+        }
+        togetherClient.createRoom(serverUrl, displayName, hostOnlyControl)
+        // Push currently playing song once room joins
+        viewModelScope.launch {
+            delay(800L)
+            playerController.broadcastTogetherStateIfAllowed(isHeartbeat = false)
+        }
+    }
+
+    fun joinTogetherRoom(serverUrl: String, roomCode: String, displayName: String) {
+        libraryStore.updateSettings {
+            it.copy(
+                togetherServerUrl = serverUrl.trim(),
+                togetherDisplayName = displayName.trim().ifBlank { "Guest" }
+            )
+        }
+        togetherClient.joinRoom(serverUrl, roomCode, displayName)
+    }
+
+    fun leaveTogetherRoom() {
+        togetherClient.leaveRoom()
     }
 
     /**

@@ -62,7 +62,8 @@ data class PlaybackUiState(
 class PlayerController(
     private val context: Context,
     private val ytEngine: YouTubeEngine,
-    private val libraryStore: LibraryStore
+    private val libraryStore: LibraryStore,
+    private val togetherClient: TogetherSyncClient? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,6 +79,11 @@ class PlayerController(
     private var pendingFadeIn: Boolean = false
     private var lastPersistMs: Long = 0L
     private var lastStatsFlushMs: Long = 0L
+    private var lastTogetherHeartbeatMs: Long = 0L
+    @Volatile
+    private var suppressSyncBroadcastUntilMs: Long = 0L
+    @Volatile
+    private var pendingAutoPlayAfterLoad: Boolean = true
     private var accumulatedListenMs: Long = 0L
     private var lastTickMs: Long = 0L
     private var consecutiveFailures: Int = 0
@@ -134,6 +140,11 @@ class PlayerController(
 
     init {
         restoreSavedSession()
+        togetherClient?.onRemoteStateReceived = { remote, clockOffset ->
+            scope.launch {
+                applyRemoteSyncState(remote, clockOffset)
+            }
+        }
     }
 
     private fun restoreSavedSession() {
@@ -178,6 +189,7 @@ class PlayerController(
             }
             _state.value = _state.value.copy(isPlaying = isPlaying)
             pushWidgetUpdate()
+            broadcastTogetherStateIfAllowed(isHeartbeat = false)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -325,6 +337,10 @@ class PlayerController(
                         if (now - lastPersistMs >= 6000L) {
                             lastPersistMs = now
                             persistSessionAsync(immediate = true)
+                        }
+                        if (now - lastTogetherHeartbeatMs >= 3000L) {
+                            lastTogetherHeartbeatMs = now
+                            broadcastTogetherStateIfAllowed(isHeartbeat = true)
                         }
                     } else {
                         lastTickMs = 0L
@@ -502,7 +518,13 @@ class PlayerController(
                 if (initialSeekMs > 0L) {
                     ctrl.seekTo(initialSeekMs)
                 }
-                ctrl.play()
+                if (pendingAutoPlayAfterLoad) {
+                    ctrl.play()
+                } else {
+                    ctrl.pause()
+                    pendingAutoPlayAfterLoad = true
+                }
+                broadcastTogetherStateIfAllowed(isHeartbeat = false)
             } else {
                 VeloxLog.error("Player", "MediaController still null after reconnect", "CTRL_NULL")
                 _state.value = _state.value.copy(
@@ -557,6 +579,85 @@ class PlayerController(
         controller?.seekTo(clamped)
         _state.value = _state.value.copy(positionMs = clamped)
         persistSessionAsync(immediate = false)
+        broadcastTogetherStateIfAllowed(isHeartbeat = false)
+    }
+
+    /**
+     * Broadcasts current track/position/playState to VELOX Together room when this device
+     * has control rights and isn't currently applying an incoming remote command.
+     */
+    fun broadcastTogetherStateIfAllowed(isHeartbeat: Boolean = false) {
+        val client = togetherClient ?: return
+        if (!client.state.value.canControlPlayback) return
+        if (System.currentTimeMillis() < suppressSyncBroadcastUntilMs) return
+        val cur = _state.value.currentTrack ?: return
+        val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+        val playing = controller?.isPlaying ?: _state.value.isPlaying
+        client.broadcastPlaybackState(
+            videoId = cur.videoId,
+            title = cur.title,
+            artist = cur.artist,
+            durationSeconds = cur.durationSeconds,
+            thumbnailUrl = cur.thumbnailUrl,
+            isPlaying = playing,
+            positionMs = pos,
+            isHeartbeat = isHeartbeat
+        )
+    }
+
+    private fun applyRemoteSyncState(remote: RemoteSyncState, clockOffsetMs: Long) {
+        suppressSyncBroadcastUntilMs = System.currentTimeMillis() + 900L
+        val expectedPos = TogetherSyncClient.computeExpectedPositionMs(
+            basePosMs = remote.positionMs,
+            isPlaying = remote.isPlaying,
+            updatedAtServerTimeMs = remote.updatedAtServerTimeMs,
+            localNowMs = System.currentTimeMillis(),
+            clockOffsetMs = clockOffsetMs
+        )
+
+        val cur = _state.value.currentTrack
+        val sameTrack = cur != null && cur.videoId == remote.videoId && loadedMediaOnce
+
+        if (!sameTrack) {
+            val track = libraryStore.findDownloadedAudio(remote.videoId) ?: LibraryTrack(
+                id = "together_${remote.videoId}",
+                videoId = remote.videoId,
+                title = remote.title,
+                artist = remote.artist,
+                durationSeconds = remote.durationSeconds,
+                thumbnailUrl = remote.thumbnailUrl
+            )
+            pendingAutoPlayAfterLoad = remote.isPlaying
+            val q = listOf(track)
+            _state.value = _state.value.copy(
+                queue = q,
+                currentIndex = 0,
+                currentTrack = track,
+                isBuffering = true,
+                playbackError = ""
+            )
+            VeloxLog.info("Together", "Sync loading '${track.title}' @ ${expectedPos}ms", "SYNC_LOAD")
+            loadAndPlayIndex(0, skipDepth = 0, initialSeekMs = expectedPos)
+            return
+        }
+
+        val ctrl = controller ?: return
+        if (remote.isPlaying && !ctrl.isPlaying) {
+            ctrl.play()
+        } else if (!remote.isPlaying && ctrl.isPlaying) {
+            ctrl.pause()
+        }
+
+        val localPos = ctrl.currentPosition.coerceAtLeast(0L)
+        if (TogetherSyncClient.shouldCorrectDrift(localPos, expectedPos)) {
+            ctrl.seekTo(expectedPos)
+            _state.value = _state.value.copy(positionMs = expectedPos)
+            VeloxLog.info(
+                "Together",
+                "Drift correction: local=${localPos}ms -> target=${expectedPos}ms (delta=${kotlin.math.abs(localPos - expectedPos)}ms)",
+                "TOGETHER_DRIFT_FIX"
+            )
+        }
     }
 
     fun setVolume(volume: Float) {

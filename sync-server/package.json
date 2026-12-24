@@ -1,0 +1,12 @@
+{
+  "name": "velox-together-relay",
+  "version": "3.0.0",
+  "description": "Ultra-lightweight WebSocket synchronization relay for VELOX Together (zero media storage, <15MB RAM, NTP clock offset).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
