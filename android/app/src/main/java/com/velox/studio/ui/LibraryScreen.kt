@@ -638,18 +638,26 @@ private fun PlaylistMosaicCover(
                     model = covers.first(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().scale(1.34f)
                 )
             }
             else -> {
                 Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        AsyncImage(model = covers[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
-                        AsyncImage(model = covers[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                        Box(modifier = Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(0.dp))) {
+                            AsyncImage(model = covers[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scale(1.34f))
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(0.dp))) {
+                            AsyncImage(model = covers[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scale(1.34f))
+                        }
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        AsyncImage(model = covers[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
-                        AsyncImage(model = covers[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                        Box(modifier = Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(0.dp))) {
+                            AsyncImage(model = covers[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scale(1.34f))
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(0.dp))) {
+                            AsyncImage(model = covers[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scale(1.34f))
+                        }
                     }
                 }
             }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -891,7 +893,7 @@ private fun NowPlayingSheet(
         ) {
             Spacer(Modifier.height(6.dp))
 
-            // 1. Sleek YouTube-Music-Style Top Bar: [⌄]   [ Şarkı | Sözler ]   [EQ] [⋮]
+            // 1. Sleek YouTube-Music-Style Top Bar: [⌄]   [ Şarkı | Video | Sözler ]   [EQ] [⋮]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -899,16 +901,16 @@ private fun NowPlayingSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
 
-                // Segmented Song | Video | Lyrics Pill Switcher
+                // Segmented Song | Video | Lyrics Pill Switcher (guaranteed single-line even on 320dp phones)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -919,54 +921,60 @@ private fun NowPlayingSheet(
                     Text(
                         text = strings.musicTabLabel,
                         color = if (!showLyricsInline) Color.White else Color.White.copy(alpha = 0.55f),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (!showLyricsInline) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(17.dp))
                             .background(if (!showLyricsInline) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                             .clickable { showLyricsInline = false }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                     if (track.videoId.length == 11) {
                         Text(
                             text = strings.videoTabLabel,
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(17.dp))
                                 .clickable { onWatchVideo() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                     Text(
                         text = strings.lyricsLabel,
                         color = if (showLyricsInline) Color.White else Color.White.copy(alpha = 0.55f),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (showLyricsInline) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(17.dp))
                             .background(if (showLyricsInline) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                             .clickable { showLyricsInline = true }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Equalizer,
                             contentDescription = strings.eqTitle,
                             tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = { showMoreOptions = true }, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = { showMoreOptions = true }, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -974,8 +982,8 @@ private fun NowPlayingSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            // 2. Main Stage: Edge-to-Edge Artwork OR Live Synced Karaoke Lyrics
-            Box(
+            // 2. Main Stage: Mathematically Bounded 1:1 Artwork OR Live Synced Karaoke Lyrics
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -992,18 +1000,17 @@ private fun NowPlayingSheet(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
+                    val artSide = minOf(maxWidth, maxHeight, 340.dp)
                     // Scale 1.34f cleanly crops YouTube's 4:3 hqdefault black top/bottom letterbox bars!
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .sizeIn(maxWidth = 340.dp, maxHeight = 340.dp)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(artSide)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(Color.Black.copy(alpha = 0.3f))
                     ) {
                         AsyncImage(
                             model = coverModel,
-                            contentDescription = track.title,
+                            contentDescription = cleanTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1535,23 +1542,32 @@ private fun QualityInspectorSheet(
             }
             inspector.media != null -> {
                 val media = inspector.media
+                val (cleanMediaTitle, cleanMediaAuthor) = remember(media.title, media.author) {
+                    LyricsEngine.cleanDisplayMetadata(media.title, media.author)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = media.thumbnailUrl,
-                        contentDescription = media.title,
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .size(width = 92.dp, height = 54.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(pal.bgInput)
-                    )
+                    ) {
+                        AsyncImage(
+                            model = media.thumbnailUrl,
+                            contentDescription = cleanMediaTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.34f)
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = media.title,
+                            text = cleanMediaTitle,
                             color = pal.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
@@ -1559,7 +1575,7 @@ private fun QualityInspectorSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${media.author} · ${formatDuration(media.durationSeconds)}",
+                            text = "$cleanMediaAuthor · ${formatDuration(media.durationSeconds)}",
                             color = pal.textSecondary,
                             fontSize = 12.sp
                         )
@@ -1567,7 +1583,7 @@ private fun QualityInspectorSheet(
                 }
                 Spacer(Modifier.height(14.dp))
                 LazyColumn(
-                    modifier = Modifier.height(320.dp),
+                    modifier = Modifier.heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(media.qualityOptions) { opt ->

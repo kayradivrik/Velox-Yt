@@ -231,7 +231,7 @@ fun SearchScreen(
                 // Live YouTube Autocomplete Suggestions (1-tap search!)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
                 ) {
                     items(suggestions) { suggestion ->
                         Row(

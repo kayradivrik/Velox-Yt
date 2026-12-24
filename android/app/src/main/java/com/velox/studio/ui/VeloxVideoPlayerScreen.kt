@@ -72,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -320,9 +321,12 @@ fun VeloxVideoPlayerScreen(
     LaunchedEffect(request.videoId, request.localFilePath, request.mediaStoreUri, selectedMaxHeight, retryNonce) {
         errorMsg = ""
         isBuffering = true
-        val resumePos = if (exoPlayer.currentPosition > 1000L && extractedMedia != null) {
+        val isQualitySwitchOnly = extractedMedia != null
+        val resumePos = if (isQualitySwitchOnly && exoPlayer.currentPosition > 1000L) {
             exoPlayer.currentPosition
         } else {
+            positionMs = request.initialPositionMs
+            durationMs = 0L
             request.initialPositionMs
         }
 
@@ -899,7 +903,7 @@ fun VeloxVideoPlayerScreen(
                                     model = rel.thumbnailUrl,
                                     contentDescription = rt,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize().scale(1.34f)
                                 )
                                 if (rel.durationText.isNotBlank()) {
                                     Text(

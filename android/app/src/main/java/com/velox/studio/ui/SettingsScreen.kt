@@ -853,7 +853,7 @@ fun SettingsScreen(
                 color = pal.textMuted,
                 fontSize = 12.sp
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(96.dp))
         }
     }
 }
