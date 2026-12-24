@@ -343,7 +343,7 @@ fun VeloxVideoPlayerScreen(
         }
 
         val media = extractedMedia ?: run {
-            val res = viewModel.youtubeEngine.extractMedia(request.videoId)
+            val res = viewModel.youtubeEngine.extract(request.videoId)
             res.getOrElse { err ->
                 isBuffering = false
                 errorMsg = err.message ?: "Could not load video stream"
@@ -445,7 +445,7 @@ fun VeloxVideoPlayerScreen(
             )
 
             // Double-tap +/-10s feedback pill
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = doubleTapHint.isNotBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -535,7 +535,7 @@ fun VeloxVideoPlayerScreen(
             }
 
             // Sleek Cinema Controls Overlay
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = controlsVisible && errorMsg.isBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),

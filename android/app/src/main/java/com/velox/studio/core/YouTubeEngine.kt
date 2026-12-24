@@ -35,6 +35,16 @@ class YouTubeEngine(
     val httpClient: OkHttpClient,
     private val clientsCacheFile: File? = null
 ) {
+    data class VideoPlaybackPlan(
+        val videoUrl: String,
+        val audioUrl: String?,
+        val userAgent: String,
+        val height: Int,
+        val fps: Int,
+        val codecLabel: String,
+        val availableHeights: List<Int>
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
@@ -423,16 +433,6 @@ class YouTubeEngine(
                 else -> 0L
             }
         }
-
-        data class VideoPlaybackPlan(
-            val videoUrl: String,
-            val audioUrl: String?,
-            val userAgent: String,
-            val height: Int,
-            val fps: Int,
-            val codecLabel: String,
-            val availableHeights: List<Int>
-        )
 
         /**
          * Selects the cleanest hardware-accelerated video playback stream pair (adaptive H.264 + AAC
