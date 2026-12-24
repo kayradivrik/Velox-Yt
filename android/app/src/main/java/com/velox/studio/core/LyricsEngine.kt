@@ -98,7 +98,7 @@ class LyricsEngine(
                         artist = left // preserve proper spacing/casing from title (e.g. "Amy Winehouse")
                     } else if (cleanedChannel.isBlank() ||
                         cleanedChannel.equals("YouTube", ignoreCase = true) ||
-                        !cleanedChannel.contains(" ")
+                        !rawArtist.trim().contains(" ")
                     ) {
                         // Reuploader handle like "TheEchelonProject" with "Gotye - Somebody That..."
                         title = right
