@@ -34,6 +34,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,13 +63,19 @@ fun SettingsScreen(
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val settings by viewModel.libraryStore.settings.collectAsState()
     val playback by viewModel.playerController.state.collectAsState()
     val statusMsg by viewModel.engineStatusMsg.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
     val updateProgress by viewModel.updateDownloadProgress.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val storageSummary by viewModel.storageSummary.collectAsState()
     val logEntries by VeloxLog.entries.collectAsState()
+
+    LaunchedEffect(tracks.size) {
+        viewModel.refreshStorageSummary()
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -470,6 +478,81 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // 6.5. Storage & Safe Cache Breakdown
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.bgSurface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.storageHeader,
+                    color = pal.textMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        strings.storageMusic to formatBytes(storageSummary.musicBytes),
+                        strings.storageVideos to formatBytes(storageSummary.videoBytes),
+                        strings.storageCache to formatBytes(storageSummary.cacheBytes)
+                    ).forEach { (label, value) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.bgCanvas)
+                                .padding(horizontal = 10.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = if (value == "—") "0 B" else value,
+                                color = pal.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = label,
+                                color = pal.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(pal.bgSurfaceElevated)
+                        .clickable {
+                            VeloxHaptics.confirm(view)
+                            viewModel.clearCacheSafely()
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.clearCacheBtn,
+                        color = pal.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = strings.storageUpdateNote,
+                    color = pal.textMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
             }
 
             // 4. Self-Healing Engine (clients.json) & Updates

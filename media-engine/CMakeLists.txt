@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(media_engine VERSION 3.3.0 LANGUAGES C CXX)
+project(media_engine VERSION 3.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

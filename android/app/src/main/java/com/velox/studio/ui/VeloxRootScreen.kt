@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -160,6 +161,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
 
     VeloxTheme(themeId = settings.theme) {
         val pal = LocalVeloxPalette.current
+        val rootView = LocalView.current
         Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -177,8 +179,14 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         MiniPlayerBar(
                             playback = playback,
                             onExpand = { showNowPlaying = true },
-                            onTogglePlay = { viewModel.playerController.togglePlayPause() },
-                            onNext = { viewModel.playerController.skipNext() }
+                            onTogglePlay = {
+                                VeloxHaptics.tick(rootView)
+                                viewModel.playerController.togglePlayPause()
+                            },
+                            onNext = {
+                                VeloxHaptics.tick(rootView)
+                                viewModel.playerController.skipNext()
+                            }
                         )
                     }
                     HorizontalDivider(color = pal.border.copy(alpha = 0.6f), thickness = 0.5.dp)
@@ -301,13 +309,28 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     togetherCount = together.members.size,
                     strings = strings,
                     onClose = { showNowPlaying = false },
-                    onTogglePlay = { viewModel.playerController.togglePlayPause() },
-                    onPrev = { viewModel.playerController.skipPrevious() },
-                    onNext = { viewModel.playerController.skipNext() },
+                    onTogglePlay = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.togglePlayPause()
+                    },
+                    onPrev = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.skipPrevious()
+                    },
+                    onNext = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.skipNext()
+                    },
                     onSeek = { viewModel.playerController.seekTo(it) },
                     onVolumeChange = { viewModel.playerController.setVolume(it) },
-                    onCycleSpeed = { viewModel.playerController.cyclePlaybackSpeed() },
-                    onToggleAutoplay = { viewModel.setAutoplayRadio(!settings.autoplayRadioEnabled) },
+                    onCycleSpeed = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.cyclePlaybackSpeed()
+                    },
+                    onToggleAutoplay = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.setAutoplayRadio(!settings.autoplayRadioEnabled)
+                    },
                     onOpenQueue = {
                         queueSheetInitialTab = 0
                         showQueueSheet = true
@@ -318,13 +341,31 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     },
                     onOpenEqualizer = { showEqSheet = true },
                     onOpenTogether = { showTogetherSheet = true },
-                    onToggleShuffle = { viewModel.playerController.toggleShuffle() },
-                    onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
-                    onToggleLike = { viewModel.toggleLikeWithSmartSync(curTrack) },
-                    onDownloadOffline = { viewModel.quickDownloadTrack(curTrack) },
+                    onToggleShuffle = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.toggleShuffle()
+                    },
+                    onCycleRepeat = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.cycleRepeatMode()
+                    },
+                    onToggleLike = {
+                        VeloxHaptics.confirm(rootView)
+                        viewModel.toggleLikeWithSmartSync(curTrack)
+                    },
+                    onDownloadOffline = {
+                        VeloxHaptics.confirm(rootView)
+                        viewModel.quickDownloadTrack(curTrack)
+                    },
                     onAddToPlaylist = { trackForPlaylistDialog = curTrack },
-                    onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) },
-                    onSetSleepEndOfTrack = { viewModel.playerController.setSleepAtEndOfTrack(true) }
+                    onSetSleepMinutes = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.setSleepTimerMinutes(it)
+                    },
+                    onSetSleepEndOfTrack = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.playerController.setSleepAtEndOfTrack(true)
+                    }
                 )
             }
         }
@@ -1498,6 +1539,7 @@ private fun QueueAndSimilarSheet(
         Spacer(Modifier.height(12.dp))
 
         if (tab == 0) {
+            val queueView = LocalView.current
             LazyColumn(
                 modifier = Modifier.height(380.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1513,6 +1555,7 @@ private fun QueueAndSimilarSheet(
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
                             if (value == SwipeToDismissBoxValue.EndToStart && !isCurrent) {
+                                VeloxHaptics.remove(queueView)
                                 viewModel.playerController.removeFromQueue(idx)
                                 true
                             } else {
@@ -1582,7 +1625,10 @@ private fun QueueAndSimilarSheet(
                             }
                             if (playback.queue.size > 1) {
                                 IconButton(
-                                    onClick = { viewModel.playerController.moveQueueItem(idx, idx - 1) },
+                                    onClick = {
+                                        VeloxHaptics.tick(queueView)
+                                        viewModel.playerController.moveQueueItem(idx, idx - 1)
+                                    },
                                     enabled = idx > 0,
                                     modifier = Modifier.size(28.dp)
                                 ) {
@@ -1594,7 +1640,10 @@ private fun QueueAndSimilarSheet(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { viewModel.playerController.moveQueueItem(idx, idx + 1) },
+                                    onClick = {
+                                        VeloxHaptics.tick(queueView)
+                                        viewModel.playerController.moveQueueItem(idx, idx + 1)
+                                    },
                                     enabled = idx < playback.queue.lastIndex,
                                     modifier = Modifier.size(28.dp)
                                 ) {
@@ -1608,7 +1657,10 @@ private fun QueueAndSimilarSheet(
                             }
                             if (!isCurrent) {
                                 IconButton(
-                                    onClick = { viewModel.playerController.removeFromQueue(idx) },
+                                    onClick = {
+                                        VeloxHaptics.remove(queueView)
+                                        viewModel.playerController.removeFromQueue(idx)
+                                    },
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(15.dp))

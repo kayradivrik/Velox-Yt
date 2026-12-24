@@ -616,4 +616,108 @@ class LibraryStore(private val baseDir: File) {
     fun untaggedTracks(): List<LibraryTrack> = _tracks.value.filter { it.isUntagged }
 
     fun missingTracks(): List<LibraryTrack> = _tracks.value.filter { it.isMissing }
+
+    data class StorageSummary(
+        val musicBytes: Long = 0L,
+        val videoBytes: Long = 0L,
+        val cacheBytes: Long = 0L,
+        val musicCount: Int = 0,
+        val videoCount: Int = 0
+    ) {
+        val totalBytes: Long get() = musicBytes + videoBytes + cacheBytes
+    }
+
+    /**
+     * Computes exact on-device storage breakdown without blocking UI.
+     */
+    fun computeStorageSummary(extraCacheDirs: List<File> = emptyList()): StorageSummary {
+        val musicFiles = offlineAudioDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val videoFiles = offlineVideoDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val musicBytes = musicFiles.sumOf { it.length() }
+        val videoBytes = videoFiles.sumOf { it.length() }
+
+        val lyricsDir = File(baseDir, "lyrics_cache")
+        var cacheBytes = dirSizeBytes(stagingDir) + dirSizeBytes(lyricsDir) + dirSizeBytes(coversDir)
+        for (extra in extraCacheDirs) {
+            cacheBytes += dirSizeBytes(extra)
+        }
+
+        return StorageSummary(
+            musicBytes = musicBytes,
+            videoBytes = videoBytes,
+            cacheBytes = cacheBytes,
+            musicCount = musicFiles.size,
+            videoCount = videoFiles.size
+        )
+    }
+
+    /**
+     * Safely clears ONLY non-essential caches:
+     * - Leftover `.part` staging files
+     * - Lyrics text cache (automatically re-fetched on demand)
+     * - Orphaned cover images not linked to any track in the library
+     * - App cacheDir (Coil image cache & old installer APKs)
+     * NEVER deletes downloaded songs, videos, profile avatar, playlists, or settings.
+     */
+    fun clearNonMediaCaches(extraCacheDirs: List<File> = emptyList()): Long {
+        var freed = 0L
+
+        // 1. Leftover staging .part files
+        stagingDir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+
+        // 2. Lyrics disk cache
+        val lyricsDir = File(baseDir, "lyrics_cache")
+        lyricsDir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+
+        // 3. Orphaned covers (keep every cover currently used by any library track)
+        val activeCoverPaths = _tracks.value.mapNotNull { it.localCoverPath.takeIf { p -> p.isNotBlank() } }.toSet()
+        coversDir.listFiles()?.forEach { f ->
+            if (f.isFile && !activeCoverPaths.contains(f.absolutePath)) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+
+        // 4. Extra cache directories (e.g., Android context.cacheDir: Coil cache + old downloaded APK)
+        for (extra in extraCacheDirs) {
+            freed += deleteDirContents(extra)
+        }
+
+        VeloxLog.info("Storage", "Cleared ${freed / 1024} KB of non-media cache", "CACHE_CLEAR")
+        return freed
+    }
+
+    private fun dirSizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { f ->
+            if (f.isFile) total += f.length()
+        }
+        return total
+    }
+
+    private fun deleteDirContents(dir: File): Long {
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                freed += deleteDirContents(child)
+                runCatching { child.delete() }
+            } else if (child.isFile) {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+        return freed
+    }
 }

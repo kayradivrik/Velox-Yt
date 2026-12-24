@@ -58,10 +58,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -69,6 +71,28 @@ import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.LibraryTrack
 import java.io.File
+
+enum class LibrarySortMode {
+    NEWEST,
+    TITLE_AZ,
+    ARTIST_AZ
+}
+
+fun sortLibraryTracks(tracks: List<LibraryTrack>, mode: LibrarySortMode): List<LibraryTrack> {
+    return when (mode) {
+        LibrarySortMode.NEWEST -> tracks.sortedByDescending { it.addedAtEpochMs }
+        LibrarySortMode.TITLE_AZ -> tracks.sortedBy { t ->
+            LyricsEngine.cleanDisplayMetadata(t.title, t.artist).first.lowercase()
+        }
+        LibrarySortMode.ARTIST_AZ -> tracks.sortedWith(
+            compareBy<LibraryTrack> { t ->
+                LyricsEngine.cleanDisplayMetadata(t.title, t.artist).second.lowercase()
+            }.thenBy { t ->
+                LyricsEngine.cleanDisplayMetadata(t.title, t.artist).first.lowercase()
+            }
+        )
+    }
+}
 
 @Composable
 fun LibraryScreen(
@@ -79,11 +103,13 @@ fun LibraryScreen(
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
     val playlists by viewModel.libraryStore.playlists.collectAsState()
 
     var subTab by remember { mutableIntStateOf(0) } // 0=Music, 1=Liked, 2=Playlists, 3=Videos
+    var sortMode by remember { mutableStateOf(LibrarySortMode.NEWEST) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -94,11 +120,16 @@ fun LibraryScreen(
         return q.isBlank() || t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true)
     }
 
-    val audioTracks = remember(tracks, filterQuery) { tracks.filter { !it.isVideo && matchesFilter(it) } }
-    val likedTracks = remember(tracks, likedIds, filterQuery) {
-        tracks.filter { likedIds.contains(it.videoId) && matchesFilter(it) }
+    val audioTracks = remember(tracks, filterQuery, sortMode) {
+        sortLibraryTracks(tracks.filter { !it.isVideo && matchesFilter(it) }, sortMode)
     }
-    val videoTracks = remember(tracks, filterQuery) { tracks.filter { it.isVideo && matchesFilter(it) } }
+    val likedTracks = remember(tracks, likedIds, filterQuery, sortMode) {
+        sortLibraryTracks(tracks.filter { likedIds.contains(it.videoId) && matchesFilter(it) }, sortMode)
+    }
+    val videoTracks = remember(tracks, filterQuery, sortMode) {
+        sortLibraryTracks(tracks.filter { it.isVideo && matchesFilter(it) }, sortMode)
+    }
+    val tracksById = remember(tracks) { tracks.associateBy { it.id } }
 
     Column(
         modifier = Modifier
@@ -205,6 +236,35 @@ fun LibraryScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val sortOptions = listOf(
+                        LibrarySortMode.NEWEST to strings.sortNewest,
+                        LibrarySortMode.TITLE_AZ to strings.sortTitleAZ,
+                        LibrarySortMode.ARTIST_AZ to strings.sortArtistAZ
+                    )
+                    sortOptions.forEach { (mode, label) ->
+                        val active = sortMode == mode
+                        Text(
+                            text = label,
+                            color = if (active) pal.textPrimary else pal.textMuted,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) pal.bgSurfaceElevated else Color.Transparent)
+                                .clickable {
+                                    VeloxHaptics.tick(view)
+                                    sortMode = mode
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -287,40 +347,43 @@ fun LibraryScreen(
                     EmptyHintBox(strings.noPlaylistsYet)
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(playlists, key = { it.id }) { pl ->
+                            val plMemberTracks = remember(pl.trackIds, tracksById) {
+                                pl.trackIds.mapNotNull { tracksById[it] }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(pal.bgSurface)
-                                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
                                     .clickable { selectedPlaylistId = pl.id }
-                                    .padding(14.dp),
+                                    .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(pal.bgSurfaceElevated),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.QueueMusic, null, tint = pal.accentBg)
-                                }
+                                PlaylistMosaicCover(tracks = plMemberTracks, size = 54.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text(
+                                        text = pl.name,
+                                        color = pal.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = "${pl.trackIds.size} tracks",
                                         color = pal.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
                                         fontSize = 12.sp
                                     )
                                 }
-                                IconButton(onClick = { viewModel.libraryStore.deletePlaylist(pl.id) }) {
+                                IconButton(onClick = {
+                                    VeloxHaptics.remove(view)
+                                    viewModel.libraryStore.deletePlaylist(pl.id)
+                                }) {
                                     Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted)
                                 }
                             }
@@ -406,6 +469,7 @@ private fun TrackCollectionView(
     onDelete: (LibraryTrack) -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val rowView = LocalView.current
     if (tracks.isEmpty()) {
         EmptyHintBox(emptyMessage)
         return
@@ -506,7 +570,10 @@ private fun TrackCollectionView(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { onToggleLike(track) }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = {
+                    VeloxHaptics.confirm(rowView)
+                    onToggleLike(track)
+                }, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = null,
@@ -547,6 +614,54 @@ private fun TrackCollectionView(
                 thickness = 0.5.dp,
                 modifier = Modifier.padding(start = 80.dp, end = 16.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistMosaicCover(
+    tracks: List<LibraryTrack>,
+    size: Dp = 54.dp
+) {
+    val pal = LocalVeloxPalette.current
+    val covers: List<Any> = remember(tracks) {
+        tracks.take(4).mapNotNull { t ->
+            t.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+                ?: t.thumbnailUrl.takeIf { it.isNotBlank() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.bgSurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            covers.isEmpty() -> {
+                Icon(Icons.Rounded.QueueMusic, null, tint = pal.accentBg, modifier = Modifier.size(24.dp))
+            }
+            covers.size < 4 -> {
+                AsyncImage(
+                    model = covers.first(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        AsyncImage(model = covers[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                        AsyncImage(model = covers[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                    }
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        AsyncImage(model = covers[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                        AsyncImage(model = covers[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                    }
+                }
+            }
         }
     }
 }

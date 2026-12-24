@@ -5,6 +5,9 @@ import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
+import com.velox.studio.ui.LibrarySortMode
+import com.velox.studio.ui.sortLibraryTracks
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -196,5 +199,59 @@ class TogetherSyncTest {
         val (q4, cur4) = PlayerController.reorderQueue(q3, currentIndex = cur3, fromIndex = 0, toIndex = 99)
         assertEquals(q3, q4)
         assertEquals(cur3, cur4)
+    }
+
+    @Test
+    fun librarySortModesOrderCleanTitlesAndArtistsCorrectly() {
+        val t1 = LibraryTrack("1", "v1", "Nirvana - Smells Like Teen Spirit", "NirvanaVEVO", 200, "", addedAtEpochMs = 100L)
+        val t2 = LibraryTrack("2", "v2", "Amy Winehouse - Back To Black", "AmyWinehouseVEVO", 240, "", addedAtEpochMs = 300L)
+        val t3 = LibraryTrack("3", "v3", "Radiohead - Creep", "Radiohead", 230, "", addedAtEpochMs = 200L)
+
+        assertEquals(listOf("2", "3", "1"), sortLibraryTracks(listOf(t1, t2, t3), LibrarySortMode.NEWEST).map { it.id })
+        assertEquals(listOf("2", "3", "1"), sortLibraryTracks(listOf(t1, t2, t3), LibrarySortMode.TITLE_AZ).map { it.id })
+        assertEquals(listOf("2", "1", "3"), sortLibraryTracks(listOf(t1, t2, t3), LibrarySortMode.ARTIST_AZ).map { it.id })
+    }
+
+    @Test
+    fun clearNonMediaCachesPreservesOfflineAudioAndActiveCovers() {
+        val tempDir = Files.createTempDirectory("velox_storage_test").toFile()
+        val extraCache = Files.createTempDirectory("velox_extra_cache").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            val audioFile = File(store.offlineAudioDir, "song1.m4a").apply { writeBytes(ByteArray(4096)) }
+            val activeCover = File(store.coversDir, "active.jpg").apply { writeBytes(ByteArray(2048)) }
+            val orphanCover = File(store.coversDir, "orphan.jpg").apply { writeBytes(ByteArray(1024)) }
+            val stalePart = File(store.stagingDir, "broken.part").apply { writeBytes(ByteArray(3072)) }
+            val coilCache = File(extraCache, "thumb_cache.bin").apply { writeBytes(ByteArray(5120)) }
+
+            store.upsertTrack(
+                LibraryTrack(
+                    id = "s1",
+                    videoId = "vid12345678",
+                    title = "Spring",
+                    artist = "Blender Studio",
+                    durationSeconds = 180L,
+                    thumbnailUrl = "",
+                    localCoverPath = activeCover.absolutePath,
+                    localMediaPath = audioFile.absolutePath
+                )
+            )
+
+            val before = store.computeStorageSummary(listOf(extraCache))
+            assertEquals(4096L, before.musicBytes)
+            assertEquals(1, before.musicCount)
+            assertTrue(before.cacheBytes >= 1024L + 3072L + 5120L)
+
+            val freed = store.clearNonMediaCaches(listOf(extraCache))
+            assertEquals(1024L + 3072L + 5120L, freed)
+            assertTrue(audioFile.exists())
+            assertTrue(activeCover.exists())
+            assertFalse(orphanCover.exists())
+            assertFalse(stalePart.exists())
+            assertFalse(coilCache.exists())
+        } finally {
+            tempDir.deleteRecursively()
+            extraCache.deleteRecursively()
+        }
     }
 }

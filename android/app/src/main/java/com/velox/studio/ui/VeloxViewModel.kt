@@ -18,6 +18,7 @@ import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.EqPresetId
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.ExtractedPlaylist
+import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.QualityOption
 import com.velox.studio.data.SearchItem
@@ -84,6 +85,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _splashFinished = MutableStateFlow(false)
     val splashFinished: StateFlow<Boolean> = _splashFinished.asStateFlow()
+
+    private val _storageSummary = MutableStateFlow(LibraryStore.StorageSummary())
+    val storageSummary: StateFlow<LibraryStore.StorageSummary> = _storageSummary.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -786,6 +790,31 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeProfileAvatar() {
         libraryStore.clearProfileAvatar()
+    }
+
+    fun refreshStorageSummary() {
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                libraryStore.computeStorageSummary(listOf(app.cacheDir))
+            }
+            _storageSummary.value = summary
+        }
+    }
+
+    fun clearCacheSafely() {
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                val bytes = libraryStore.clearNonMediaCaches(listOf(app.cacheDir))
+                _storageSummary.value = libraryStore.computeStorageSummary(listOf(app.cacheDir))
+                bytes
+            }
+            val msg = if (freed > 0L) {
+                "${formatBytes(freed)} cache cleared"
+            } else {
+                "Cache already clean"
+            }
+            showBanner(msg)
+        }
     }
 
     private fun showBanner(msg: String) {
