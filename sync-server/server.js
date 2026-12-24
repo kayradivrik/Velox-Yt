@@ -6,11 +6,33 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = parseInt(process.env.PORT || '8765', 10);
 const HOST = process.env.HOST || '0.0.0.0';
-const MAX_ROOM_MEMBERS = 16;
+const ACCESS_KEY = String(process.env.ACCESS_KEY || '').trim();
+const MAX_ROOMS = parseInt(process.env.MAX_ROOMS || '4', 10);
+const MAX_ROOM_MEMBERS = 8;
+const MAX_CONN_PER_MIN_PER_IP = 30;
 
-// In-memory rooms only — ZERO disk usage, ZERO media files, ZERO external API calls.
-// roomCode -> { code, hostId, hostOnlyControl, members: Map<clientId, { ws, id, name }>, state }
+// In-memory rooms & lightweight IP rate-limit — ZERO disk usage, ZERO media files.
 const rooms = new Map();
+const ipHits = new Map(); // ip -> { count, windowStart }
+
+function verifyAccessKey(provided) {
+  if (!ACCESS_KEY) return true; // Open only if operator explicitly leaves ACCESS_KEY unset
+  const a = Buffer.from(ACCESS_KEY, 'utf8');
+  const b = Buffer.from(String(provided || '').trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function checkIpRateLimit(ip) {
+  const now = nowMs();
+  const entry = ipHits.get(ip);
+  if (!entry || now - entry.windowStart > 60_000) {
+    ipHits.set(ip, { count: 1, windowStart: now });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= MAX_CONN_PER_MIN_PER_IP;
+}
 
 function nowMs() {
   return Date.now();
@@ -87,17 +109,11 @@ function leaveCurrentRoom(client) {
 const httpServer = http.createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
-      status: 'ok',
-      service: 'velox-together-relay',
-      version: '3.0.0',
-      activeRooms: rooms.size,
-      serverTimeMs: nowMs()
-    }));
+    res.end(JSON.stringify({ status: 'ok' }));
     return;
   }
-  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('VELOX Together Sync Relay v3.0.0 — Connect via WebSocket from VELOX Studio.\n');
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not found\n');
 });
 
 const wss = new WebSocketServer({
@@ -105,7 +121,13 @@ const wss = new WebSocketServer({
   maxPayload: 16 * 1024 // 16 KiB cap (control frames are ~150 bytes)
 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  if (!checkIpRateLimit(remoteIp)) {
+    ws.close(1008, 'Rate limit exceeded');
+    return;
+  }
+
   const client = {
     id: crypto.randomUUID().slice(0, 12),
     name: 'Listener',
@@ -139,8 +161,17 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 2. Create a new 6-digit sync room
+    // 2. Create a new 6-digit sync room (requires ACCESS_KEY if configured)
     if (type === 'CREATE_ROOM') {
+      if (!verifyAccessKey(msg.accessKey)) {
+        safeSend(ws, { type: 'ERROR', message: 'Invalid server access key' });
+        ws.close(1008, 'Unauthorized');
+        return;
+      }
+      if (rooms.size >= MAX_ROOMS) {
+        safeSend(ws, { type: 'ERROR', message: 'Server room capacity reached' });
+        return;
+      }
       leaveCurrentRoom(client);
       const name = String(msg.displayName || 'Host').trim().slice(0, 24) || 'Host';
       client.name = name;
@@ -169,8 +200,13 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 3. Join existing room by 6-digit code
+    // 3. Join existing room by 6-digit code (requires ACCESS_KEY if configured)
     if (type === 'JOIN_ROOM') {
+      if (!verifyAccessKey(msg.accessKey)) {
+        safeSend(ws, { type: 'ERROR', message: 'Invalid server access key' });
+        ws.close(1008, 'Unauthorized');
+        return;
+      }
       leaveCurrentRoom(client);
       const code = String(msg.roomCode || '').replace(/\D/g, '').slice(0, 6);
       const room = rooms.get(code);
@@ -302,5 +338,6 @@ const heartbeatInterval = setInterval(() => {
 wss.on('close', () => clearInterval(heartbeatInterval));
 
 httpServer.listen(PORT, HOST, () => {
-  console.log(`VELOX Together Sync Relay v3.0.0 listening on ws://${HOST}:${PORT}`);
+  const lockMode = ACCESS_KEY ? 'PRIVATE (ACCESS_KEY required)' : 'OPEN (set ACCESS_KEY to lock!)';
+  console.log(`VELOX Together Sync Relay v3.0.1 listening on ws://${HOST}:${PORT} [${lockMode}, maxRooms=${MAX_ROOMS}]`);
 });

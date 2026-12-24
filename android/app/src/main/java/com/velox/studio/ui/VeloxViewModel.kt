@@ -400,14 +400,15 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         libraryStore.updateSettings { it.copy(crossfadeSeconds = clamped) }
     }
 
-    fun createTogetherRoom(serverUrl: String, displayName: String, hostOnlyControl: Boolean) {
+    fun createTogetherRoom(serverUrl: String, accessKey: String, displayName: String, hostOnlyControl: Boolean) {
         libraryStore.updateSettings {
             it.copy(
                 togetherServerUrl = serverUrl.trim(),
+                togetherAccessKey = accessKey.trim(),
                 togetherDisplayName = displayName.trim().ifBlank { "Host" }
             )
         }
-        togetherClient.createRoom(serverUrl, displayName, hostOnlyControl)
+        togetherClient.createRoom(serverUrl, displayName, accessKey, hostOnlyControl)
         // Push currently playing song once room joins
         viewModelScope.launch {
             delay(800L)
@@ -415,14 +416,15 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun joinTogetherRoom(serverUrl: String, roomCode: String, displayName: String) {
+    fun joinTogetherRoom(serverUrl: String, accessKey: String, roomCode: String, displayName: String) {
         libraryStore.updateSettings {
             it.copy(
                 togetherServerUrl = serverUrl.trim(),
+                togetherAccessKey = accessKey.trim(),
                 togetherDisplayName = displayName.trim().ifBlank { "Guest" }
             )
         }
-        togetherClient.joinRoom(serverUrl, roomCode, displayName)
+        togetherClient.joinRoom(serverUrl, roomCode, displayName, accessKey)
     }
 
     fun leaveTogetherRoom() {

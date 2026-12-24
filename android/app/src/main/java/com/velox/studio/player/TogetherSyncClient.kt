@@ -98,6 +98,8 @@ class TogetherSyncClient(
     @Volatile
     private var pendingDisplayName: String = "VELOX"
     @Volatile
+    private var pendingAccessKey: String = ""
+    @Volatile
     private var pendingHostOnly: Boolean = true
 
     private var pingJob: Job? = null
@@ -164,7 +166,12 @@ class TogetherSyncClient(
         }
     }
 
-    fun createRoom(serverUrl: String, displayName: String, hostOnlyControl: Boolean = true) {
+    fun createRoom(
+        serverUrl: String,
+        displayName: String,
+        accessKey: String = "",
+        hostOnlyControl: Boolean = true
+    ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
             _state.value = _state.value.copy(errorMessage = "Server URL required (e.g. ws://IP:8765)")
@@ -173,11 +180,17 @@ class TogetherSyncClient(
         pendingModeCreate = true
         pendingRoomCode = ""
         pendingDisplayName = displayName.trim().ifBlank { "Host" }
+        pendingAccessKey = accessKey.trim()
         pendingHostOnly = hostOnlyControl
         connectInternal(norm)
     }
 
-    fun joinRoom(serverUrl: String, roomCode: String, displayName: String) {
+    fun joinRoom(
+        serverUrl: String,
+        roomCode: String,
+        displayName: String,
+        accessKey: String = ""
+    ) {
         val norm = normalizeServerUrl(serverUrl)
         val cleanCode = roomCode.filter { it.isDigit() }.take(6)
         if (norm.isBlank()) {
@@ -191,6 +204,7 @@ class TogetherSyncClient(
         pendingModeCreate = false
         pendingRoomCode = cleanCode
         pendingDisplayName = displayName.trim().ifBlank { "Guest" }
+        pendingAccessKey = accessKey.trim()
         connectInternal(norm)
     }
 
@@ -288,6 +302,7 @@ class TogetherSyncClient(
                     buildJsonObject {
                         put("type", "CREATE_ROOM")
                         put("displayName", pendingDisplayName)
+                        put("accessKey", pendingAccessKey)
                         put("hostOnlyControl", pendingHostOnly)
                     }.toString()
                 } else {
@@ -295,6 +310,7 @@ class TogetherSyncClient(
                         put("type", "JOIN_ROOM")
                         put("roomCode", pendingRoomCode)
                         put("displayName", pendingDisplayName)
+                        put("accessKey", pendingAccessKey)
                     }.toString()
                 }
                 webSocket.send(joinFrame)

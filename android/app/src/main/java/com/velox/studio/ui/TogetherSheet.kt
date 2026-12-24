@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velox.studio.core.VeloxLog
@@ -69,6 +70,7 @@ fun TogetherSheet(
     val together by viewModel.togetherClient.state.collectAsState()
 
     var serverUrl by remember(settings.togetherServerUrl) { mutableStateOf(settings.togetherServerUrl) }
+    var accessKey by remember(settings.togetherAccessKey) { mutableStateOf(settings.togetherAccessKey) }
     var displayName by remember(settings.togetherDisplayName) {
         mutableStateOf(settings.togetherDisplayName.ifBlank { "VELOX" })
     }
@@ -353,6 +355,17 @@ fun TogetherSheet(
                 )
 
                 OutlinedTextField(
+                    value = accessKey,
+                    onValueChange = { accessKey = it },
+                    label = { Text(strings.togetherAccessKeyLabel, fontSize = 12.sp) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it.take(24) },
                     label = { Text(strings.togetherNameLabel, fontSize = 12.sp) },
@@ -389,7 +402,7 @@ fun TogetherSheet(
                         .clip(RoundedCornerShape(12.dp))
                         .background(pal.accentBg)
                         .clickable {
-                            viewModel.createTogetherRoom(serverUrl, displayName, hostOnlyOnCreate)
+                            viewModel.createTogetherRoom(serverUrl, accessKey, displayName, hostOnlyOnCreate)
                         },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -420,7 +433,7 @@ fun TogetherSheet(
                             .background(pal.bgSurfaceElevated)
                             .border(1.dp, pal.border, RoundedCornerShape(12.dp))
                             .clickable {
-                                viewModel.joinTogetherRoom(serverUrl, joinCode, displayName)
+                                viewModel.joinTogetherRoom(serverUrl, accessKey, joinCode, displayName)
                             }
                             .padding(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.Center,

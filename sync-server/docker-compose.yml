@@ -8,3 +8,5 @@ services:
     environment:
       - PORT=8765
       - HOST=0.0.0.0
+      - ACCESS_KEY=BURAYA_GIZLI_SIFRENI_YAZ
+      - MAX_ROOMS=4
