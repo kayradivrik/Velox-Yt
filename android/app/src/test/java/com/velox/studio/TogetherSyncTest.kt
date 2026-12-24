@@ -136,4 +136,29 @@ class TogetherSyncTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun localProfilePersistsAtomicallyAndSyncsDisplayName() {
+        val tempDir = Files.createTempDirectory("velox_profile_test").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            assertFalse(store.settings.value.profileCompleted)
+            assertEquals("", store.settings.value.profileName)
+
+            // Save local profile with extra whitespace
+            store.updateProfile("  Kayra   Divrik  ", "  Gece sürüşü & rock  ")
+            assertTrue(store.settings.value.profileCompleted)
+            assertEquals("Kayra Divrik", store.settings.value.profileName)
+            assertEquals("Gece sürüşü & rock", store.settings.value.profileBio)
+            assertEquals("Kayra Divrik", store.settings.value.togetherDisplayName)
+
+            // Reload from disk and verify 100% local atomic persistence
+            val reloaded = LibraryStore(tempDir)
+            assertTrue(reloaded.settings.value.profileCompleted)
+            assertEquals("Kayra Divrik", reloaded.settings.value.profileName)
+            assertEquals("Gece sürüşü & rock", reloaded.settings.value.profileBio)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -27,9 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,7 +53,8 @@ fun SettingsScreen(
     viewModel: VeloxViewModel,
     strings: UiStrings,
     onOpenEqualizer: () -> Unit = {},
-    onOpenStats: () -> Unit = {}
+    onOpenStats: () -> Unit = {},
+    onOpenProfile: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
@@ -101,6 +102,57 @@ fun SettingsScreen(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // 0. 100% Local Profile Card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(pal.bgSurface)
+                    .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                    .clickable { onOpenProfile() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VeloxAvatar(
+                    avatarPath = settings.profileAvatarPath,
+                    displayName = settings.profileName,
+                    size = 52.dp
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = settings.profileName.ifBlank { strings.profileGuestName },
+                        color = pal.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = settings.profileBio.ifBlank { strings.profileSectionHeader },
+                        color = pal.textMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.bgSurfaceElevated)
+                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = strings.profileEditBtn,
+                        color = pal.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             // 1. Theme Selector (2x2 Grid with Theme Swatches — never wraps on narrow screens)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

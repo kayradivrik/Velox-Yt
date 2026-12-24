@@ -765,6 +765,29 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = ""
     }
 
+    fun saveLocalProfile(name: String, bio: String) {
+        libraryStore.updateProfile(name = name, bio = bio, markCompleted = true)
+    }
+
+    fun skipProfileSetup() {
+        libraryStore.skipProfileSetup()
+    }
+
+    fun pickProfileAvatar(uri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                libraryStore.saveProfileAvatarFromUri(app, uri)
+            }
+            res.onFailure { err ->
+                showBanner(err.message ?: "Avatar failed")
+            }
+        }
+    }
+
+    fun removeProfileAvatar() {
+        libraryStore.clearProfileAvatar()
+    }
+
     private fun showBanner(msg: String) {
         _statusBanner.value = msg
     }

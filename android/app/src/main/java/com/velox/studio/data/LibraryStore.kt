@@ -1,6 +1,9 @@
 package com.velox.studio.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import com.velox.studio.core.VeloxLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +35,7 @@ class LibraryStore(private val baseDir: File) {
     val clientsCacheFile = File(baseDir, "clients_cache.json")
     val logFile = File(baseDir, "velox_diag.log")
     val coversDir: File = File(baseDir, "covers").apply { mkdirs() }
+    val profileDir: File = File(baseDir, "profile").apply { mkdirs() }
     val offlineAudioDir: File = File(baseDir, "offline_audio").apply { mkdirs() }
     val offlineVideoDir: File = File(baseDir, "offline_video").apply { mkdirs() }
     val stagingDir: File = File(baseDir, "staging_part").apply { mkdirs() }
@@ -490,6 +494,113 @@ class LibraryStore(private val baseDir: File) {
     fun removeFriend(veloxId: String) {
         _friends.value = _friends.value.filterNot { it.veloxId.equals(veloxId, ignoreCase = true) }
         saveLibrary()
+    }
+
+    @Synchronized
+    fun updateProfile(name: String, bio: String, markCompleted: Boolean = true) {
+        val cleanName = name.trim().replace(Regex("\\s+"), " ").take(28)
+        val cleanBio = bio.trim().replace(Regex("\\s+"), " ").take(48)
+        updateSettings { cur ->
+            val syncDisplay = if (cleanName.isNotBlank() && (cur.togetherDisplayName.isBlank() || cur.togetherDisplayName == "VELOX" || cur.togetherDisplayName == cur.profileName)) {
+                cleanName.take(24)
+            } else {
+                cur.togetherDisplayName
+            }
+            cur.copy(
+                profileName = cleanName,
+                profileBio = cleanBio,
+                profileCompleted = cur.profileCompleted || markCompleted,
+                togetherDisplayName = syncDisplay
+            )
+        }
+    }
+
+    @Synchronized
+    fun skipProfileSetup() {
+        updateSettings { it.copy(profileCompleted = true) }
+    }
+
+    @Synchronized
+    fun clearProfileAvatar() {
+        val prev = _settings.value.profileAvatarPath
+        if (prev.isNotBlank()) {
+            runCatching { File(prev).delete() }
+        }
+        updateSettings { it.copy(profileAvatarPath = "") }
+    }
+
+    /**
+     * Imports a user-selected image URI into local app-private storage as a
+     * center-cropped 512x512 JPEG (100% local, survives reboot, zero permissions).
+     */
+    fun saveProfileAvatarFromUri(context: Context, uri: Uri): Result<String> {
+        return try {
+            // Pass 1: Read dimensions only to prevent OOM on 48MP camera photos
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { inp ->
+                BitmapFactory.decodeStream(inp, null, boundsOpts)
+            } ?: return Result.failure(IllegalStateException("Cannot open selected image"))
+
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) {
+                return Result.failure(IllegalArgumentException("Unsupported image format"))
+            }
+
+            var sampleSize = 1
+            while ((srcW / sampleSize) > 1024 && (srcH / sampleSize) > 1024) {
+                sampleSize *= 2
+            }
+
+            // Pass 2: Decode downsampled bitmap
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { inp ->
+                BitmapFactory.decodeStream(inp, null, decodeOpts)
+            } ?: return Result.failure(IllegalStateException("Failed to decode image"))
+
+            // Center-crop square and scale to 512x512
+            val side = minOf(decoded.width, decoded.height)
+            val cropX = (decoded.width - side) / 2
+            val cropY = (decoded.height - side) / 2
+            val cropped = Bitmap.createBitmap(decoded, cropX, cropY, side, side)
+            if (cropped !== decoded) decoded.recycle()
+            val scaled = if (side != 512) {
+                Bitmap.createScaledBitmap(cropped, 512, 512, true).also {
+                    if (it !== cropped) cropped.recycle()
+                }
+            } else {
+                cropped
+            }
+
+            profileDir.mkdirs()
+            val target = File(profileDir, "avatar_${System.currentTimeMillis()}.jpg")
+            val part = File(profileDir, "${target.name}.part")
+            part.outputStream().use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                fos.flush()
+                fos.fd.sync()
+            }
+            scaled.recycle()
+
+            AtomicFiles.promoteFileAtomic(part, target)
+
+            // Remove old avatar files so storage stays clean
+            profileDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("avatar_") && f.absolutePath != target.absolutePath) {
+                    runCatching { f.delete() }
+                }
+            }
+
+            updateSettings { it.copy(profileAvatarPath = target.absolutePath) }
+            VeloxLog.info("Profile", "Saved local avatar (${target.length() / 1024} KB)", "PROFILE_AVATAR")
+            Result.success(target.absolutePath)
+        } catch (t: Throwable) {
+            VeloxLog.error("Profile", "Failed saving local avatar", "PROFILE_AVATAR_ERR", t)
+            Result.failure(t)
+        }
     }
 
     fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {

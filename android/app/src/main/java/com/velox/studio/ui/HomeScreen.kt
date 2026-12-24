@@ -67,7 +67,8 @@ fun HomeScreen(
     strings: UiStrings,
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenTogether: () -> Unit = {}
+    onOpenTogether: () -> Unit = {},
+    onOpenProfile: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val settings by viewModel.libraryStore.settings.collectAsState()
@@ -85,6 +86,7 @@ fun HomeScreen(
     }
     val isEnglish = settings.language == "en"
     val greeting = remember(isEnglish) { timeGreeting(isEnglish) }
+    val displayGreeting = if (settings.profileName.isNotBlank()) "$greeting, ${settings.profileName}" else greeting
 
     LazyColumn(
         modifier = Modifier
@@ -101,7 +103,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = "VELOX STUDIO",
                         color = pal.textMuted,
@@ -111,11 +113,13 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = greeting,
+                        text = displayGreeting,
                         color = pal.textPrimary,
-                        fontSize = 24.sp,
+                        fontSize = if (settings.profileName.isNotBlank()) 21.sp else 24.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
+                        letterSpacing = (-0.5).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +154,15 @@ fun HomeScreen(
                     IconButton(onClick = { viewModel.refreshDiscover() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
                     }
+                    Spacer(Modifier.width(2.dp))
+                    VeloxAvatar(
+                        avatarPath = settings.profileAvatarPath,
+                        displayName = settings.profileName,
+                        size = 34.dp,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .clickable { onOpenProfile() }
+                    )
                 }
             }
         }

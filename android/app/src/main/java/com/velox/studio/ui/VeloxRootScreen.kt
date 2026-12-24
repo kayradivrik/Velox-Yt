@@ -132,6 +132,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var showEqSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showTogetherSheet by remember { mutableStateOf(false) }
+    var showProfileSheet by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
 
     LaunchedEffect(playback.currentTrack?.videoId) {
@@ -249,7 +250,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         strings = strings,
                         onOpenSearch = { selectedTab = 1 },
                         onOpenLibrary = { selectedTab = 2 },
-                        onOpenTogether = { showTogetherSheet = true }
+                        onOpenTogether = { showTogetherSheet = true },
+                        onOpenProfile = { showProfileSheet = true }
                     )
                     1 -> SearchScreen(viewModel = viewModel, strings = strings)
                     2 -> LibraryScreen(
@@ -263,7 +265,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         viewModel = viewModel,
                         strings = strings,
                         onOpenEqualizer = { showEqSheet = true },
-                        onOpenStats = { showStatsSheet = true }
+                        onOpenStats = { showStatsSheet = true },
+                        onOpenProfile = { showProfileSheet = true }
                     )
                 }
             }
@@ -375,6 +378,22 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 containerColor = pal.bgSurface
             ) {
                 TogetherSheet(viewModel = viewModel, strings = strings)
+            }
+        }
+
+        // Local Profile Edit Sheet (100% On-Device)
+        if (showProfileSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showProfileSheet = false },
+                sheetState = sheetState,
+                containerColor = pal.bgSurface
+            ) {
+                ProfileEditSheet(
+                    viewModel = viewModel,
+                    strings = strings,
+                    onDismiss = { showProfileSheet = false }
+                )
             }
         }
 
@@ -518,6 +537,11 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     }
                 }
             )
+        }
+
+        // First-launch 100% Local Profile Onboarding (shown once after splash)
+        if (splashFinished && !settings.profileCompleted) {
+            ProfileSetupScreen(viewModel = viewModel, strings = strings)
         }
 
         // Precision VELOX Launch Intro Animation (runs once per cold launch while Home pre-fetches)

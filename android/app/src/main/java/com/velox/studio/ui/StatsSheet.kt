@@ -44,6 +44,7 @@ fun StatsSheet(
     onDismiss: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
+    val settings by viewModel.libraryStore.settings.collectAsState()
     val stats by viewModel.libraryStore.stats.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
 
@@ -67,20 +68,42 @@ fun StatsSheet(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column {
-            Text(
-                text = "VELOX WRAPPED",
-                color = pal.accentBg,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                letterSpacing = 2.sp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VeloxAvatar(
+                avatarPath = settings.profileAvatarPath,
+                displayName = settings.profileName,
+                size = 46.dp
             )
-            Text(
-                text = strings.wrappedTitle,
-                color = pal.textPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "VELOX WRAPPED",
+                    color = pal.accentBg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    letterSpacing = 2.sp
+                )
+                Text(
+                    text = if (settings.profileName.isNotBlank()) "${settings.profileName} · ${strings.wrappedTitle}" else strings.wrappedTitle,
+                    color = pal.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (settings.profileBio.isNotBlank()) {
+                    Text(
+                        text = settings.profileBio,
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         // 3 Crisp KPI Tiles

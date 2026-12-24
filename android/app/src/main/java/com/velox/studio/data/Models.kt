@@ -36,7 +36,11 @@ data class AppSettings(
     val togetherServerUrl: String = "",
     val togetherAccessKey: String = "",
     val togetherDisplayName: String = "VELOX",
-    val myVeloxId: String = ""
+    val myVeloxId: String = "",
+    val profileName: String = "",
+    val profileBio: String = "",
+    val profileAvatarPath: String = "",
+    val profileCompleted: Boolean = false
 )
 
 @Serializable
