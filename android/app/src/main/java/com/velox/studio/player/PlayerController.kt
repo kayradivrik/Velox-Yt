@@ -138,6 +138,27 @@ class PlayerController(
             // Gentle perceptual curve so fade sounds natural to human ears
             return (0.05f + 0.95f * linear * linear).coerceIn(0.05f, 1f)
         }
+
+        fun reorderQueue(
+            queue: List<LibraryTrack>,
+            currentIndex: Int,
+            fromIndex: Int,
+            toIndex: Int
+        ): Pair<List<LibraryTrack>, Int> {
+            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+                return queue to currentIndex
+            }
+            val nextQ = queue.toMutableList()
+            val moved = nextQ.removeAt(fromIndex)
+            nextQ.add(toIndex, moved)
+            val nextCur = when {
+                currentIndex == fromIndex -> toIndex
+                fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+                fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+                else -> currentIndex
+            }
+            return nextQ to nextCur
+        }
     }
 
     init {
@@ -924,28 +945,5 @@ class PlayerController(
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         controller = null
-    }
-
-    companion object {
-        fun reorderQueue(
-            queue: List<LibraryTrack>,
-            currentIndex: Int,
-            fromIndex: Int,
-            toIndex: Int
-        ): Pair<List<LibraryTrack>, Int> {
-            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
-                return queue to currentIndex
-            }
-            val nextQ = queue.toMutableList()
-            val moved = nextQ.removeAt(fromIndex)
-            nextQ.add(toIndex, moved)
-            val nextCur = when {
-                currentIndex == fromIndex -> toIndex
-                fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
-                fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
-                else -> currentIndex
-            }
-            return nextQ to nextCur
-        }
     }
 }
