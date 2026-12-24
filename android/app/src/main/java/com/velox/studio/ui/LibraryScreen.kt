@@ -99,7 +99,8 @@ fun LibraryScreen(
     viewModel: VeloxViewModel,
     strings: UiStrings,
     onAddToPlaylist: (LibraryTrack) -> Unit,
-    onOpenStats: () -> Unit = {}
+    onOpenStats: () -> Unit = {},
+    onOpenVideo: (LibraryTrack) -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val context = LocalContext.current
@@ -396,24 +397,7 @@ fun LibraryScreen(
                 likedIds = likedIds,
                 emptyMessage = strings.noVideosYet,
                 strings = strings,
-                onPlay = { t ->
-                    // Open downloaded 1080p/4K MP4 in phone's native video player via MediaStore URI, or play audio fallback
-                    val uriStr = t.mediaStoreUri
-                    if (uriStr.isNotBlank()) {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(uriStr), "video/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(intent)
-                        } catch (err: Throwable) {
-                            VeloxLog.warn("LibraryUI", "External video intent failed; falling back to internal player", "INTENT_ERR", err)
-                            viewModel.playLibraryTrack(t, videoTracks)
-                        }
-                    } else {
-                        viewModel.playLibraryTrack(t, videoTracks)
-                    }
-                },
+                onPlay = { t -> onOpenVideo(t) },
                 onShuffleAll = {},
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,

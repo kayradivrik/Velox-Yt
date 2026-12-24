@@ -139,6 +139,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var showStatsSheet by remember { mutableStateOf(false) }
     var showTogetherSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
+    var activeVideoRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
 
     LaunchedEffect(playback.currentTrack?.videoId) {
@@ -271,7 +272,19 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         viewModel = viewModel,
                         strings = strings,
                         onAddToPlaylist = { trackForPlaylistDialog = it },
-                        onOpenStats = { showStatsSheet = true }
+                        onOpenStats = { showStatsSheet = true },
+                        onOpenVideo = { track ->
+                            activeVideoRequest = VideoPlayerRequest(
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artist,
+                                thumbnailUrl = track.thumbnailUrl,
+                                localFilePath = track.localMediaPath,
+                                mediaStoreUri = track.mediaStoreUri,
+                                initialPositionMs = 0L,
+                                resumeAudioOnClose = false
+                            )
+                        }
                     )
                     3 -> DownloadsScreen(viewModel = viewModel, strings = strings)
                     4 -> SettingsScreen(
@@ -341,6 +354,23 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     },
                     onOpenEqualizer = { showEqSheet = true },
                     onOpenTogether = { showTogetherSheet = true },
+                    onWatchVideo = {
+                        VeloxHaptics.tick(rootView)
+                        val offlineVid = libraryTracks.firstOrNull {
+                            it.videoId == curTrack.videoId && it.isVideo && !it.isMissing
+                        }
+                        showNowPlaying = false
+                        activeVideoRequest = VideoPlayerRequest(
+                            videoId = curTrack.videoId,
+                            title = curTrack.title,
+                            artist = curTrack.artist,
+                            thumbnailUrl = curTrack.thumbnailUrl,
+                            localFilePath = offlineVid?.localMediaPath.orEmpty(),
+                            mediaStoreUri = offlineVid?.mediaStoreUri.orEmpty(),
+                            initialPositionMs = playback.positionMs,
+                            resumeAudioOnClose = true
+                        )
+                    },
                     onToggleShuffle = {
                         VeloxHaptics.tick(rootView)
                         viewModel.playerController.toggleShuffle()
@@ -482,6 +512,17 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 QualityInspectorSheet(
                     inspector = inspector,
                     strings = strings,
+                    onWatchNow = { media ->
+                        viewModel.dismissInspector()
+                        activeVideoRequest = VideoPlayerRequest(
+                            videoId = media.videoId,
+                            title = media.title,
+                            artist = media.author,
+                            thumbnailUrl = media.thumbnailUrl,
+                            initialPositionMs = 0L,
+                            resumeAudioOnClose = false
+                        )
+                    },
                     onPickOption = { media, opt ->
                         viewModel.startOptionDownload(media, opt)
                         selectedTab = 3
@@ -581,6 +622,27 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 dismissButton = {
                     TextButton(onClick = { viewModel.togetherClient.dismissPendingInvite() }) {
                         Text(strings.cancel, color = pal.textSecondary)
+                    }
+                }
+            )
+        }
+
+        // Full-Screen Native Media3 In-App Video Player (Portrait Theater + Immersive Landscape)
+        activeVideoRequest?.let { vidReq ->
+            VeloxVideoPlayerScreen(
+                request = vidReq,
+                viewModel = viewModel,
+                strings = strings,
+                onSwitchRequest = { nextReq -> activeVideoRequest = nextReq },
+                onDownloadVideo = { vid ->
+                    activeVideoRequest = null
+                    viewModel.inspectUrl(vid)
+                },
+                onClose = { lastPos, wasPlaying ->
+                    val shouldResumeAudio = vidReq.resumeAudioOnClose
+                    activeVideoRequest = null
+                    if (shouldResumeAudio) {
+                        viewModel.playerController.resumeAtPosition(lastPos, shouldPlay = wasPlaying)
                     }
                 }
             )
@@ -717,6 +779,7 @@ private fun NowPlayingSheet(
     onOpenSimilar: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenTogether: () -> Unit,
+    onWatchVideo: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
@@ -795,7 +858,7 @@ private fun NowPlayingSheet(
                     )
                 }
 
-                // Segmented Song / Lyrics Pill Switcher
+                // Segmented Song | Video | Lyrics Pill Switcher
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -812,8 +875,20 @@ private fun NowPlayingSheet(
                             .clip(RoundedCornerShape(17.dp))
                             .background(if (!showLyricsInline) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                             .clickable { showLyricsInline = false }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                    if (track.videoId.length == 11) {
+                        Text(
+                            text = strings.videoTabLabel,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(17.dp))
+                                .clickable { onWatchVideo() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                     Text(
                         text = strings.lyricsLabel,
                         color = if (showLyricsInline) Color.White else Color.White.copy(alpha = 0.55f),
@@ -823,7 +898,7 @@ private fun NowPlayingSheet(
                             .clip(RoundedCornerShape(17.dp))
                             .background(if (showLyricsInline) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                             .clickable { showLyricsInline = true }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
 
@@ -1337,6 +1412,7 @@ private fun TranslucentActionPill(
 private fun QualityInspectorSheet(
     inspector: InspectorState,
     strings: UiStrings,
+    onWatchNow: (com.velox.studio.data.ExtractedMedia) -> Unit,
     onPickOption: (com.velox.studio.data.ExtractedMedia, com.velox.studio.data.QualityOption) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1347,12 +1423,32 @@ private fun QualityInspectorSheet(
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .navigationBarsPadding()
     ) {
-        Text(
-            text = strings.selectQuality,
-            color = pal.textPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.selectQuality,
+                color = pal.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            inspector.media?.let { m ->
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(pal.accentBg)
+                        .clickable { onWatchNow(m) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.watchNowBtn, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
 
         when {

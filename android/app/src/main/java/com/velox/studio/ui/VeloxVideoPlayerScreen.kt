@@ -1,0 +1,989 @@
+package com.velox.studio.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.net.Uri
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.VeloxLog
+import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.ExtractedMedia
+import com.velox.studio.data.SearchItem
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+data class VideoPlayerRequest(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String = "",
+    val localFilePath: String = "",
+    val mediaStoreUri: String = "",
+    val initialPositionMs: Long = 0L,
+    val resumeAudioOnClose: Boolean = false
+)
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Native Media3 In-App Video Player (Portrait Theater + Immersive Fullscreen Landscape).
+ * - Zero audio collision: automatically pauses background music on entry and restores on close.
+ * - Supports both offline 1080p/4K local MP4 files AND ad-free live YouTube 1080p adaptive streaming
+ *   via ExoPlayer MergingMediaSource with on-the-fly quality switching (1080p/720p/480p/360p).
+ * - Custom sleek VELOX Cinema overlay: double-tap +/-10s seek, auto-hide controls, speed, Fit/Zoom.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun VeloxVideoPlayerScreen(
+    request: VideoPlayerRequest,
+    viewModel: VeloxViewModel,
+    strings: UiStrings,
+    onSwitchRequest: (VideoPlayerRequest) -> Unit,
+    onDownloadVideo: (String) -> Unit,
+    onClose: (lastPositionMs: Long, wasPlaying: Boolean) -> Unit
+) {
+    val pal = LocalVeloxPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val activeUaRef = remember { AtomicReference("") }
+    val httpFactory = remember {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .addInterceptor { chain ->
+                val ua = activeUaRef.get()
+                val req = if (ua.isNotBlank()) {
+                    chain.request().newBuilder().header("User-Agent", ua).build()
+                } else {
+                    chain.request()
+                }
+                chain.proceed(req)
+            }
+            .build()
+        OkHttpDataSource.Factory(client)
+    }
+    val dataSourceFactory = remember(context) { DefaultDataSource.Factory(context, httpFactory) }
+
+    val exoPlayer = remember(context) {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(attrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableLongStateOf(request.initialPositionMs) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var errorMsg by remember { mutableStateOf("") }
+    var retryNonce by remember { mutableIntStateOf(0) }
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var doubleTapHint by remember { mutableStateOf("") }
+    var zoomFill by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+
+    var extractedMedia by remember(request.videoId) { mutableStateOf<ExtractedMedia?>(null) }
+    var selectedMaxHeight by remember { mutableIntStateOf(1080) }
+    var activePlan by remember(request.videoId) { mutableStateOf<YouTubeEngine.VideoPlaybackPlan?>(null) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var relatedVideos by remember(request.videoId) { mutableStateOf<List<SearchItem>>(emptyList()) }
+
+    val hasLocalFile = remember(request.localFilePath, request.mediaStoreUri) {
+        (request.localFilePath.isNotBlank() && File(request.localFilePath).let { it.exists() && it.length() > 0L }) ||
+            request.mediaStoreUri.isNotBlank()
+    }
+
+    val (cleanTitle, cleanArtist) = remember(request.title, request.artist) {
+        LyricsEngine.cleanDisplayMetadata(request.title, request.artist)
+    }
+
+    fun setFullscreenLandscape(enable: Boolean) {
+        activity?.requestedOrientation = if (enable) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    fun exitPlayer() {
+        val lastPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val playing = exoPlayer.isPlaying
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onClose(lastPos, playing)
+    }
+
+    BackHandler {
+        if (isLandscape) {
+            setFullscreenLandscape(false)
+        } else {
+            exitPlayer()
+        }
+    }
+
+    // Lifecycle & zero audio collision
+    DisposableEffect(Unit) {
+        viewModel.playerController.pauseIfPlaying()
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                val dur = exoPlayer.duration
+                if (dur > 0L) durationMs = dur
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                isPlaying = false
+                errorMsg = error.cause?.message ?: error.message ?: "Video playback error (${error.errorCodeName})"
+                VeloxLog.error("VideoPlayer", "Playback failed: $errorMsg", error.errorCodeName, error)
+            }
+        }
+        exoPlayer.addListener(listener)
+
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.window?.let { win ->
+                WindowCompat.getInsetsController(win, win.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Keep screen awake only while playing
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Immersive system bars in landscape fullscreen
+    LaunchedEffect(isLandscape) {
+        val win = activity?.window ?: return@LaunchedEffect
+        val ctrl = WindowCompat.getInsetsController(win, win.decorView)
+        if (isLandscape) {
+            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            ctrl.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Auto-hide cinema controls after 3.2s when playing
+    LaunchedEffect(controlsVisible, isPlaying) {
+        if (controlsVisible && isPlaying) {
+            delay(3200L)
+            controlsVisible = false
+        }
+    }
+
+    // Clear double-tap seek indicator quickly
+    LaunchedEffect(doubleTapHint) {
+        if (doubleTapHint.isNotBlank()) {
+            delay(650L)
+            doubleTapHint = ""
+        }
+    }
+
+    // Progress ticker
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+            positionMs = pos
+            durationMs = dur
+            delay(250L)
+        }
+    }
+
+    // Load video stream (Local MP4 OR YouTube adaptive 1080p MergingMediaSource)
+    LaunchedEffect(request.videoId, request.localFilePath, request.mediaStoreUri, selectedMaxHeight, retryNonce) {
+        errorMsg = ""
+        isBuffering = true
+        val resumePos = if (exoPlayer.currentPosition > 1000L && extractedMedia != null) {
+            exoPlayer.currentPosition
+        } else {
+            request.initialPositionMs
+        }
+
+        if (hasLocalFile) {
+            val uri = when {
+                request.localFilePath.isNotBlank() && File(request.localFilePath).exists() ->
+                    Uri.fromFile(File(request.localFilePath))
+                else -> Uri.parse(request.mediaStoreUri)
+            }
+            activeUaRef.set("")
+            activePlan = null
+            exoPlayer.setMediaItem(MediaItem.fromUri(uri))
+            exoPlayer.prepare()
+            if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
+            exoPlayer.playWhenReady = true
+            return@LaunchedEffect
+        }
+
+        val media = extractedMedia ?: run {
+            val res = viewModel.youtubeEngine.extractMedia(request.videoId)
+            res.getOrElse { err ->
+                isBuffering = false
+                errorMsg = err.message ?: "Could not load video stream"
+                return@LaunchedEffect
+            }.also { extractedMedia = it }
+        }
+
+        val plan = YouTubeEngine.selectVideoPlaybackPlan(media, selectedMaxHeight)
+        if (plan == null) {
+            isBuffering = false
+            errorMsg = "No playable video stream available"
+            return@LaunchedEffect
+        }
+        activePlan = plan
+        activeUaRef.set(plan.userAgent)
+
+        val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(plan.videoUrl)))
+
+        val mediaSource = if (!plan.audioUrl.isNullOrBlank()) {
+            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(plan.audioUrl)))
+            MergingMediaSource(videoSource, audioSource)
+        } else {
+            videoSource
+        }
+
+        exoPlayer.setMediaSource(mediaSource)
+        exoPlayer.prepare()
+        if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+        exoPlayer.playWhenReady = true
+    }
+
+    // Fetch related videos for Portrait mode panel
+    LaunchedEffect(request.videoId) {
+        if (request.videoId.length == 11) {
+            viewModel.youtubeEngine.fetchRelatedTracks(request.videoId, request.artist)
+                .onSuccess { relatedVideos = it }
+        } else {
+            relatedVideos = emptyList()
+        }
+    }
+
+    val videoSurfaceModifier = if (isLandscape) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isLandscape) Color.Black else pal.bgCanvas)
+            .then(if (!isLandscape) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
+    ) {
+        // 1. Hardware-Accelerated Video Surface + Bespoke VELOX Cinema Overlay
+        Box(
+            modifier = videoSurfaceModifier
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { controlsVisible = !controlsVisible },
+                        onDoubleTap = { offset ->
+                            val isRight = offset.x > size.width / 2f
+                            val delta = if (isRight) 10_000L else -10_000L
+                            val target = (exoPlayer.currentPosition + delta)
+                                .coerceIn(0L, (exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE))
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                            doubleTapHint = if (isRight) "+10s" else "-10s"
+                            VeloxHaptics.tick(view)
+                        }
+                    )
+                }
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        player = exoPlayer
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { pv ->
+                    pv.resizeMode = if (zoomFill) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Double-tap +/-10s feedback pill
+            AnimatedVisibility(
+                visible = doubleTapHint.isNotBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = doubleTapHint,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+
+            // Buffering indicator when controls are hidden
+            if (isBuffering && !controlsVisible && errorMsg.isBlank()) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(38.dp)
+                )
+            }
+
+            // Error Overlay with Retry + External fallback
+            if (errorMsg.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.85f))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = errorMsg,
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 13.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.accentBg)
+                                .clickable { retryNonce++ }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Retry", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (request.mediaStoreUri.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable {
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(Uri.parse(request.mediaStoreUri), "video/*")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.openExternalBtn, color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sleek Cinema Controls Overlay
+            AnimatedVisibility(
+                visible = controlsVisible && errorMsg.isBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.72f),
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Black.copy(alpha = 0.80f)
+                                )
+                            )
+                        )
+                        .padding(horizontal = if (isLandscape) 24.dp else 10.dp, vertical = 8.dp)
+                ) {
+                    // Top Row: Back, Title (in landscape), Quality, Speed, Fit/Zoom
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            if (isLandscape) setFullscreenLandscape(false) else exitPlayer()
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        if (isLandscape) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = cleanTitle,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        val plan = activePlan
+                        if (plan != null && plan.availableHeights.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable { showQualityDialog = true }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.HighQuality, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("${plan.height}p", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = "${"%.2g".format(playbackSpeed)}x",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable {
+                                    val steps = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                    val next = steps[(steps.indexOfFirst { kotlin.math.abs(it - playbackSpeed) < 0.05f } + 1) % steps.size]
+                                    playbackSpeed = next
+                                    exoPlayer.setPlaybackSpeed(next)
+                                    VeloxHaptics.tick(view)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                        if (isLandscape) {
+                            Spacer(Modifier.width(6.dp))
+                            IconButton(
+                                onClick = {
+                                    zoomFill = !zoomFill
+                                    VeloxHaptics.tick(view)
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.AspectRatio, null, tint = if (zoomFill) pal.accentBg else Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+
+                    // Center Transport: -10s | Play/Pause | +10s
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                                VeloxHaptics.tick(view)
+                            },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.Replay10, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.52f))
+                                .clickable {
+                                    VeloxHaptics.tick(view)
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isBuffering) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxDur)
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                                VeloxHaptics.tick(view)
+                            },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.Forward10, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                    }
+
+                    // Bottom Scrim: SeekBar + Time + Fullscreen Toggle
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                    ) {
+                        val frac = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                        VeloxSeekBar(
+                            progress = frac,
+                            onSeekFraction = { f ->
+                                if (durationMs > 0L) {
+                                    val target = (f * durationMs).toLong()
+                                    exoPlayer.seekTo(target)
+                                    positionMs = target
+                                }
+                            },
+                            activeColor = pal.accentBg,
+                            trackColor = Color.White.copy(alpha = 0.28f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${formatDuration(positionMs / 1000L)} / ${formatDuration(durationMs / 1000L)}",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            )
+                            IconButton(
+                                onClick = {
+                                    VeloxHaptics.tick(view)
+                                    setFullscreenLandscape(!isLandscape)
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Portrait Mode Sleek Info + Actions + Up Next Videos Panel
+        if (!isLandscape) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                        Text(
+                            text = cleanTitle,
+                            color = pal.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 23.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        val badge = when {
+                            hasLocalFile -> "OFFLINE"
+                            activePlan != null -> "${activePlan!!.height}p · ${activePlan!!.codecLabel}"
+                            else -> strings.videoLoading
+                        }
+                        Text(
+                            text = "$cleanArtist · $badge",
+                            color = pal.textSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Switch back to Audio Only at exact timestamp
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pal.bgSurfaceElevated)
+                                    .clickable {
+                                        VeloxHaptics.tick(view)
+                                        exitPlayer()
+                                    },
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Headphones, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.audioOnlyBtn, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+
+                            if (!hasLocalFile && request.videoId.length == 11) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.accentBg)
+                                        .clickable {
+                                            VeloxHaptics.confirm(view)
+                                            onDownloadVideo(request.videoId)
+                                        },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Download, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.downloadOffline, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            } else if (request.mediaStoreUri.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.bgSurfaceElevated)
+                                        .clickable {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(Uri.parse(request.mediaStoreUri), "video/*")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(intent)
+                                            }
+                                        },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.OpenInNew, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.openExternalBtn, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                }
+                            }
+
+                            if (request.videoId.length == 11) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.bgSurfaceElevated)
+                                        .clickable {
+                                            runCatching {
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${request.videoId}")
+                                                }
+                                                context.startActivity(Intent.createChooser(send, cleanTitle))
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Share, null, tint = pal.textPrimary, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = pal.border.copy(alpha = 0.5f), thickness = 0.5.dp)
+                }
+
+                if (relatedVideos.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = strings.upNextVideos,
+                            color = pal.textPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp)
+                        )
+                    }
+                    items(relatedVideos, key = { it.videoId }) { rel ->
+                        val (rt, ra) = remember(rel.title, rel.artist) {
+                            LyricsEngine.cleanDisplayMetadata(rel.title, rel.artist)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    VeloxHaptics.tick(view)
+                                    onSwitchRequest(
+                                        VideoPlayerRequest(
+                                            videoId = rel.videoId,
+                                            title = rel.title,
+                                            artist = rel.artist,
+                                            thumbnailUrl = rel.thumbnailUrl,
+                                            initialPositionMs = 0L,
+                                            resumeAudioOnClose = false
+                                        )
+                                    )
+                                }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 112.dp, height = 64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(pal.bgSurface)
+                            ) {
+                                AsyncImage(
+                                    model = rel.thumbnailUrl,
+                                    contentDescription = rt,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (rel.durationText.isNotBlank()) {
+                                    Text(
+                                        text = rel.durationText,
+                                        color = Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.Black.copy(alpha = 0.78f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = rt,
+                                    color = pal.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = ra,
+                                    color = pal.textMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Quality Picker Dialog (1080p / 720p / 480p / 360p)
+    if (showQualityDialog && activePlan != null) {
+        AlertDialog(
+            onDismissRequest = { showQualityDialog = false },
+            containerColor = pal.bgSurface,
+            titleContentColor = pal.textPrimary,
+            title = { Text(strings.qualityLabel, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activePlan!!.availableHeights.forEach { h ->
+                        val active = h == activePlan!!.height
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                                .clickable {
+                                    selectedMaxHeight = h
+                                    showQualityDialog = false
+                                    VeloxHaptics.tick(view)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${h}p${if (h >= 1080) " HD" else ""}",
+                                color = if (active) pal.accentFg else pal.textPrimary,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            )
+                            if (active) {
+                                Text("●", color = pal.accentFg, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQualityDialog = false }) {
+                    Text(strings.cancel, color = pal.accentBg)
+                }
+            }
+        )
+    }
+}

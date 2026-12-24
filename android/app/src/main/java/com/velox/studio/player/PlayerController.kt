@@ -608,6 +608,28 @@ class PlayerController(
         }
     }
 
+    /** Pauses background music when the in-app Video Player opens to guarantee zero audio collision. */
+    fun pauseIfPlaying(): Boolean {
+        val wasPlaying = controller?.isPlaying == true || _state.value.isPlaying
+        if (wasPlaying) {
+            controller?.pause()
+            persistSessionAsync(immediate = true)
+        }
+        return wasPlaying
+    }
+
+    /** Seamlessly resumes background music at the exact timestamp where Video Mode closed. */
+    fun resumeAtPosition(positionMs: Long, shouldPlay: Boolean) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        if (loadedMediaOnce) {
+            controller?.seekTo(clamped)
+            _state.value = _state.value.copy(positionMs = clamped)
+            if (shouldPlay) controller?.play()
+        } else if (shouldPlay && _state.value.currentTrack != null && _state.value.currentIndex in _state.value.queue.indices) {
+            loadAndPlayIndex(_state.value.currentIndex, skipDepth = 0, initialSeekMs = clamped)
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)

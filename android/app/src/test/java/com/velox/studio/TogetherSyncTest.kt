@@ -1,8 +1,11 @@
 package com.velox.studio
 
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
+import com.velox.studio.data.StreamFormat
 import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
 import com.velox.studio.ui.LibrarySortMode
@@ -253,5 +256,44 @@ class TogetherSyncTest {
             tempDir.deleteRecursively()
             extraCache.deleteRecursively()
         }
+    }
+
+    @Test
+    fun videoPlaybackPlanPrefersHardwareH264AdaptivePairAndSupportsQualitySelection() {
+        val audio = StreamFormat(140, "https://cdn/audio.m4a", "audio/mp4", "m4a", "", "mp4a", 0, 0, 0, 128_000L, 4_000_000L, false, true, "VeloxUA")
+        val vp9_1080 = StreamFormat(248, "https://cdn/1080.webm", "video/webm", "webm", "vp9", "", 1920, 1080, 30, 2_500_000L, 20_000_000L, true, false, "VeloxUA")
+        val avc_1080 = StreamFormat(137, "https://cdn/1080.mp4", "video/mp4", "mp4", "avc1.640028", "", 1920, 1080, 60, 4_000_000L, 30_000_000L, true, false, "VeloxUA")
+        val avc_720 = StreamFormat(136, "https://cdn/720.mp4", "video/mp4", "mp4", "avc1.4d401f", "", 1280, 720, 30, 1_500_000L, 12_000_000L, true, false, "VeloxUA")
+        val prog_360 = StreamFormat(18, "https://cdn/360.mp4", "video/mp4", "mp4", "avc1", "mp4a", 640, 360, 30, 600_000L, 5_000_000L, true, true, "VeloxUA")
+
+        val media = ExtractedMedia(
+            videoId = "dQw4w9WgXcQ",
+            title = "Spring",
+            author = "Blender Studio",
+            durationSeconds = 464L,
+            thumbnailUrl = "",
+            sourceUrl = "https://youtu.be/dQw4w9WgXcQ",
+            formats = listOf(audio, vp9_1080, avc_1080, avc_720, prog_360),
+            qualityOptions = emptyList(),
+            bestAudio = audio
+        )
+
+        val plan1080 = YouTubeEngine.selectVideoPlaybackPlan(media, preferredMaxHeight = 1080)!!
+        assertEquals(1080, plan1080.height)
+        assertEquals("H.264", plan1080.codecLabel)
+        assertEquals("https://cdn/1080.mp4", plan1080.videoUrl)
+        assertEquals("https://cdn/audio.m4a", plan1080.audioUrl)
+        assertEquals(listOf(1080, 720, 360), plan1080.availableHeights)
+
+        val plan720 = YouTubeEngine.selectVideoPlaybackPlan(media, preferredMaxHeight = 720)!!
+        assertEquals(720, plan720.height)
+        assertEquals("https://cdn/720.mp4", plan720.videoUrl)
+        assertEquals("https://cdn/audio.m4a", plan720.audioUrl)
+
+        // Progressive fallback when no audio-only stream exists
+        val progOnly = media.copy(formats = listOf(prog_360), bestAudio = null)
+        val planProg = YouTubeEngine.selectVideoPlaybackPlan(progOnly, preferredMaxHeight = 1080)!!
+        assertEquals(360, planProg.height)
+        assertEquals(null, planProg.audioUrl)
     }
 }

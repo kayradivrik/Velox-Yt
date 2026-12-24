@@ -424,6 +424,86 @@ class YouTubeEngine(
             }
         }
 
+        data class VideoPlaybackPlan(
+            val videoUrl: String,
+            val audioUrl: String?,
+            val userAgent: String,
+            val height: Int,
+            val fps: Int,
+            val codecLabel: String,
+            val availableHeights: List<Int>
+        )
+
+        /**
+         * Selects the cleanest hardware-accelerated video playback stream pair (adaptive H.264 + AAC
+         * for ExoPlayer MergingMediaSource, or progressive MP4 fallback) up to [preferredMaxHeight].
+         */
+        fun selectVideoPlaybackPlan(
+            media: ExtractedMedia,
+            preferredMaxHeight: Int = 1080
+        ): VideoPlaybackPlan? {
+            val videoFormats = media.formats.filter { it.hasVideo && it.url.isNotBlank() && it.height in 144..2160 }
+            if (videoFormats.isEmpty()) return null
+
+            val availableHeights = videoFormats
+                .map { it.height }
+                .distinct()
+                .sortedDescending()
+
+            val targetHeight = availableHeights.firstOrNull { it <= preferredMaxHeight }
+                ?: availableHeights.last()
+
+            val bestAudio = media.bestAudio ?: media.formats
+                .filter { it.hasAudio && !it.hasVideo && it.url.isNotBlank() }
+                .maxByOrNull { it.bitrate }
+
+            // 1. Prefer adaptive video + audio at targetHeight (H.264/avc1 preferred for universal HW decode)
+            val atTarget = videoFormats.filter { it.height == targetHeight }
+            val progressiveAtTarget = atTarget.firstOrNull { it.hasAudio }
+            val adaptiveAtTarget = atTarget
+                .filter { !it.hasAudio }
+                .sortedWith(
+                    compareByDescending<StreamFormat> { it.videoCodec.contains("avc", ignoreCase = true) || it.container.equals("mp4", ignoreCase = true) }
+                        .thenByDescending { it.fps }
+                        .thenByDescending { it.bitrate }
+                )
+                .firstOrNull()
+
+            if (adaptiveAtTarget != null && bestAudio != null) {
+                return VideoPlaybackPlan(
+                    videoUrl = adaptiveAtTarget.url,
+                    audioUrl = bestAudio.url,
+                    userAgent = adaptiveAtTarget.userAgent.ifBlank { bestAudio.userAgent },
+                    height = adaptiveAtTarget.height,
+                    fps = adaptiveAtTarget.fps.coerceAtLeast(24),
+                    codecLabel = when {
+                        adaptiveAtTarget.videoCodec.contains("avc", true) -> "H.264"
+                        adaptiveAtTarget.videoCodec.contains("vp9", true) -> "VP9"
+                        adaptiveAtTarget.videoCodec.contains("av01", true) -> "AV1"
+                        else -> adaptiveAtTarget.container.uppercase()
+                    },
+                    availableHeights = availableHeights
+                )
+            }
+
+            // 2. Fallback to progressive stream (muxed video + audio in one URL)
+            val fallbackProg = progressiveAtTarget
+                ?: videoFormats.filter { it.hasAudio }.maxByOrNull { it.height }
+            if (fallbackProg != null) {
+                return VideoPlaybackPlan(
+                    videoUrl = fallbackProg.url,
+                    audioUrl = null,
+                    userAgent = fallbackProg.userAgent,
+                    height = fallbackProg.height,
+                    fps = fallbackProg.fps.coerceAtLeast(24),
+                    codecLabel = fallbackProg.container.uppercase(),
+                    availableHeights = availableHeights
+                )
+            }
+
+            return null
+        }
+
         fun buildQualityOptions(formats: List<StreamFormat>): List<QualityOption> {
             val audios = formats.filter { it.hasAudio && !it.hasVideo }
             fun pickAudio(preferMp4: Boolean): StreamFormat? {

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v3.4.0-dc2626?style=flat-square" alt="Release v3.4.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v3.5.0-dc2626?style=flat-square" alt="Release v3.5.0" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20ImGui-18181b?style=flat-square" alt="C++20" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Direct Downloads (`v3.4.0`)
+## Direct Downloads (`v3.5.0`)
 
 | Platform | Package | Highlights | Download |
 |---|---|---|---|
-| **Android 8.0+ (SDK 26–35)** | `VELOX-v3.4.0-android.apk` | 100% Local Profile (Photo + Name + Bio Onboarding), Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, VELOX Together, 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.4.0/VELOX-v3.4.0-android.apk) |
-| **Windows x64 (Installer)** | `VELOX-Setup-v3.4.0-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.4.0/VELOX-Setup-v3.4.0-win64.exe) |
-| **Windows x64 (Portable)** | `VELOX-v3.4.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.4.0/VELOX-v3.4.0-win64-portable.zip) |
-| **Linux x64 (CLI)** | `VELOX-v3.4.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.4.0/VELOX-v3.4.0-linux-x64.tar.gz) |
+| **Android 8.0+ (SDK 26–35)** | `VELOX-v3.5.0-android.apk` | 100% Local Profile (Photo + Name + Bio Onboarding), Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, VELOX Together, 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.5.0/VELOX-v3.5.0-android.apk) |
+| **Windows x64 (Installer)** | `VELOX-Setup-v3.5.0-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.5.0/VELOX-Setup-v3.5.0-win64.exe) |
+| **Windows x64 (Portable)** | `VELOX-v3.5.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.5.0/VELOX-v3.5.0-win64-portable.zip) |
+| **Linux x64 (CLI)** | `VELOX-v3.5.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.5.0/VELOX-v3.5.0-linux-x64.tar.gz) |
 
 > [!IMPORTANT]
 > **Educational & Legal Notice:** VELOX Studio is an independent, non-commercial, open-source systems programming project created strictly for educational, research, and lawful personal archiving purposes (such as user-owned, Creative Commons, or public-domain media). It is **not** affiliated with or endorsed by Google LLC, YouTube, or any third-party media platform. VELOX **explicitly refuses DRM-protected streams**, never bypasses paywalls, and hosts zero copyrighted media. By downloading or using this software, you accept sole responsibility for complying with applicable copyright laws and third-party Terms of Service. See the full [Legal Disclaimer & Compliance Policy](#legal-disclaimer-acceptable-use--compliance) below.
@@ -84,7 +84,8 @@ Built from scratch in **Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 
 - **Editorial Discover & Live Search (No URL Pasting Required):**
   - Time-aware greeting, **Hero Spotlight Card**, **Recently Played** album shelf, **1-Tap Mood & Genre Radio** (`For You`, `Top Hits`, `Hip-Hop`, `Chill & Lo-Fi`, `Workout`, `Rock`, `Phonk`, `Acoustic`, `90s & 2000s`), and personalized YouTube Radio recommendations (`/youtubei/v1/next`).
   - Dedicated **Search** tab with ~50ms live YouTube autocomplete suggestions, recent search chips, 2-column genre browse grid, and full **YouTube Playlist (`PL...` / `RD...`) Import & Batch Download**.
-- **Flagship Full-Screen Player & Synced Lyrics:**
+- **Flagship Full-Screen Player, In-App 1080p Video & Synced Lyrics:**
+  - Seamless **`Song | Video | Lyrics`** mode switcher with native Media3 `PlayerView` + `MergingMediaSource` ad-free 1080p/720p streaming, local 1080p/4K MP4 playback, double-tap ±10s seek, quality picker, speed control, Fit/Zoom, and immersive fullscreen landscape mode.
   - Full-bleed seamless blurred cover backdrop, edge-to-edge cropped artwork, custom 3dp `VeloxSeekBar`, translucent pill actions, and minimalist `UP NEXT · LYRICS · SIMILAR` dock.
   - **Fail-Safe Synced Karaoke Lyrics:** Auto-scrolling timed lyrics (tap any line to seek) with offline disk cache — strictly non-blocking so network errors never affect playback.
   - **Autoplay Radio**, **Crossfade (Off / 3s / 5s / 8s)**, **Playback Speed (0.75x–2.0x)**, **Sleep Timer (minutes + End of Current Song)**, **Swipe-to-Remove & Reorderable Queue**, and full **Android Auto (`MediaLibraryService`)** car library browsing & voice search.
