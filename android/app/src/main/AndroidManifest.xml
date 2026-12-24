@@ -40,13 +40,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Background Media3 Audio Service (screen-off playback, lock-screen art & Bluetooth controls) -->
+        <!-- Android Auto Media App Declaration (Car Head-Unit Library Browsing) -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!-- Background Media3 Library Service (screen-off playback, lock-screen art, Bluetooth & Android Auto) -->
         <service
             android:name=".player.VeloxPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -72,9 +74,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -318,7 +323,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onToggleLike = { viewModel.toggleLikeWithSmartSync(curTrack) },
                     onDownloadOffline = { viewModel.quickDownloadTrack(curTrack) },
                     onAddToPlaylist = { trackForPlaylistDialog = curTrack },
-                    onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) }
+                    onSetSleepMinutes = { viewModel.playerController.setSleepTimerMinutes(it) },
+                    onSetSleepEndOfTrack = { viewModel.playerController.setSleepAtEndOfTrack(true) }
                 )
             }
         }
@@ -675,7 +681,8 @@ private fun NowPlayingSheet(
     onToggleLike: () -> Unit,
     onDownloadOffline: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onSetSleepMinutes: (Int) -> Unit
+    onSetSleepMinutes: (Int) -> Unit,
+    onSetSleepEndOfTrack: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
     val track = playback.currentTrack ?: return
@@ -1175,12 +1182,15 @@ private fun NowPlayingSheet(
                             Icon(Icons.Rounded.Bedtime, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (playback.sleepTimerRemainingSec > 0) {
-                                    formatDuration(playback.sleepTimerRemainingSec.toLong())
-                                } else strings.sleepTimer,
-                                color = pal.textPrimary,
+                                text = when {
+                                    playback.sleepAtEndOfTrack -> strings.sleepEndOfTrack
+                                    playback.sleepTimerRemainingSec > 0 -> formatDuration(playback.sleepTimerRemainingSec.toLong())
+                                    else -> strings.sleepTimer
+                                },
+                                color = if (playback.sleepAtEndOfTrack || playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.textPrimary,
                                 fontSize = 12.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1202,6 +1212,26 @@ private fun NowPlayingSheet(
             title = { Text(strings.sleepTimer) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // End of current song option
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (playback.sleepAtEndOfTrack) pal.accentBg else pal.bgSurfaceElevated)
+                            .clickable {
+                                onSetSleepEndOfTrack()
+                                showSleepDialog = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.sleepEndOfTrack,
+                            color = if (playback.sleepAtEndOfTrack) pal.accentFg else pal.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     listOf(0, 15, 30, 45, 60).forEach { mins ->
                         Row(
                             modifier = Modifier
@@ -1414,6 +1444,7 @@ private fun QualityInspectorSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueAndSimilarSheet(
     playback: PlaybackUiState,
@@ -1471,53 +1502,117 @@ private fun QueueAndSimilarSheet(
                 modifier = Modifier.height(380.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(playback.queue.indices.toList()) { idx ->
-                    val item = playback.queue[idx]
+                items(
+                    items = playback.queue.mapIndexed { i, t -> i to t },
+                    key = { (i, t) -> "${i}_${t.id}_${t.videoId}" }
+                ) { (idx, item) ->
                     val isCurrent = idx == playback.currentIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isCurrent) pal.bgSurfaceElevated else pal.bgCanvas)
-                            .border(
-                                1.dp,
-                                if (isCurrent) pal.accentBg else pal.border,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { viewModel.playerController.playFromQueueIndex(idx) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isCurrent) "▶" else "${idx + 1}",
-                            color = if (isCurrent) pal.accentBg else pal.textMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.width(24.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                color = pal.textPrimary,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = item.artist,
-                                color = pal.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
+                        LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+                    }
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart && !isCurrent) {
+                                viewModel.playerController.removeFromQueue(idx)
+                                true
+                            } else {
+                                false
+                            }
                         }
-                        if (!isCurrent) {
-                            IconButton(
-                                onClick = { viewModel.playerController.removeFromQueue(idx) },
-                                modifier = Modifier.size(30.dp)
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = !isCurrent,
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pal.danger.copy(alpha = 0.85f))
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.CenterEnd
                             ) {
-                                Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = strings.delete,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isCurrent) pal.bgSurfaceElevated else pal.bgCanvas)
+                                .border(
+                                    1.dp,
+                                    if (isCurrent) pal.accentBg else pal.border,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { viewModel.playerController.playFromQueueIndex(idx) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isCurrent) "▶" else "${idx + 1}",
+                                color = if (isCurrent) pal.accentBg else pal.textMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                modifier = Modifier.width(24.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cleanTitle,
+                                    color = pal.textPrimary,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cleanArtist,
+                                    color = pal.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (playback.queue.size > 1) {
+                                IconButton(
+                                    onClick = { viewModel.playerController.moveQueueItem(idx, idx - 1) },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move up",
+                                        tint = if (idx > 0) pal.textSecondary else pal.textMuted.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.playerController.moveQueueItem(idx, idx + 1) },
+                                    enabled = idx < playback.queue.lastIndex,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Move down",
+                                        tint = if (idx < playback.queue.lastIndex) pal.textSecondary else pal.textMuted.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (!isCurrent) {
+                                IconButton(
+                                    onClick = { viewModel.playerController.removeFromQueue(idx) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }

@@ -46,6 +46,7 @@ data class PlaybackUiState(
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val sleepTimerRemainingSec: Int = 0,
+    val sleepAtEndOfTrack: Boolean = false,
     val audioSpecLabel: String = "",
     val playbackError: String = "",
     val recommendedTracks: List<SearchItem> = emptyList(),
@@ -312,6 +313,7 @@ class PlayerController(
                             _state.value.repeatMode == Player.REPEAT_MODE_ALL ||
                             libraryStore.settings.value.autoplayRadioEnabled
                         if (cfMs > 0L && dur > cfMs + 2500L && hasNext &&
+                            !_state.value.sleepAtEndOfTrack &&
                             _state.value.repeatMode != Player.REPEAT_MODE_ONE
                         ) {
                             val remaining = dur - pos
@@ -404,6 +406,14 @@ class PlayerController(
         if (index !in s.queue.indices || index == s.currentIndex) return
         val nextQ = s.queue.toMutableList().apply { removeAt(index) }
         val nextCurIdx = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex
+        _state.value = s.copy(queue = nextQ, currentIndex = nextCurIdx)
+        persistSessionAsync(immediate = true)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val s = _state.value
+        val (nextQ, nextCurIdx) = reorderQueue(s.queue, s.currentIndex, fromIndex, toIndex)
+        if (nextQ === s.queue && nextCurIdx == s.currentIndex) return
         _state.value = s.copy(queue = nextQ, currentIndex = nextCurIdx)
         persistSessionAsync(immediate = true)
     }
@@ -750,6 +760,14 @@ class PlayerController(
     private fun onTrackEnded() {
         val s = _state.value
         if (s.queue.isEmpty()) return
+        if (s.sleepAtEndOfTrack) {
+            _state.value = s.copy(sleepAtEndOfTrack = false, isPlaying = false)
+            controller?.pause()
+            controller?.volume = s.volume
+            persistSessionAsync(immediate = true)
+            VeloxLog.info("Player", "Sleep timer stopped playback at end of current track", "SLEEP_TRACK_END")
+            return
+        }
         when (s.repeatMode) {
             Player.REPEAT_MODE_ONE -> {
                 seekTo(0L)
@@ -815,14 +833,22 @@ class PlayerController(
         persistSessionAsync(immediate = true)
     }
 
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        _state.value = _state.value.copy(
+            sleepTimerRemainingSec = 0,
+            sleepAtEndOfTrack = enabled
+        )
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         sleepTimerJob?.cancel()
         if (minutes <= 0) {
-            _state.value = _state.value.copy(sleepTimerRemainingSec = 0)
+            _state.value = _state.value.copy(sleepTimerRemainingSec = 0, sleepAtEndOfTrack = false)
             return
         }
         var remSec = minutes * 60
-        _state.value = _state.value.copy(sleepTimerRemainingSec = remSec)
+        _state.value = _state.value.copy(sleepTimerRemainingSec = remSec, sleepAtEndOfTrack = false)
         sleepTimerJob = scope.launch {
             while (remSec > 0 && isActive) {
                 delay(1000L)
@@ -898,5 +924,28 @@ class PlayerController(
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         controller = null
+    }
+
+    companion object {
+        fun reorderQueue(
+            queue: List<LibraryTrack>,
+            currentIndex: Int,
+            fromIndex: Int,
+            toIndex: Int
+        ): Pair<List<LibraryTrack>, Int> {
+            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+                return queue to currentIndex
+            }
+            val nextQ = queue.toMutableList()
+            val moved = nextQ.removeAt(fromIndex)
+            nextQ.add(toIndex, moved)
+            val nextCur = when {
+                currentIndex == fromIndex -> toIndex
+                fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+                fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+                else -> currentIndex
+            }
+            return nextQ to nextCur
+        }
     }
 }

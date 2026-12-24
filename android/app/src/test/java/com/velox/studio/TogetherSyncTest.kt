@@ -2,6 +2,8 @@ package com.velox.studio
 
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.data.LibraryStore
+import com.velox.studio.data.LibraryTrack
+import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -160,5 +162,39 @@ class TogetherSyncTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun queueReorderUpdatesOrderAndCurrentIndexAccurately() {
+        val tracks = (0..3).map { i ->
+            LibraryTrack(
+                id = "t$i",
+                videoId = "vid0000000$i",
+                title = "Track $i",
+                artist = "Artist",
+                durationSeconds = 180L,
+                thumbnailUrl = ""
+            )
+        }
+
+        // Move currently playing track (idx 1) down to idx 2
+        val (q1, cur1) = PlayerController.reorderQueue(tracks, currentIndex = 1, fromIndex = 1, toIndex = 2)
+        assertEquals(listOf("t0", "t2", "t1", "t3"), q1.map { it.id })
+        assertEquals(2, cur1)
+
+        // Move track after current (idx 3) above current (to idx 0) -> current shifts +1
+        val (q2, cur2) = PlayerController.reorderQueue(q1, currentIndex = cur1, fromIndex = 3, toIndex = 0)
+        assertEquals(listOf("t3", "t0", "t2", "t1"), q2.map { it.id })
+        assertEquals(3, cur2)
+
+        // Move track before current (idx 0) after current (to idx 3) -> current shifts -1
+        val (q3, cur3) = PlayerController.reorderQueue(q2, currentIndex = cur2, fromIndex = 0, toIndex = 3)
+        assertEquals(listOf("t0", "t2", "t1", "t3"), q3.map { it.id })
+        assertEquals(2, cur3)
+
+        // Out-of-bounds guard returns unchanged
+        val (q4, cur4) = PlayerController.reorderQueue(q3, currentIndex = cur3, fromIndex = 0, toIndex = 99)
+        assertEquals(q3, q4)
+        assertEquals(cur3, cur4)
     }
 }

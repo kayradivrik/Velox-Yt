@@ -2,20 +2,31 @@ package com.velox.studio.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.velox.studio.MainActivity
 import com.velox.studio.VeloxApp
+import com.velox.studio.core.LyricsEngine
+import com.velox.studio.data.LibraryTrack
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,10 +57,17 @@ object StreamHeaderRegistry {
     fun clear() = synchronized(lock) { lru.clear() }
 }
 
+/**
+ * Media3 MediaLibraryService powering:
+ * - Screen-off background audio playback & Bluetooth metadata/controls
+ * - Native 5-band Equalizer & BassBoost attachment
+ * - Full Android Auto / Car Head-Unit library browsing & voice search
+ *   (Offline Music, Liked Songs, Recently Played, and User Playlists)
+ */
 @OptIn(UnstableApi::class)
-class VeloxPlaybackService : MediaSessionService() {
+class VeloxPlaybackService : MediaLibraryService() {
 
-    private var mediaSession: MediaSession? = null
+    private var mediaLibrarySession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
 
     override fun onCreate() {
@@ -119,13 +137,13 @@ class VeloxPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, exo)
+        mediaLibrarySession = MediaLibrarySession.Builder(this, exo, VeloxAutoLibraryCallback())
             .setSessionActivity(sessionActivityIntent)
             .build()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        return mediaLibrarySession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -137,12 +155,201 @@ class VeloxPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         VeloxAudioEffects.release()
-        mediaSession?.run {
+        mediaLibrarySession?.run {
             player.release()
             release()
         }
-        mediaSession = null
+        mediaLibrarySession = null
         player = null
         super.onDestroy()
+    }
+
+    private inner class VeloxAutoLibraryCallback : MediaLibrarySession.Callback {
+
+        private fun libraryStore() = (application as? VeloxApp)?.libraryStore
+
+        private fun isTurkish(): Boolean = libraryStore()?.settings?.value?.language != "en"
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val rootItem = buildBrowsableNode(
+                id = NODE_ROOT,
+                title = "VELOX",
+                mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+            )
+            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val store = libraryStore()
+                ?: return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+            val tr = isTurkish()
+
+            val items: List<MediaItem> = when {
+                parentId == NODE_ROOT -> listOf(
+                    buildBrowsableNode(NODE_MUSIC, if (tr) "Müzikler" else "Music", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
+                    buildBrowsableNode(NODE_LIKED, if (tr) "Beğenilenler" else "Liked", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+                    buildBrowsableNode(NODE_RECENT, if (tr) "Son Çalınanlar" else "Recently Played", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
+                    buildBrowsableNode(NODE_PLAYLISTS, if (tr) "Listeler" else "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                )
+                parentId == NODE_MUSIC -> offlineAudioTracks().map { it.toCarMediaItem() }
+                parentId == NODE_LIKED -> {
+                    val likedIds = store.likedIds.value
+                    offlineAudioTracks().filter { likedIds.contains(it.videoId) }.map { it.toCarMediaItem() }
+                }
+                parentId == NODE_RECENT -> {
+                    val offlineByVid = offlineAudioTracks().associateBy { it.videoId }
+                    store.recentlyPlayed.value.mapNotNull { offlineByVid[it.videoId] }.map { it.toCarMediaItem() }
+                }
+                parentId == NODE_PLAYLISTS -> {
+                    store.playlists.value.map { pl ->
+                        buildBrowsableNode(
+                            id = "$PREFIX_PLAYLIST${pl.id}",
+                            title = pl.name,
+                            mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST
+                        )
+                    }
+                }
+                parentId.startsWith(PREFIX_PLAYLIST) -> {
+                    val plId = parentId.removePrefix(PREFIX_PLAYLIST)
+                    val pl = store.playlists.value.firstOrNull { it.id == plId }
+                    val byId = offlineAudioTracks().associateBy { it.id }
+                    pl?.trackIds?.mapNotNull { byId[it] }?.map { it.toCarMediaItem() }.orEmpty()
+                }
+                else -> emptyList()
+            }
+
+            val fromIdx = (page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)).coerceAtMost(items.size)
+            val toIdx = (fromIdx + pageSize.coerceAtLeast(1)).coerceAtMost(items.size)
+            val paged = ImmutableList.copyOf(items.subList(fromIdx, toIdx))
+            return Futures.immediateFuture(LibraryResult.ofItemList(paged, params))
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val track = findPlayableTrackByMediaId(mediaId)
+                ?: return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+            return Futures.immediateFuture(LibraryResult.ofItem(track.toCarMediaItem(), null))
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val resolved = mediaItems.map { item ->
+                // Preserve items that already carry a playable URI (e.g. from PlayerController)
+                if (item.localConfiguration != null) {
+                    item
+                } else {
+                    findPlayableTrackByMediaId(item.mediaId)?.toCarMediaItem() ?: item
+                }
+            }.toMutableList()
+            return Futures.immediateFuture(resolved)
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            val count = searchOfflineTracks(query).size
+            session.notifySearchResultChanged(browser, query, count, params)
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val matches = searchOfflineTracks(query).map { it.toCarMediaItem() }
+            val fromIdx = (page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)).coerceAtMost(matches.size)
+            val toIdx = (fromIdx + pageSize.coerceAtLeast(1)).coerceAtMost(matches.size)
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(matches.subList(fromIdx, toIdx)), params))
+        }
+
+        private fun offlineAudioTracks(): List<LibraryTrack> {
+            val store = libraryStore() ?: return emptyList()
+            return store.tracks.value.filter { t ->
+                !t.isVideo && !t.isMissing && t.localMediaPath.isNotBlank() &&
+                    File(t.localMediaPath).let { it.exists() && it.length() > 0L }
+            }
+        }
+
+        private fun findPlayableTrackByMediaId(mediaId: String): LibraryTrack? {
+            val cleanId = mediaId.removePrefix(PREFIX_TRACK)
+            return offlineAudioTracks().firstOrNull { it.id == cleanId || it.videoId == cleanId }
+        }
+
+        private fun searchOfflineTracks(query: String): List<LibraryTrack> {
+            val q = query.trim()
+            if (q.isBlank()) return offlineAudioTracks().take(25)
+            return offlineAudioTracks().filter { t ->
+                t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true)
+            }
+        }
+
+        private fun buildBrowsableNode(id: String, title: String, mediaType: Int): MediaItem {
+            val metadata = MediaMetadata.Builder()
+                .setTitle(title)
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .setMediaType(mediaType)
+                .build()
+            return MediaItem.Builder()
+                .setMediaId(id)
+                .setMediaMetadata(metadata)
+                .build()
+        }
+
+        private fun LibraryTrack.toCarMediaItem(): MediaItem {
+            val (cleanTitle, cleanArtist) = LyricsEngine.cleanDisplayMetadata(title, artist)
+            val artUri = when {
+                localCoverPath.isNotBlank() && File(localCoverPath).exists() -> Uri.fromFile(File(localCoverPath))
+                thumbnailUrl.isNotBlank() -> Uri.parse(thumbnailUrl)
+                else -> null
+            }
+            val meta = MediaMetadata.Builder()
+                .setTitle(cleanTitle)
+                .setArtist(cleanArtist)
+                .setArtworkUri(artUri)
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .build()
+            return MediaItem.Builder()
+                .setMediaId("$PREFIX_TRACK$id")
+                .setUri(Uri.fromFile(File(localMediaPath)))
+                .setMediaMetadata(meta)
+                .build()
+        }
+    }
+
+    companion object {
+        const val NODE_ROOT = "velox_root"
+        const val NODE_MUSIC = "node_music"
+        const val NODE_LIKED = "node_liked"
+        const val NODE_RECENT = "node_recent"
+        const val NODE_PLAYLISTS = "node_playlists"
+        const val PREFIX_PLAYLIST = "pl_"
+        const val PREFIX_TRACK = "trk_"
     }
 }
