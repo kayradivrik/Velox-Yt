@@ -74,7 +74,8 @@ import com.velox.studio.core.YouTubeEngine
 @Composable
 fun SearchScreen(
     viewModel: VeloxViewModel,
-    strings: UiStrings
+    strings: UiStrings,
+    onWatchVideo: (com.velox.studio.data.SearchItem) -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val settings by viewModel.libraryStore.settings.collectAsState()
@@ -320,10 +321,23 @@ fun SearchScreen(
                         }
                     }
                     items(results, key = { it.videoId }) { item ->
+                        val isVideoItem = remember(item.videoId, item.title, item.artist, item.durationSeconds) {
+                            !YouTubeEngine.isLikelyMusicTrack(item.title, item.artist, item.durationSeconds)
+                        }
                         EditorialTrackRow(
                             item = item,
                             isOffline = downloadedIds.contains(item.videoId),
-                            onPlay = { viewModel.playSearchItem(item, results) },
+                            showVideoBadge = isVideoItem,
+                            onPlay = {
+                                if (isVideoItem) {
+                                    onWatchVideo(item)
+                                } else {
+                                    val musicResults = results.filter {
+                                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
+                                    }.ifEmpty { listOf(item) }
+                                    viewModel.playSearchItem(item, musicResults)
+                                }
+                            },
                             onAddQueue = { viewModel.addToQueueSearchItem(item) },
                             onQuickAudio = { viewModel.quickDownloadAudio(item) },
                             onInspect = { viewModel.inspectUrl(item.videoId) }

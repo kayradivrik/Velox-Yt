@@ -310,4 +310,23 @@ class TogetherSyncTest {
         assertEquals(1_048_576L, YouTubeChunkedDataSource.computeSliceLength(2 * chunk, 5_242_880L, chunk))
         assertEquals(0L, YouTubeChunkedDataSource.computeSliceLength(5_242_880L, 5_242_880L, chunk))
     }
+
+    @Test
+    fun musicClassifierSeparatesSongsFromGamingNewsAndLongVideos() {
+        // Real non-music YouTube videos must be rejected from Music Discover & Autoplay
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("GÜROL'a Neden Hiçbir Şey Olmuyor? - Minecraft", "Gürol Çalışkan", 23 * 60 + 12))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("KAYIP ARKADAŞIMI BULDUM - Minecraft", "Gürol Çalışkan", 23 * 60 + 12))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("Merdan Yanardağ: Başı dik girdim başı dik çıktım!", "Tele3 Haber", 62 * 60 + 24))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("I Tested AI Experiments!", "Topper Guild", 28 * 60 + 10))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("SOMETHING IS WRONG WITH THESE BABIES...", "Lia", 27 * 60 + 28))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("En Çok Dinlenen Şarkılar \\ Türkçe Pop Mix", "Müzik Kutusu", 50 * 60 + 40))
+        assertFalse(YouTubeEngine.isLikelyMusicTrack("Quick Valorant Clip", "GamerChannel", 28L))
+
+        // Real songs & music channels must always pass
+        assertTrue(YouTubeEngine.isLikelyMusicTrack("Pilli Bebek - Bak", "Pilli Bebek", 4 * 60 + 10))
+        assertTrue(YouTubeEngine.isLikelyMusicTrack("Kayra - Hikaye Bitti Çoktan", "Kayra", 3 * 60 + 45))
+        assertTrue(YouTubeEngine.isLikelyMusicTrack("Prensesin Uykusuyum", "Redd - Topic", 4 * 60 + 26))
+        assertTrue(YouTubeEngine.isLikelyMusicTrack("Nirvana - Smells Like Teen Spirit (Official Music Video)", "NirvanaVEVO", 5 * 60 + 1))
+        assertTrue(YouTubeEngine.isLikelyMusicTrack("Metallica - Master of Puppets (Official Audio)", "Metallica", 8 * 60 + 36))
+    }
 }

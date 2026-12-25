@@ -200,25 +200,42 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         _discoverError.value = ""
         viewModelScope.launch {
             if (moodId == "for_you") {
-                val recent = libraryStore.recentlyPlayed.value.firstOrNull { it.videoId.length == 11 }
-                val likedId = libraryStore.likedIds.value.firstOrNull { it.length == 11 }
-                val libTrack = libraryStore.tracks.value.firstOrNull { !it.isVideo && it.videoId.length == 11 }
-                val seedTrack = recent ?: libTrack
+                // Strictly pick a verified MUSIC seed (never a Minecraft / news / long video!)
+                val recentMusic = libraryStore.recentlyPlayed.value.firstOrNull {
+                    !it.isVideo && it.videoId.length == 11 &&
+                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
+                }
+                val libMusic = libraryStore.tracks.value.firstOrNull {
+                    !it.isVideo && it.videoId.length == 11 &&
+                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
+                }
+                val likedId = libraryStore.likedIds.value.firstOrNull { id ->
+                    id.length == 11 && libraryStore.tracks.value.none { t -> t.videoId == id && t.isVideo }
+                }
+                val seedTrack = recentMusic ?: libMusic
                 val seedVid = seedTrack?.videoId ?: likedId
 
                 if (!seedVid.isNullOrBlank()) {
-                    val res = youtubeEngine.fetchRelatedTracks(seedVid, fallbackArtist = seedTrack?.artist.orEmpty())
+                    val res = youtubeEngine.fetchRelatedTracks(
+                        videoId = seedVid,
+                        fallbackArtist = seedTrack?.artist.orEmpty(),
+                        musicOnly = true
+                    )
                     val items = res.getOrDefault(emptyList())
-                    if (items.isNotEmpty()) {
+                    if (items.size >= 3) {
                         _discoverTracks.value = items
-                        _discoverSubtitle.value = seedTrack?.title ?: ""
+                        _discoverSubtitle.value = seedTrack?.let {
+                            com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(it.title, it.artist).first
+                        }.orEmpty()
                         _isLoadingDiscover.value = false
                         return@launch
                     }
                 }
                 val fallbackQuery = if (lang == "en") "Top pop hits songs 2025" else "Türkçe hit şarkılar 2025"
                 val res = youtubeEngine.search(fallbackQuery, lang = lang)
-                res.onSuccess { items ->
+                res.onSuccess { rawItems ->
+                    val musicOnly = rawItems.filter { YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                    val items = if (musicOnly.size >= 3) musicOnly else rawItems
                     _discoverTracks.value = items
                     _discoverSubtitle.value = ""
                     if (items.isEmpty()) _discoverError.value = "No recommendations loaded"
@@ -230,7 +247,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 val preset = MOOD_PRESETS.firstOrNull { it.id == moodId } ?: MOOD_PRESETS[1]
                 val q = if (lang == "en") preset.queryEn else preset.queryTr
                 val res = youtubeEngine.search(q, lang = lang)
-                res.onSuccess { items ->
+                res.onSuccess { rawItems ->
+                    val musicOnly = rawItems.filter { YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                    val items = if (musicOnly.size >= 3) musicOnly else rawItems
                     _discoverTracks.value = items
                     _discoverSubtitle.value = ""
                     if (items.isEmpty()) _discoverError.value = "No songs found"

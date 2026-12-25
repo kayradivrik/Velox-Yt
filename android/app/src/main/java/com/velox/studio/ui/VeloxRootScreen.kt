@@ -279,7 +279,20 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         onOpenTogether = { showTogetherSheet = true },
                         onOpenProfile = { showProfileSheet = true }
                     )
-                    1 -> SearchScreen(viewModel = viewModel, strings = strings)
+                    1 -> SearchScreen(
+                        viewModel = viewModel,
+                        strings = strings,
+                        onWatchVideo = { item ->
+                            activeVideoRequest = VideoPlayerRequest(
+                                videoId = item.videoId,
+                                title = item.title,
+                                artist = item.artist,
+                                thumbnailUrl = item.thumbnailUrl,
+                                initialPositionMs = 0L,
+                                resumeAudioOnClose = false
+                            )
+                        }
+                    )
                     2 -> LibraryScreen(
                         viewModel = viewModel,
                         strings = strings,

@@ -468,6 +468,54 @@ class YouTubeEngine(
             }
         }
 
+        private val STRONG_MUSIC_CHANNEL_RE = Regex(
+            """(\bvevo\b|-\s*topic$|\brecords\b|\bmusic\b|\bmüzik\b|\bmuzik\b|\bnetd\b|\bncs\b|\bsoundtrack\b|\bplak\b|\byapım\b|\byapim\b)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val STRONG_MUSIC_TITLE_RE = Regex(
+            """(\bofficial\s*(music\s*)?video\b|\bofficial\s*audio\b|\blyrics?\b|\bsözleri\b|\bklip\b|\bremix\b|\bacoustic\b|\bakustik\b|\bcover\b|\bfeat\.?\b|\bft\.?\b|\bprod\.?\b|\bşarkı\b|\bsarki\b|\bmüzik\b|\balbüm\b|\balbum\b|\binstrumental\b|\bost\b|\blive\s*session\b)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val NON_MUSIC_VIDEO_RE = Regex(
+            """(\bminecraft\b|\broblox\b|\bvalorant\b|\bcsgo\b|\bcs2\b|\bfortnite\b|\bgta\b|\bpubg\b|\bbrawl\s*stars\b|\bgameplay\b|\bplaythrough\b|\bwalkthrough\b|\bspeedrun\b|\blet'?s\s*play\b|\bhaber\b|\btele1\b|\btele3\b|\bhabertürk\b|\bhalk\s*tv\b|\bsözcü\b|\bcnn\s*türk\b|\bntv\b|\bcanlı\s*yayın\b|\bröportaj\b|\bpodcast\b|\bvlog\b|\breaction\b|\btepki\b|\binceleme\b|\breview\b|\bunboxing\b|\bkutu\s*açılımı\b|\btutorial\b|\bnasıl\s*yapılır\b|\bhow\s*to\b|\bexperiments?\b|\bchallenge\b|\bprank\b|\bbelgesel\b|\bdocumentary\b|\bmaç\s*özeti\b|\bhighlights\b|\bbölüm\s*\d+|\bepisode\s*\d+|\bsomething\s+is\s+wrong\b)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * Classifies whether a YouTube item is a music track vs. a general non-music video
+         * (gaming, news, podcast, vlog, documentary, Shorts).
+         * Keeps Music Discover, Autoplay Radio, and Recently Played strictly pure music!
+         */
+        fun isLikelyMusicTrack(
+            title: String,
+            artist: String,
+            durationSeconds: Long
+        ): Boolean {
+            val combined = "$title $artist"
+            val hasStrongMusicSignal =
+                STRONG_MUSIC_CHANNEL_RE.containsMatchIn(artist) ||
+                    STRONG_MUSIC_TITLE_RE.containsMatchIn(title)
+
+            // Reject non-music gaming / news / podcast / vlog videos immediately
+            if (NON_MUSIC_VIDEO_RE.containsMatchIn(combined) && !STRONG_MUSIC_TITLE_RE.containsMatchIn(title)) {
+                return false
+            }
+
+            // Duration bounds: Shorts (<45s) and long videos (>11 min; >15 min even with music keyword)
+            if (durationSeconds in 1L..44L) return false
+            if (durationSeconds > 900L) return false
+            if (durationSeconds > 660L && !hasStrongMusicSignal) return false
+
+            // Question/clickbait commentary titles over 6.5 min without music markers are vlogs/talks
+            if (!hasStrongMusicSignal && durationSeconds > 390L &&
+                (title.contains("?") || title.contains("!") || title.length > 72)
+            ) {
+                return false
+            }
+
+            return true
+        }
+
         /**
          * Selects the cleanest hardware-accelerated video playback stream pair (adaptive H.264 + AAC
          * for ExoPlayer MergingMediaSource, or progressive MP4 fallback) up to [preferredMaxHeight].
@@ -820,12 +868,16 @@ class YouTubeEngine(
     }
 
     /**
-     * Fetches real YouTube-recommended similar songs ("Radio / Up Next") via InnerTube `/next`
-     * using YouTube's official `RD<videoId>` Radio Mix, falling back to related sidebar or artist search.
+     * Fetches YouTube recommendations via InnerTube `/next`.
+     * - When [musicOnly] is true (Discover / Autoplay Radio / Similar Songs): uses YouTube's
+     *   `RD<videoId>` Radio Mix and filters all candidates through [isLikelyMusicTrack] so
+     *   gaming/news/podcast videos NEVER pollute music recommendations.
+     * - When [musicOnly] is false (In-App Video Player "Up Next"): returns normal related YouTube videos.
      */
     suspend fun fetchRelatedTracks(
         videoId: String,
-        fallbackArtist: String = ""
+        fallbackArtist: String = "",
+        musicOnly: Boolean = true
     ): Result<List<SearchItem>> = withContext(Dispatchers.IO) {
         runCatching {
             getActiveProfiles(false)
@@ -860,7 +912,22 @@ class YouTubeEngine(
                     if (!resp.isSuccessful) error("Related HTTP ${resp.code}")
                     resp.body?.string().orEmpty()
                 }
-                return parseRelatedTracksFromJson(body, excludeVideoId = videoId, maxCount = 22)
+                val parsed = parseRelatedTracksFromJson(body, excludeVideoId = videoId, maxCount = 28)
+                return if (musicOnly) {
+                    parsed.filter { isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                } else {
+                    parsed
+                }
+            }
+
+            if (!musicOnly) {
+                val sidebarVideos = try {
+                    callNext(includeRadioMix = false)
+                } catch (t: Throwable) {
+                    VeloxLog.warn("YouTubeEngine", "Video sidebar /next failed for $videoId", "NEXT_ERR", t)
+                    emptyList()
+                }
+                if (sidebarVideos.isNotEmpty()) return@runCatching sidebarVideos
             }
 
             // 1. Try YouTube Radio Mix (`RD<videoId>`) for music-tuned recommendations
@@ -870,8 +937,8 @@ class YouTubeEngine(
                 VeloxLog.warn("YouTubeEngine", "Radio Mix /next failed for $videoId", "RADIO_ERR", t)
                 emptyList()
             }
-            if (radioTracks.isNotEmpty()) {
-                VeloxLog.info("YouTubeEngine", "Loaded ${radioTracks.size} Radio recommendations for $videoId", "RADIO_OK")
+            if (radioTracks.size >= 3) {
+                VeloxLog.info("YouTubeEngine", "Loaded ${radioTracks.size} Radio music recommendations for $videoId", "RADIO_OK")
                 return@runCatching radioTracks
             }
 
@@ -882,15 +949,19 @@ class YouTubeEngine(
                 VeloxLog.warn("YouTubeEngine", "Sidebar /next failed for $videoId", "NEXT_ERR", t)
                 emptyList()
             }
-            if (sidebarTracks.isNotEmpty()) {
-                return@runCatching sidebarTracks
+            val merged = (radioTracks + sidebarTracks).distinctBy { it.videoId }
+            if (merged.isNotEmpty()) {
+                return@runCatching merged
             }
 
-            // 3. Final fallback: artist music search
+            // 3. Final fallback: artist music search (strictly music-filtered)
             if (fallbackArtist.isNotBlank()) {
-                val cleaned = fallbackArtist.replace(" - Topic", "", ignoreCase = true).trim()
+                val cleaned = LyricsEngine.cleanArtistName(fallbackArtist)
                 val found = search("$cleaned songs").getOrDefault(emptyList())
                     .filterNot { it.videoId == videoId }
+                    .let { list ->
+                        if (musicOnly) list.filter { isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) } else list
+                    }
                 if (found.isNotEmpty()) return@runCatching found
             }
             emptyList()

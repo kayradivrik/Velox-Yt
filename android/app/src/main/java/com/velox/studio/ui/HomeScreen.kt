@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.SearchItem
 import java.io.File
@@ -78,7 +79,10 @@ fun HomeScreen(
     val settings by viewModel.libraryStore.settings.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
-    val recentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
+    val rawRecentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
+    val recentlyPlayed = remember(rawRecentlyPlayed) {
+        rawRecentlyPlayed.filter { !it.isVideo && YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+    }
     val selectedMoodId by viewModel.selectedMoodId.collectAsState()
     val discoverTracks by viewModel.discoverTracks.collectAsState()
     val isLoadingDiscover by viewModel.isLoadingDiscover.collectAsState()
@@ -615,6 +619,7 @@ private fun EditorialRecentCard(
 fun EditorialTrackRow(
     item: SearchItem,
     isOffline: Boolean,
+    showVideoBadge: Boolean = false,
     onPlay: () -> Unit,
     onAddQueue: () -> Unit,
     onQuickAudio: () -> Unit,
@@ -645,6 +650,20 @@ fun EditorialTrackRow(
                     .fillMaxSize()
                     .scale(1.34f)
             )
+            if (showVideoBadge) {
+                Text(
+                    text = "VIDEO",
+                    color = Color.White,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(pal.accentBg.copy(alpha = 0.90f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
             if (item.durationText.isNotBlank()) {
                 Text(
                     text = item.durationText,

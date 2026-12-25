@@ -404,10 +404,10 @@ fun VeloxVideoPlayerScreen(
         exoPlayer.playWhenReady = true
     }
 
-    // Fetch related videos for Portrait mode panel
+    // Fetch related videos for Portrait mode panel (general YouTube videos, independent from music feed)
     LaunchedEffect(request.videoId) {
         if (request.videoId.length == 11) {
-            viewModel.youtubeEngine.fetchRelatedTracks(request.videoId, request.artist)
+            viewModel.youtubeEngine.fetchRelatedTracks(request.videoId, request.artist, musicOnly = false)
                 .onSuccess { relatedVideos = it }
         } else {
             relatedVideos = emptyList()

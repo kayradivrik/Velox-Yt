@@ -1,8 +1,8 @@
 IDI_ICON1 ICON "velox.ico"
 
 1 VERSIONINFO
-FILEVERSION     3,8,1,0
-PRODUCTVERSION  3,8,1,0
+FILEVERSION     3,8,2,0
+PRODUCTVERSION  3,8,2,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -10,11 +10,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "VELOX Media Labs"
             VALUE "FileDescription",  "VELOX Native C++20 Media Extractor & Downloader Engine"
-            VALUE "FileVersion",      "3.8.1.0"
+            VALUE "FileVersion",      "3.8.2.0"
             VALUE "InternalName",     "velox"
             VALUE "OriginalFilename", "velox.exe"
             VALUE "ProductName",      "VELOX Studio"
-            VALUE "ProductVersion",   "3.8.1"
+            VALUE "ProductVersion",   "3.8.2"
         END
     END
     BLOCK "VarFileInfo"

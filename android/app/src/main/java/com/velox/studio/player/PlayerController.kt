@@ -483,8 +483,10 @@ class PlayerController(
             playbackError = ""
         )
         scope.launch(persistDispatcher) {
-            libraryStore.recordRecentlyPlayed(activeTrack)
-            libraryStore.recordPlayStart(activeTrack)
+            if (!activeTrack.isVideo && YouTubeEngine.isLikelyMusicTrack(activeTrack.title, activeTrack.artist, activeTrack.durationSeconds)) {
+                libraryStore.recordRecentlyPlayed(activeTrack)
+                libraryStore.recordPlayStart(activeTrack)
+            }
         }
         persistSessionAsync(immediate = true)
         pushWidgetUpdate()
@@ -574,7 +576,7 @@ class PlayerController(
         relatedJob?.cancel()
         _state.value = _state.value.copy(isLoadingRecommendations = true)
         relatedJob = scope.launch {
-            val res = ytEngine.fetchRelatedTracks(track.videoId, fallbackArtist = track.artist)
+            val res = ytEngine.fetchRelatedTracks(track.videoId, fallbackArtist = track.artist, musicOnly = true)
             res.onSuccess { items ->
                 _state.value = _state.value.copy(
                     recommendedTracks = items,
