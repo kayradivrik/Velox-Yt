@@ -620,7 +620,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // Format & Quality Inspector Sheet (for 1080p/4K/M4A & Share Sheet links)
+        // Format & Quality Inspector Sheet (YouTube, SoundCloud, Bandcamp, X, Reddit, TikTok, MP4/HLS, Web)
         if (inspector.visible) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -638,9 +638,14 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             title = media.title,
                             artist = media.author,
                             thumbnailUrl = media.thumbnailUrl,
+                            sourceUrl = media.sourceUrl,
                             initialPositionMs = 0L,
                             resumeAudioOnClose = false
                         )
+                    },
+                    onPlayAudio = { media ->
+                        viewModel.playExtractedAudio(media)
+                        viewModel.dismissInspector()
                     },
                     onPickOption = { media, opt ->
                         viewModel.startOptionDownload(media, opt)
@@ -1660,6 +1665,7 @@ private fun QualityInspectorSheet(
     inspector: InspectorState,
     strings: UiStrings,
     onWatchNow: (com.velox.studio.data.ExtractedMedia) -> Unit,
+    onPlayAudio: (com.velox.studio.data.ExtractedMedia) -> Unit,
     onPickOption: (com.velox.studio.data.ExtractedMedia, com.velox.studio.data.QualityOption) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1682,17 +1688,26 @@ private fun QualityInspectorSheet(
                 fontWeight = FontWeight.Bold
             )
             inspector.media?.let { m ->
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(pal.accentBg)
-                        .clickable { onWatchNow(m) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.watchNowBtn, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                val hasVideo = m.formats.any { it.hasVideo }
+                val canStreamAudio = !hasVideo && (m.bestAudio != null || m.formats.any { it.hasAudio })
+                if (hasVideo || canStreamAudio) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pal.accentBg)
+                            .clickable { if (hasVideo) onWatchNow(m) else onPlayAudio(m) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (hasVideo) strings.watchNowBtn else strings.playNowBtn,
+                            color = pal.accentFg,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

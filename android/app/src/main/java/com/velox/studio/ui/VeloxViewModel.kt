@@ -73,6 +73,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     val playerController = app.playerController
     val togetherClient = app.togetherClient
     val youtubeEngine = app.youtubeEngine
+    val universalExtractor = app.universalExtractor
     val lyricsEngine = app.lyricsEngine
 
     companion object {
@@ -384,6 +385,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
         // Check for YouTube Playlist link first (e.g. youtube.com/playlist?list=... or watch?v=...&list=PL...)
         val maybeUrl = YouTubeEngine.extractFirstUrl(text) ?: text
+        val isHttpUrl = maybeUrl.startsWith("http://", ignoreCase = true) ||
+            maybeUrl.startsWith("https://", ignoreCase = true)
         val listId = YouTubeEngine.extractPlaylistId(maybeUrl)
         val vidId = YouTubeEngine.extractVideoId(maybeUrl)
 
@@ -391,7 +394,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             inspectPlaylist(maybeUrl)
             return
         }
-        if (vidId != null && (maybeUrl.startsWith("http", ignoreCase = true) || text.length == 11)) {
+        // Any pasted URL (YouTube, SoundCloud, Bandcamp, X, Reddit, TikTok, MP4/M4A/HLS, open web) opens Inspector
+        if (isHttpUrl || (vidId != null && text.length == 11)) {
             inspectUrl(maybeUrl)
             return
         }
@@ -417,16 +421,18 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectUrl(urlOrId: String) {
-        // If user shared a pure playlist link from YouTube app, open Playlist Import Sheet!
+        // If user shared a pure YouTube playlist link, open Playlist Import Sheet!
         val listId = YouTubeEngine.extractPlaylistId(urlOrId)
         val vidId = YouTubeEngine.extractVideoId(urlOrId)
-        if (listId != null && vidId == null) {
+        if (listId != null && vidId == null &&
+            (urlOrId.contains("youtube.com", true) || urlOrId.contains("youtu.be", true))
+        ) {
             inspectPlaylist(urlOrId)
             return
         }
         _inspector.value = InspectorState(visible = true, loading = true)
         viewModelScope.launch {
-            val res = youtubeEngine.extract(urlOrId)
+            val res = universalExtractor.extractAny(urlOrId)
             res.onSuccess { media ->
                 _inspector.value = InspectorState(visible = true, loading = false, media = media)
             }.onFailure { err ->
@@ -437,6 +443,20 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun playExtractedAudio(media: ExtractedMedia) {
+        val audio = media.bestAudio ?: media.formats.firstOrNull { it.hasAudio } ?: return
+        val track = LibraryTrack(
+            id = "ext_${media.videoId}",
+            videoId = media.videoId,
+            title = media.title,
+            artist = media.author,
+            durationSeconds = media.durationSeconds,
+            thumbnailUrl = media.thumbnailUrl,
+            qualityLabel = audio.container.uppercase()
+        )
+        playerController.playDirectAudioStream(track, audio.url, audio.userAgent)
     }
 
     fun inspectPlaylist(urlOrListId: String) {

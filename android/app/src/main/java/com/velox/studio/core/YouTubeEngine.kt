@@ -42,7 +42,9 @@ class YouTubeEngine(
         val height: Int,
         val fps: Int,
         val codecLabel: String,
-        val availableHeights: List<Int>
+        val availableHeights: List<Int>,
+        val referer: String = "",
+        val isHls: Boolean = false
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -564,7 +566,9 @@ class YouTubeEngine(
                         adaptiveAtTarget.videoCodec.contains("av01", true) -> "AV1"
                         else -> adaptiveAtTarget.container.uppercase()
                     },
-                    availableHeights = availableHeights
+                    availableHeights = availableHeights,
+                    referer = adaptiveAtTarget.referer,
+                    isHls = adaptiveAtTarget.isHls
                 )
             }
 
@@ -578,8 +582,10 @@ class YouTubeEngine(
                     userAgent = fallbackProg.userAgent,
                     height = fallbackProg.height,
                     fps = fallbackProg.fps.coerceAtLeast(24),
-                    codecLabel = fallbackProg.container.uppercase(),
-                    availableHeights = availableHeights
+                    codecLabel = if (fallbackProg.isHls) "HLS" else fallbackProg.container.uppercase(),
+                    availableHeights = availableHeights,
+                    referer = fallbackProg.referer,
+                    isHls = fallbackProg.isHls
                 )
             }
 

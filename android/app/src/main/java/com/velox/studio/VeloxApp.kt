@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.MediaDownloadEngine
+import com.velox.studio.core.UniversalMediaExtractor
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.AtomicFiles
@@ -24,6 +25,8 @@ class VeloxApp : Application() {
     lateinit var libraryStore: LibraryStore
         private set
     lateinit var youtubeEngine: YouTubeEngine
+        private set
+    lateinit var universalExtractor: UniversalMediaExtractor
         private set
     lateinit var lyricsEngine: LyricsEngine
         private set
@@ -60,6 +63,7 @@ class VeloxApp : Application() {
         libraryStore = LibraryStore(this)
         VeloxLog.init(libraryStore.logFile)
         youtubeEngine = YouTubeEngine(httpClient, libraryStore.clientsCacheFile)
+        universalExtractor = UniversalMediaExtractor(httpClient, youtubeEngine)
         lyricsEngine = LyricsEngine(httpClient, File(filesDir, "lyrics"))
         downloadEngine = MediaDownloadEngine(this, youtubeEngine, libraryStore)
         downloadEngine.sweepStalePartFiles()

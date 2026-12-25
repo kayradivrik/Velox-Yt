@@ -93,7 +93,9 @@ data class StreamFormat(
     val contentLength: Long,
     val hasVideo: Boolean,
     val hasAudio: Boolean,
-    val userAgent: String
+    val userAgent: String,
+    val referer: String = "",
+    val isHls: Boolean = false
 )
 
 data class QualityOption(

@@ -1,6 +1,7 @@
 package com.velox.studio
 
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.UniversalMediaExtractor
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.LibraryStore
@@ -402,5 +403,80 @@ class TogetherSyncTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun universalExtractorDetectsAllPlatformsAndIsolatesExternalIds() {
+        assertEquals(UniversalMediaExtractor.Platform.YOUTUBE, UniversalMediaExtractor.detectPlatform("https://music.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals(UniversalMediaExtractor.Platform.YOUTUBE, UniversalMediaExtractor.detectPlatform("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(UniversalMediaExtractor.Platform.SOUNDCLOUD, UniversalMediaExtractor.detectPlatform("https://soundcloud.com/artist/track-name"))
+        assertEquals(UniversalMediaExtractor.Platform.BANDCAMP, UniversalMediaExtractor.detectPlatform("https://artist.bandcamp.com/track/underground"))
+        assertEquals(UniversalMediaExtractor.Platform.TWITTER_X, UniversalMediaExtractor.detectPlatform("https://x.com/user/status/1823456789012345678"))
+        assertEquals(UniversalMediaExtractor.Platform.REDDIT, UniversalMediaExtractor.detectPlatform("https://www.reddit.com/r/videos/comments/abc123/test/"))
+        assertEquals(UniversalMediaExtractor.Platform.TIKTOK, UniversalMediaExtractor.detectPlatform("https://www.tiktok.com/@creator/video/7345678901234567890"))
+        assertEquals(UniversalMediaExtractor.Platform.DIRECT_HLS, UniversalMediaExtractor.detectPlatform("https://cdn.example.com/live/master.m3u8?token=abc"))
+        assertEquals(UniversalMediaExtractor.Platform.DIRECT_MEDIA, UniversalMediaExtractor.detectPlatform("https://cdn.example.com/clips/demo.mp4"))
+        assertEquals(UniversalMediaExtractor.Platform.DIRECT_MEDIA, UniversalMediaExtractor.detectPlatform("https://cdn.example.com/audio/beat.m4a"))
+        assertEquals(UniversalMediaExtractor.Platform.GENERIC_WEB, UniversalMediaExtractor.detectPlatform("https://example.org/watch/open-film"))
+
+        // External stable IDs must never be 11 chars so YouTube /next Radio is never triggered accidentally
+        assertTrue(UniversalMediaExtractor.stableId("sc", "https://soundcloud.com/a/b").length != 11)
+        assertTrue(UniversalMediaExtractor.stableId("tw", "https://x.com/a/status/123").length != 11)
+    }
+
+    @Test
+    fun universalExtractorParsesBandcampTwitterRedditWebAndHlsCleanly() {
+        // 1. Bandcamp data-tralbum HTML
+        val bcHtml = """
+            <html><head><meta property="og:image" content="https://f4.bcbits.com/img/a123.jpg"></head>
+            <body><script data-tralbum="{&quot;artist&quot;:&quot;Kayra&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;Mesela Yani&quot;,&quot;duration&quot;:215.4,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t4.bcbits.com/stream/abc.mp3&quot;}}]}"></script></body></html>
+        """.trimIndent()
+        val bc = UniversalMediaExtractor.parseBandcampTralbumHtml(bcHtml, "https://kayra.bandcamp.com/track/mesela-yani")!!
+        assertEquals("Mesela Yani", bc.title)
+        assertEquals("Kayra", bc.author)
+        assertEquals(215L, bc.durationSeconds)
+        assertEquals("https://t4.bcbits.com/stream/abc.mp3", bc.bestAudio?.url)
+
+        // 2. X / Twitter fxtwitter JSON
+        val twJson = """
+            {"tweet":{"text":"Amazing launch clip https://t.co/xyz","author":{"name":"SpaceDev"},"media":{"videos":[{"thumbnail_url":"https://pbs.twimg.com/t.jpg","duration":42.0,"width":1920,"height":1080,"variants":[{"content_type":"video/mp4","bitrate":2176000,"url":"https://video.twimg.com/ext/1280x720/a.mp4"},{"content_type":"video/mp4","bitrate":832000,"url":"https://video.twimg.com/ext/640x360/b.mp4"}]}]}}}
+        """.trimIndent()
+        val tw = UniversalMediaExtractor.parseTwitterFxJson(twJson, "https://x.com/spacedev/status/1823456789012345678")!!
+        assertEquals("Amazing launch clip", tw.title)
+        assertEquals(2, tw.qualityOptions.size)
+        assertEquals(720, tw.qualityOptions.first().height)
+
+        // 3. Reddit JSON with separate DASH audio -> muxed option
+        val rdJson = """
+            [{"data":{"children":[{"data":{"title":"Cool Robot","subreddit_name_prefixed":"r/robotics","secure_media":{"reddit_video":{"fallback_url":"https://v.redd.it/abc/DASH_1080.mp4","width":1920,"height":1080,"duration":30,"bitrate_kbps":2400}}}}]}}]
+        """.trimIndent()
+        val rd = UniversalMediaExtractor.parseRedditJson(rdJson, "https://reddit.com/r/robotics/comments/1/cool", "https://v.redd.it/abc/CMAF_AUDIO_128.mp4")!!
+        assertEquals("Cool Robot", rd.title)
+        assertTrue(rd.qualityOptions.first().needsMuxing)
+        assertEquals("https://v.redd.it/abc/CMAF_AUDIO_128.mp4", rd.bestAudio?.url)
+
+        // 4. Generic Open Web og:video HTML
+        val webHtml = """
+            <html><head>
+            <meta property="og:title" content="Open Documentary" />
+            <meta property="og:video" content="/media/doc_720p.mp4" />
+            </head><body></body></html>
+        """.trimIndent()
+        val web = UniversalMediaExtractor.parseGenericWebHtml(webHtml, "https://archive.example.org/films/doc")!!
+        assertEquals("Open Documentary", web.title)
+        assertEquals("https://archive.example.org/media/doc_720p.mp4", web.formats.first().url)
+
+        // 5. HLS Master + Media Playlist parser
+        val masterM3u8 = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+            low/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080
+            hd/index.m3u8
+        """.trimIndent()
+        val parsedMaster = UniversalMediaExtractor.parseHlsPlaylist(masterM3u8, "https://cdn.example.com/stream/master.m3u8")
+        assertTrue(parsedMaster.isMaster)
+        assertEquals(1080, parsedMaster.variants.first().height)
+        assertEquals("https://cdn.example.com/stream/hd/index.m3u8", parsedMaster.variants.first().url)
     }
 }

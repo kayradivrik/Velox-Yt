@@ -413,6 +413,67 @@ class PlayerController(
         loadAndPlayIndex(idx, skipDepth = 0)
     }
 
+    /**
+     * Plays a direct external audio stream (SoundCloud, Bandcamp, direct MP3/M4A/HLS)
+     * in VELOX's background Media3 player without polluting YouTube Music Discover history.
+     */
+    fun playDirectAudioStream(track: LibraryTrack, streamUrl: String, userAgent: String) {
+        loadJob?.cancel()
+        val myGen = ++loadGeneration
+        consecutiveFailures = 0
+        restoredPendingSeekMs = 0L
+        flushListeningSeconds()
+        fadeInJob?.cancel()
+        crossfadeTriggeredForTrackId = ""
+        _state.value = _state.value.copy(
+            queue = listOf(track),
+            currentIndex = 0,
+            currentTrack = track,
+            isBuffering = true,
+            positionMs = 0L,
+            durationMs = track.durationSeconds * 1000L,
+            audioSpecLabel = "STREAM · ${track.qualityLabel}",
+            playbackError = ""
+        )
+        pushWidgetUpdate()
+
+        loadJob = scope.launch {
+            if (userAgent.isNotBlank()) {
+                StreamHeaderRegistry.register(streamUrl, userAgent)
+            }
+            val (cleanTitle, cleanArtist) = LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+            val artUri = track.thumbnailUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            val metadata = MediaMetadata.Builder()
+                .setTitle(cleanTitle)
+                .setArtist(cleanArtist)
+                .setArtworkUri(artUri)
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(track.videoId)
+                .setUri(Uri.parse(streamUrl))
+                .setMediaMetadata(metadata)
+                .build()
+
+            var ctrl = controller
+            if (ctrl == null) {
+                connect()
+                delay(450L)
+                if (myGen != loadGeneration) return@launch
+                ctrl = controller
+            }
+            if (ctrl != null) {
+                loadedMediaOnce = true
+                ctrl.volume = _state.value.volume
+                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
+                ctrl.setMediaItem(mediaItem)
+                ctrl.prepare()
+                ctrl.play()
+            } else {
+                _state.value = _state.value.copy(isBuffering = false, playbackError = "Audio service did not respond")
+            }
+        }
+    }
+
     fun playFromQueueIndex(index: Int) {
         if (index !in _state.value.queue.indices) return
         consecutiveFailures = 0

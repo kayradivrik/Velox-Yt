@@ -430,14 +430,24 @@ class MediaDownloadEngine(
         try {
             if (!option.needsMuxing) {
                 val stream = option.videoFormat ?: option.audioFormat ?: error("No stream selected")
-                downloadStreamChunked(
-                    jobId = jobId,
-                    videoId = media.videoId,
-                    initialFormat = stream,
-                    partOutputFile = stagedFinalPart,
-                    progressStart = 0f,
-                    progressSpan = 0.92f
-                )
+                if (stream.isHls || stream.url.lowercase().contains(".m3u8")) {
+                    downloadHlsStream(
+                        jobId = jobId,
+                        format = stream,
+                        partOutputFile = stagedFinalPart,
+                        progressStart = 0f,
+                        progressSpan = 0.92f
+                    )
+                } else {
+                    downloadStreamChunked(
+                        jobId = jobId,
+                        videoId = media.videoId,
+                        initialFormat = stream,
+                        partOutputFile = stagedFinalPart,
+                        progressStart = 0f,
+                        progressSpan = 0.92f
+                    )
+                }
             } else {
                 val vfmt = option.videoFormat ?: error("Missing video stream")
                 val afmt = option.audioFormat ?: error("Missing audio stream")
@@ -531,12 +541,14 @@ class MediaDownloadEngine(
                     "bytes=$offset-"
                 }
 
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url(activeFormat.url)
                     .header("User-Agent", activeFormat.userAgent)
                     .header("Range", rangeHeader)
-                    .get()
-                    .build()
+                if (activeFormat.referer.isNotBlank()) {
+                    reqBuilder.header("Referer", activeFormat.referer)
+                }
+                val req = reqBuilder.get().build()
 
                 val call = ytEngine.httpClient.newCall(req)
                 val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
@@ -546,7 +558,7 @@ class MediaDownloadEngine(
                     var shouldRetryLoop = false
 
                     response.use { resp ->
-                        if ((resp.code == 403 || resp.code == 410) && refreshAttempts < MAX_403_REFRESHES) {
+                        if (videoId.length == 11 && (resp.code == 403 || resp.code == 410) && refreshAttempts < MAX_403_REFRESHES) {
                             VeloxLog.warn(
                                 "Downloader",
                                 "HTTP ${resp.code} on $videoId at offset $offset; refreshing stream URL (attempt ${refreshAttempts + 1}/$MAX_403_REFRESHES)",
@@ -655,6 +667,79 @@ class MediaDownloadEngine(
                     cancelHandle?.dispose()
                 }
             }
+        }
+    }
+
+    /**
+     * Pure-Kotlin HLS (`.m3u8`) VOD segment downloader for SoundCloud HLS & open web `.m3u8` streams.
+     * Resolves master playlist -> highest-bandwidth variant if needed, then downloads all media
+     * segments sequentially into [partOutputFile] with live progress and cancellation support.
+     */
+    private suspend fun downloadHlsStream(
+        jobId: String,
+        format: StreamFormat,
+        partOutputFile: File,
+        progressStart: Float,
+        progressSpan: Float
+    ) {
+        fun fetchM3u8(url: String): String {
+            val b = Request.Builder().url(url).header("User-Agent", format.userAgent)
+            if (format.referer.isNotBlank()) b.header("Referer", format.referer)
+            ytEngine.httpClient.newCall(b.get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) error("HLS playlist HTTP ${resp.code}")
+                return resp.body?.string().orEmpty()
+            }
+        }
+
+        var activeUrl = format.url
+        var parsed = UniversalMediaExtractor.parseHlsPlaylist(fetchM3u8(activeUrl), activeUrl)
+        if (parsed.isMaster && parsed.variants.isNotEmpty()) {
+            activeUrl = parsed.variants.first().url
+            parsed = UniversalMediaExtractor.parseHlsPlaylist(fetchM3u8(activeUrl), activeUrl)
+        }
+        val segments = parsed.segments
+        if (segments.isEmpty()) error("HLS playlist contains no downloadable segments")
+
+        val startNs = System.nanoTime()
+        var totalWritten = 0L
+        partOutputFile.parentFile?.mkdirs()
+
+        FileOutputStream(partOutputFile).use { fos ->
+            val buf = ByteArray(32768)
+            segments.forEachIndexed { idx, segUrl ->
+                if (!coroutineContext.isActive) throw CancellationException("HLS download cancelled")
+                val reqBuilder = Request.Builder().url(segUrl).header("User-Agent", format.userAgent)
+                if (format.referer.isNotBlank()) reqBuilder.header("Referer", format.referer)
+                val call = ytEngine.httpClient.newCall(reqBuilder.get().build())
+                val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
+                try {
+                    call.execute().use { resp ->
+                        if (!resp.isSuccessful) error("HLS segment #${idx + 1} HTTP ${resp.code}")
+                        val body = resp.body ?: error("Empty HLS segment")
+                        val stream = body.byteStream()
+                        while (coroutineContext.isActive) {
+                            val r = stream.read(buf)
+                            if (r <= 0) break
+                            fos.write(buf, 0, r)
+                            totalWritten += r
+                        }
+                    }
+                } finally {
+                    cancelHandle?.dispose()
+                }
+                val elapsedSec = ((System.nanoTime() - startNs) / 1e9).coerceAtLeast(0.05)
+                val frac = ((idx + 1).toFloat() / segments.size.toFloat()).coerceIn(0f, 1f)
+                updateJob(jobId) {
+                    it.copy(
+                        progress = progressStart + frac * progressSpan,
+                        downloadedBytes = totalWritten,
+                        totalBytes = if (frac > 0.05f) (totalWritten / frac).toLong() else totalWritten,
+                        speedBps = totalWritten / elapsedSec
+                    )
+                }
+            }
+            fos.flush()
+            fos.fd.sync()
         }
     }
 

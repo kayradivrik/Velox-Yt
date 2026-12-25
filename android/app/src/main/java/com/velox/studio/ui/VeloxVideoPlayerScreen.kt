@@ -104,6 +104,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -125,6 +126,7 @@ data class VideoPlayerRequest(
     val title: String,
     val artist: String,
     val thumbnailUrl: String = "",
+    val sourceUrl: String = "",
     val localFilePath: String = "",
     val mediaStoreUri: String = "",
     val initialPositionMs: Long = 0L,
@@ -163,6 +165,7 @@ fun VeloxVideoPlayerScreen(
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val activeUaRef = remember { AtomicReference("") }
+    val activeRefererRef = remember { AtomicReference("") }
     // Share the existing warm HTTP/2 + TLS 1.3 connection pool + 2 MiB chunked Range bursts
     val dataSourceFactory = remember(context) {
         val warmClient = viewModel.youtubeEngine.httpClient.newBuilder()
@@ -171,10 +174,15 @@ fun VeloxVideoPlayerScreen(
             .followRedirects(true)
             .addInterceptor { chain ->
                 val ua = activeUaRef.get()
-                val req = if (ua.isNotBlank()) {
-                    chain.request().newBuilder().header("User-Agent", ua).build()
+                val ref = activeRefererRef.get()
+                val orig = chain.request()
+                val req = if (ua.isNotBlank() || ref.isNotBlank()) {
+                    orig.newBuilder().apply {
+                        if (ua.isNotBlank()) header("User-Agent", ua)
+                        if (ref.isNotBlank()) header("Referer", ref)
+                    }.build()
                 } else {
-                    chain.request()
+                    orig
                 }
                 chain.proceed(req)
             }
@@ -411,7 +419,8 @@ fun VeloxVideoPlayerScreen(
         }
 
         val media = extractedMedia ?: run {
-            val res = viewModel.youtubeEngine.extract(request.videoId, forceFresh = retryNonce > 0)
+            val target = request.sourceUrl.ifBlank { request.videoId }
+            val res = viewModel.universalExtractor.extractAny(target, forceFresh = retryNonce > 0)
             res.getOrElse { err ->
                 isBuffering = false
                 errorMsg = err.message ?: "Could not load video stream"
@@ -427,16 +436,22 @@ fun VeloxVideoPlayerScreen(
         }
         activePlan = plan
         activeUaRef.set(plan.userAgent)
+        activeRefererRef.set(plan.referer)
 
-        val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-            .createMediaSource(MediaItem.fromUri(Uri.parse(plan.videoUrl)))
-
-        val mediaSource = if (!plan.audioUrl.isNullOrBlank()) {
-            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(plan.audioUrl)))
-            MergingMediaSource(videoSource, audioSource)
+        val isHlsStream = plan.isHls || plan.videoUrl.lowercase().contains(".m3u8")
+        val mediaSource = if (isHlsStream) {
+            HlsMediaSource.Factory(dataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(plan.videoUrl)))
         } else {
-            videoSource
+            val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(plan.videoUrl)))
+            if (!plan.audioUrl.isNullOrBlank()) {
+                val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(plan.audioUrl)))
+                MergingMediaSource(videoSource, audioSource)
+            } else {
+                videoSource
+            }
         }
 
         exoPlayer.setMediaSource(mediaSource)
@@ -925,7 +940,7 @@ fun VeloxVideoPlayerScreen(
                                         .background(pal.accentBg)
                                         .clickable {
                                             VeloxHaptics.confirm(view)
-                                            onDownloadVideo(request.videoId)
+                                            onDownloadVideo(request.sourceUrl.ifBlank { request.videoId })
                                         },
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically

@@ -11,7 +11,7 @@
 
 namespace media::core {
 
-inline constexpr std::string_view kVeloxVersion = "3.10.0";
+inline constexpr std::string_view kVeloxVersion = "4.0.0";
 
 enum class PostQueueAction : std::uint8_t {
     None = 0,
