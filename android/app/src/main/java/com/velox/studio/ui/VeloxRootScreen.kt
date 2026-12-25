@@ -440,13 +440,13 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // VELOX Wrapped Listening Stats Sheet
+        // VELOX Wrapped Listening Stats Sheet (Original Frosted Glass Canvas)
         if (showStatsSheet) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showStatsSheet = false },
                 sheetState = sheetState,
-                containerColor = pal.bgSurface
+                containerColor = Color(0xFF0A0A0E)
             ) {
                 StatsSheet(
                     viewModel = viewModel,

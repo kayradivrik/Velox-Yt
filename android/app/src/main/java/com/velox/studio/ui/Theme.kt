@@ -99,6 +99,78 @@ fun paletteFor(theme: ThemeId): VeloxPalette = when (theme) {
         badgeFg = Color(0xFFE4E4E7),
         danger = Color(0xFFEF4444)
     )
+
+    ThemeId.MIDNIGHT -> VeloxPalette(
+        isDark = true,
+        bgCanvas = Color(0xFF070A14),
+        bgHeader = Color(0xFF0B1020),
+        bgSurface = Color(0xFF11182B),
+        bgSurfaceElevated = Color(0xFF19233D),
+        bgInput = Color(0xFF0C1222),
+        border = Color(0xFF223052),
+        textPrimary = Color(0xFFF3F6FC),
+        textSecondary = Color(0xFF98A7C7),
+        textMuted = Color(0xFF5F6E91),
+        accentBg = Color(0xFF60A5FA),
+        accentFg = Color(0xFF061224),
+        badgeBg = Color(0xFF1B2B4B),
+        badgeFg = Color(0xFFBFDBFE),
+        danger = Color(0xFFF87171)
+    )
+
+    ThemeId.EMERALD -> VeloxPalette(
+        isDark = true,
+        bgCanvas = Color(0xFF060D0A),
+        bgHeader = Color(0xFF0A1410),
+        bgSurface = Color(0xFF101F18),
+        bgSurfaceElevated = Color(0xFF182E24),
+        bgInput = Color(0xFF0B1611),
+        border = Color(0xFF1E3A2D),
+        textPrimary = Color(0xFFF2FAF6),
+        textSecondary = Color(0xFF94B5A5),
+        textMuted = Color(0xFF5A7A6B),
+        accentBg = Color(0xFF34D399),
+        accentFg = Color(0xFF052016),
+        badgeBg = Color(0xFF143528),
+        badgeFg = Color(0xFFA7F3D0),
+        danger = Color(0xFFF87171)
+    )
+
+    ThemeId.AMETHYST -> VeloxPalette(
+        isDark = true,
+        bgCanvas = Color(0xFF0B0812),
+        bgHeader = Color(0xFF110D1C),
+        bgSurface = Color(0xFF181226),
+        bgSurfaceElevated = Color(0xFF241B38),
+        bgInput = Color(0xFF120E1E),
+        border = Color(0xFF31244D),
+        textPrimary = Color(0xFFF7F4FC),
+        textSecondary = Color(0xFFAD9EC7),
+        textMuted = Color(0xFF70618A),
+        accentBg = Color(0xFFA78BFA),
+        accentFg = Color(0xFF140B29),
+        badgeBg = Color(0xFF2B1F47),
+        badgeFg = Color(0xFFDDD6FE),
+        danger = Color(0xFFF87171)
+    )
+
+    ThemeId.AMBER -> VeloxPalette(
+        isDark = true,
+        bgCanvas = Color(0xFF0D0A07),
+        bgHeader = Color(0xFF140F0A),
+        bgSurface = Color(0xFF1C1610),
+        bgSurfaceElevated = Color(0xFF292017),
+        bgInput = Color(0xFF15100B),
+        border = Color(0xFF3A2D20),
+        textPrimary = Color(0xFFFAF6F0),
+        textSecondary = Color(0xFFBAA995),
+        textMuted = Color(0xFF7D6E5D),
+        accentBg = Color(0xFFF59E0B),
+        accentFg = Color(0xFF1C1202),
+        badgeBg = Color(0xFF3B280D),
+        badgeFg = Color(0xFFFDE68A),
+        danger = Color(0xFFF87171)
+    )
 }
 
 val LocalVeloxPalette = staticCompositionLocalOf { paletteFor(ThemeId.OBSIDIAN) }

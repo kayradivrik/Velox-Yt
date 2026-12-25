@@ -3,16 +3,16 @@ package com.velox.studio.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,30 +21,55 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velox.studio.BuildConfig
@@ -53,6 +78,11 @@ import com.velox.studio.core.SupportHelper
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.ThemeId
 
+/**
+ * Apple Music / Linear-grade Grouped List Settings Screen.
+ * Zero chunky boxed blocks, zero ALL-CAPS monospace headers, clean inset dividers,
+ * 8-theme visual preview carousel, and progressive disclosure for diagnostics.
+ */
 @Composable
 fun SettingsScreen(
     viewModel: VeloxViewModel,
@@ -72,6 +102,9 @@ fun SettingsScreen(
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
     val logEntries by VeloxLog.entries.collectAsState()
+    val isTr = settings.language != "en"
+
+    var showDiagnostics by remember { mutableStateOf(false) }
 
     LaunchedEffect(tracks.size) {
         viewModel.refreshStorageSummary()
@@ -94,536 +127,442 @@ fun SettingsScreen(
             .background(pal.bgCanvas)
             .verticalScroll(rememberScrollState())
     ) {
+        // Clean Flagship Header
+        Text(
+            text = strings.settingsTitle,
+            color = pal.textPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.6).sp,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 14.dp)
+        )
+
+        // 0. Profile Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(pal.bgHeader)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(pal.bgSurface)
+                .clickable { onOpenProfile() }
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = strings.settingsTitle,
-                color = pal.textPrimary,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp
+            VeloxAvatar(
+                avatarPath = settings.profileAvatarPath,
+                displayName = settings.profileName,
+                size = 48.dp
             )
-        }
-
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            // 0. 100% Local Profile Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pal.bgSurface)
-                    .clickable { onOpenProfile() }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VeloxAvatar(
-                    avatarPath = settings.profileAvatarPath,
-                    displayName = settings.profileName,
-                    size = 52.dp
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = settings.profileName.ifBlank { strings.profileGuestName },
+                    color = pal.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = settings.profileName.ifBlank { strings.profileGuestName },
-                        color = pal.textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = settings.profileBio.ifBlank { strings.profileSectionHeader },
-                        color = pal.textMuted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = strings.profileEditBtn,
-                    tint = pal.textMuted,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = settings.profileBio.ifBlank { strings.profileSectionHeader },
+                    color = pal.textMuted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(20.dp))
+        }
 
-            // 1. Theme Selector (2x2 Clean Tonal Grid)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.themeHeader,
-                    color = pal.textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                ThemeId.entries.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Spacer(Modifier.height(22.dp))
+
+        // 1. APPEARANCE — 8 Curated Themes Visual Carousel + Language Row
+        SettingsSectionTitle(if (isTr) "Görünüm" else "Appearance")
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(ThemeId.entries) { tid ->
+                val active = settings.theme == tid
+                val previewPal = paletteFor(tid)
+                Column(
+                    modifier = Modifier
+                        .width(78.dp)
+                        .clickable {
+                            VeloxHaptics.tick(view)
+                            viewModel.setTheme(tid)
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Mini visual theme card preview (actual canvas + surface + accent dot)
+                    Box(
+                        modifier = Modifier
+                            .size(width = 78.dp, height = 56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(previewPal.bgCanvas)
+                            .border(
+                                width = if (active) 2.dp else 1.dp,
+                                color = if (active) pal.accentBg else previewPal.border,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .padding(8.dp)
                     ) {
-                        pair.forEach { tid ->
-                            val active = settings.theme == tid
-                            val swatch = when (tid) {
-                                ThemeId.OBSIDIAN -> Color(0xFF09090B)
-                                ThemeId.CRIMSON -> Color(0xFFDC2626)
-                                ThemeId.ALABASTER -> Color(0xFFFAFAFA)
-                                ThemeId.GRAPHITE -> Color(0xFF3F3F46)
-                            }
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) pal.accentBg else pal.bgSurface)
-                                    .clickable { viewModel.setTheme(tid) }
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch)
-                                        .border(1.dp, pal.border, CircleShape)
+                                        .size(width = 26.dp, height = 5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(previewPal.textPrimary.copy(alpha = 0.75f))
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = tid.displayName,
-                                    color = if (active) pal.accentFg else pal.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(previewPal.accentBg)
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // 2. Language Selector (Türkçe / English)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.languageHeader,
-                    color = pal.textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf("tr" to "Türkçe", "en" to "English").forEach { (code, name) ->
-                        val active = settings.language == code
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) pal.accentBg else pal.bgSurface)
-                                .clickable { viewModel.setLanguage(code) }
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = name,
-                                color = if (active) pal.accentFg else pal.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(previewPal.bgSurfaceElevated)
                             )
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = tid.displayName,
+                        color = if (active) pal.textPrimary else pal.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
                 }
             }
+        }
 
-            // 3. Autoplay Radio Toggle
+        Spacer(Modifier.height(12.dp))
+
+        SettingsGroupCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(Icons.Rounded.Language, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = if (isTr) "Dil" else "Language",
+                    color = pal.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactSegmentPicker(
+                    options = listOf("tr" to "TR", "en" to "EN"),
+                    selected = settings.language,
+                    onSelect = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setLanguage(it)
+                    }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // 2. PLAYBACK — Grouped List
+        SettingsSectionTitle(if (isTr) "Oynatma" else "Playback")
+
+        SettingsGroupCard {
+            // Autoplay Radio
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Radio, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.autoplayRadio, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(strings.autoplayRadioDesc, color = pal.textSecondary, fontSize = 11.sp)
+                    Text(strings.autoplayRadio, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(strings.autoplayRadioDesc, color = pal.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = settings.autoplayRadioEnabled,
-                    onCheckedChange = { viewModel.setAutoplayRadio(it) },
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setAutoplayRadio(it)
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = pal.accentFg,
                         checkedTrackColor = pal.accentBg
                     )
                 )
             }
+            SettingsInsetDivider()
 
-            // 3b. Crossfade Smooth Track Transition Selector (Off / 3s / 5s / 8s)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.crossfadeHeader,
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(0, 3, 5, 8).forEach { sec ->
-                        val active = settings.crossfadeSeconds == sec
-                        val lbl = if (sec == 0) strings.sleepOff else "${sec}s"
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) pal.accentBg else pal.bgSurface)
-                                .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(10.dp))
-                                .clickable { viewModel.setCrossfadeSeconds(sec) },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = lbl,
-                                color = if (active) pal.accentFg else pal.textPrimary,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Audio FX (Equalizer + Bass Boost) & VELOX Wrapped Stats
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.audioToolsHeader,
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.bgSurface)
-                            .border(
-                                1.dp,
-                                if (settings.eqEnabled) pal.accentBg else pal.border,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onOpenEqualizer() }
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (settings.eqEnabled) "EQ · ${settings.eqPreset.displayName}" else strings.eqTitle,
-                            color = pal.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.bgSurface)
-                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                            .clickable { onOpenStats() }
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "VELOX Wrapped",
-                            color = pal.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // 5. Smart Offline Sync & Single-File Backup / Restore
-            Column(
+            // Crossfade
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(Icons.Rounded.GraphicEq, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
                 Text(
-                    text = strings.backupHeader,
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    text = "Crossfade",
+                    color = pal.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.smartSyncTitle, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text(strings.smartSyncDesc, color = pal.textSecondary, fontSize = 11.sp)
+                CompactSegmentPicker(
+                    options = listOf(0 to (if (isTr) "Yok" else "Off"), 3 to "3s", 5 to "5s", 8 to "8s"),
+                    selected = settings.crossfadeSeconds,
+                    onSelect = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setCrossfadeSeconds(it)
                     }
-                    Switch(
-                        checked = settings.autoDownloadLikedOnWifi,
-                        onCheckedChange = { viewModel.setAutoDownloadLikedOnWifi(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = pal.accentFg,
-                            checkedTrackColor = pal.accentBg
-                        )
-                    )
+                )
+            }
+            SettingsInsetDivider()
+
+            // Sleep Timer
+            val sleepSel = when {
+                playback.sleepAtEndOfTrack -> -1
+                playback.sleepTimerRemainingSec > 0 -> ((playback.sleepTimerRemainingSec + 59) / 60).let { m ->
+                    when {
+                        m <= 15 -> 15
+                        m <= 30 -> 30
+                        else -> 60
+                    }
                 }
-                Row(
+                else -> 0
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Bedtime, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Uyku" else "Sleep",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (playback.sleepTimerRemainingSec > 0) {
+                        Text(
+                            text = formatDuration(playback.sleepTimerRemainingSec.toLong()),
+                            color = pal.accentBg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                CompactSegmentPicker(
+                    options = listOf(0 to (if (isTr) "Yok" else "Off"), 15 to "15m", 30 to "30m", 60 to "60m"),
+                    selected = sleepSel,
+                    onSelect = {
+                        VeloxHaptics.tick(view)
+                        viewModel.playerController.setSleepTimerMinutes(it)
+                    }
+                )
+            }
+            SettingsInsetDivider()
+
+            // Equalizer
+            SettingsNavRow(
+                icon = Icons.Rounded.Equalizer,
+                title = strings.eqTitle,
+                trailing = if (settings.eqEnabled) settings.eqPreset.displayName else (if (isTr) "Kapalı" else "Off"),
+                onClick = onOpenEqualizer
+            )
+            SettingsInsetDivider()
+
+            // VELOX Wrapped
+            SettingsNavRow(
+                icon = Icons.Rounded.BarChart,
+                title = "VELOX Wrapped",
+                trailing = if (isTr) "İstatistikler" else "Stats",
+                onClick = onOpenStats
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // 3. OFFLINE & STORAGE — Grouped List
+        SettingsSectionTitle(if (isTr) "Çevrimdışı & Depolama" else "Offline & Storage")
+
+        SettingsGroupCard {
+            // Smart Wi-Fi Auto-Download Liked
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Wifi, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.smartSyncTitle, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(strings.smartSyncDesc, color = pal.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.autoDownloadLikedOnWifi,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setAutoDownloadLikedOnWifi(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
+            SettingsInsetDivider()
+
+            // Sync Liked Now
+            SettingsNavRow(
+                icon = Icons.Rounded.CloudDone,
+                title = strings.syncLikedNow,
+                trailing = "",
+                onClick = {
+                    VeloxHaptics.confirm(view)
+                    viewModel.syncAllLikedNow()
+                }
+            )
+            SettingsInsetDivider()
+
+            // Backup & Restore (clean inline 2-action row)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Backup, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = if (isTr) "Yedekleme" else "Backup",
+                    color = pal.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (isTr) "Dışa Aktar" else "Export",
+                    color = pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(pal.bgSurfaceElevated)
-                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                        .clickable { viewModel.syncAllLikedNow() },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(strings.syncLikedNow, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { exportBackupLauncher.launch("velox_backup.json") },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.exportBackup, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.importBackup, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            // 6. Sleep Timer Quick Presets
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val activeLabel = if (playback.sleepTimerRemainingSec > 0) {
-                    "${strings.sleepTimer} (${formatDuration(playback.sleepTimerRemainingSec.toLong())})"
-                } else {
-                    strings.sleepTimer
-                }
-                Text(
-                    text = activeLabel.uppercase(),
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                        .clickable { exportBackupLauncher.launch("velox_backup.json") }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(0, 15, 30, 60).forEach { mins ->
-                        val lbl = if (mins == 0) strings.sleepOff else "${mins}m"
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.bgSurface)
-                                .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                                .clickable { viewModel.playerController.setSleepTimerMinutes(mins) }
-                                .padding(vertical = 11.dp),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(lbl, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                        }
-                    }
-                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isTr) "Geri Yükle" else "Import",
+                    color = pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.bgCanvas)
+                        .clickable { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
+            SettingsInsetDivider()
 
-            // 6.5. Storage & Safe Cache Breakdown
-            Column(
+            // Storage Breakdown + Clear Cache
+            val musicTxt = formatBytes(storageSummary.musicBytes).let { if (it == "—") "0 B" else it }
+            val videoTxt = formatBytes(storageSummary.videoBytes).let { if (it == "—") "0 B" else it }
+            val cacheTxt = formatBytes(storageSummary.cacheBytes).let { if (it == "—") "0 B" else it }
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = strings.storageHeader,
-                    color = pal.textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        strings.storageMusic to formatBytes(storageSummary.musicBytes),
-                        strings.storageVideos to formatBytes(storageSummary.videoBytes),
-                        strings.storageCache to formatBytes(storageSummary.cacheBytes)
-                    ).forEach { (label, value) ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.bgCanvas)
-                                .padding(horizontal = 10.dp, vertical = 9.dp)
-                        ) {
-                            Text(
-                                text = if (value == "—") "0 B" else value,
-                                color = pal.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = label,
-                                color = pal.textMuted,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                Icon(Icons.Rounded.Storage, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Depolama" else "Storage",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "${strings.storageMusic} $musicTxt · ${strings.storageVideos} $videoTxt · ${strings.storageCache} $cacheTxt",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Row(
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isTr) "Temizle" else "Clear",
+                    color = pal.accentBg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.bgSurfaceElevated)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.accentBg.copy(alpha = 0.12f))
                         .clickable {
                             VeloxHaptics.confirm(view)
                             viewModel.clearCacheSafely()
-                        },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.clearCacheBtn,
-                        color = pal.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text(
-                    text = strings.storageUpdateNote,
-                    color = pal.textMuted,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
+                        }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
                 )
             }
+        }
 
-            // 4. Self-Healing Engine (clients.json) & Updates
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = strings.engineHeader,
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = "VELOX Android v${BuildConfig.VERSION_NAME} · Media3 · OkHttp HTTP/2 · MediaMuxer",
-                    color = pal.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { viewModel.refreshRemoteProfiles() }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(strings.refreshProfiles, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { viewModel.checkForUpdates() }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(strings.checkUpdates, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+        Spacer(Modifier.height(22.dp))
 
-                if (statusMsg.isNotBlank()) {
-                    Text(
-                        text = statusMsg,
-                        color = pal.accentBg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
-                }
+        // 4. SYSTEM & SUPPORT — Grouped List
+        SettingsSectionTitle(if (isTr) "Sistem" else "System")
 
-                val up = updateInfo
-                if (up != null && up.updateAvailable) {
+        SettingsGroupCard {
+            // Check Updates
+            SettingsNavRow(
+                icon = Icons.Rounded.SystemUpdate,
+                title = strings.checkUpdates,
+                trailing = statusMsg.ifBlank { "v${BuildConfig.VERSION_NAME}" },
+                onClick = { viewModel.checkForUpdates() }
+            )
+
+            // Inline In-App Updater progress or 1-Tap Install button when update is found
+            val up = updateInfo
+            if (up != null && up.updateAvailable) {
+                Box(modifier = Modifier.padding(start = 48.dp, end = 14.dp, bottom = 12.dp)) {
                     if (updateProgress != null) {
                         LinearProgressIndicator(
                             progress = { updateProgress!!.coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
+                                .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp)),
                             color = pal.accentBg,
                             trackColor = pal.border
@@ -632,7 +571,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(pal.accentBg)
                                 .clickable { viewModel.downloadAndInstallUpdate(up.apkDownloadUrl, up.latestVersion) },
@@ -642,218 +581,278 @@ fun SettingsScreen(
                             Text(
                                 text = "${strings.installUpdateInApp} (v${up.latestVersion})",
                                 color = pal.accentFg,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-                    } else if (up.releaseUrl.isNotBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.accentBg)
-                                .clickable {
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(up.releaseUrl)))
-                                    } catch (err: Throwable) {
-                                        VeloxLog.error("SettingsUI", "Could not open release URL", "OPEN_URL_ERR", err)
-                                    }
-                                },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${strings.updateAvailable}: v${up.latestVersion}",
-                                color = pal.accentFg,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
             }
 
-            // 5. Diagnostics & Player Log Panel + Index Integrity Summary
-            val missingCount = tracks.count { it.isMissing }
-            val untaggedCount = tracks.count { it.isUntagged }
-            Column(
+            SettingsInsetDivider()
+
+            // Refresh clients.json profiles
+            SettingsNavRow(
+                icon = Icons.Rounded.Refresh,
+                title = strings.refreshProfiles,
+                trailing = "clients.json",
+                onClick = { viewModel.refreshRemoteProfiles() }
+            )
+            SettingsInsetDivider()
+
+            // Collapsible Diagnostics Log Drawer (no giant terminal wall by default!)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .clickable { showDiagnostics = !showDiagnostics }
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(Icons.Rounded.Terminal, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
                 Text(
-                    text = strings.diagLogsHeader,
+                    text = if (isTr) "Tanılama Günlüğü" else "Diagnostics Log",
+                    color = pal.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${logEntries.size}",
                     color = pal.textMuted,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    fontSize = 12.sp
                 )
-                Text(
-                    text = "Index: ${tracks.size} · ${strings.badgeMissing}: $missingCount · ${strings.badgeUntagged}: $untaggedCount",
-                    color = if (missingCount > 0) pal.danger else pal.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = pal.textMuted,
+                    modifier = Modifier.size(20.dp)
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { viewModel.libraryStore.reconcileIndexFiles() }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(strings.rescanIndex, color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable {
-                                try {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("VELOX Logs", VeloxLog.dumpText()))
-                                    VeloxLog.info("SettingsUI", "Copied ${logEntries.size} log lines to clipboard", "LOG_COPY")
-                                } catch (err: Throwable) {
-                                    VeloxLog.error("SettingsUI", "Clipboard copy failed", "CLIP_ERR", err)
-                                }
-                            }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(strings.copyLogs, color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { VeloxLog.clear() }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(strings.clearLogs, color = pal.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+            }
 
+            AnimatedVisibility(visible = showDiagnostics) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(pal.bgCanvas)
-                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (logEntries.isEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = strings.noLogsYet,
-                            color = pal.textMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp
+                            text = strings.rescanIndex,
+                            color = pal.textPrimary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.bgSurfaceElevated)
+                                .clickable { viewModel.libraryStore.reconcileIndexFiles() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
-                    } else {
-                        logEntries.takeLast(18).reversed().forEach { entry ->
-                            val lineColor = when (entry.level) {
-                                LogLevel.ERROR -> pal.danger
-                                LogLevel.WARN -> pal.accentBg
-                                LogLevel.INFO -> pal.textSecondary
+                        Text(
+                            text = strings.copyLogs,
+                            color = pal.textPrimary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.bgSurfaceElevated)
+                                .clickable {
+                                    runCatching {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("VELOX Logs", VeloxLog.dumpText()))
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            text = strings.clearLogs,
+                            color = pal.textMuted,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.bgCanvas)
+                                .clickable { VeloxLog.clear() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgCanvas)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (logEntries.isEmpty()) {
+                            Text(strings.noLogsYet, color = pal.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                        } else {
+                            logEntries.takeLast(14).reversed().forEach { entry ->
+                                val lineColor = when (entry.level) {
+                                    LogLevel.ERROR -> pal.danger
+                                    LogLevel.WARN -> pal.accentBg
+                                    LogLevel.INFO -> pal.textSecondary
+                                }
+                                Text(
+                                    text = entry.formatLine(),
+                                    color = lineColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp
+                                )
                             }
-                            Text(
-                                text = entry.formatLine(),
-                                color = lineColor,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
                         }
                     }
                 }
             }
 
-            // 8. Developer Support & Contact (projects.kayra@gmail.com)
-            Column(
+            SettingsInsetDivider()
+
+            // Developer Support Row
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.bgSurface)
-                    .border(1.dp, pal.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .clickable {
+                        SupportHelper.sendDeveloperEmail(
+                            context = context,
+                            subject = "[VELOX Support] v${BuildConfig.VERSION_NAME}"
+                        )
+                    }
+                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = strings.supportHeader,
-                    color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = strings.supportDesc,
-                    color = pal.textSecondary,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = SupportHelper.SUPPORT_EMAIL,
-                    color = pal.accentBg,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.accentBg)
-                            .clickable {
-                                SupportHelper.sendDeveloperEmail(
-                                    context = context,
-                                    subject = "[VELOX Support] v${BuildConfig.VERSION_NAME}"
-                                )
-                            },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.messageDeveloper, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                            .clickable { SupportHelper.copySupportEmail(context) }
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.copyEmailBtn, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
+                Icon(Icons.Rounded.MailOutline, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.messageDeveloper, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(SupportHelper.SUPPORT_EMAIL, color = pal.textMuted, fontSize = 11.sp)
+                }
+                IconButton(onClick = {
+                    VeloxHaptics.tick(view)
+                    SupportHelper.copySupportEmail(context)
+                }) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = strings.copyEmailBtn, tint = pal.textMuted, modifier = Modifier.size(17.dp))
                 }
             }
+        }
 
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "VELOX Studio v${BuildConfig.VERSION_NAME}",
+            color = pal.textMuted.copy(alpha = 0.7f),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 22.dp)
+        )
+        Spacer(Modifier.height(96.dp))
+    }
+}
+
+@Composable
+private fun SettingsSectionTitle(title: String) {
+    val pal = LocalVeloxPalette.current
+    Text(
+        text = title,
+        color = pal.textMuted,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupCard(content: @Composable () -> Unit) {
+    val pal = LocalVeloxPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(pal.bgSurface)
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SettingsInsetDivider() {
+    val pal = LocalVeloxPalette.current
+    HorizontalDivider(
+        color = pal.border.copy(alpha = 0.55f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(start = 48.dp, end = 14.dp)
+    )
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    trailing: String,
+    onClick: () -> Unit
+) {
+    val pal = LocalVeloxPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = title,
+            color = pal.textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (trailing.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = strings.shareTip,
+                text = trailing,
                 color = pal.textMuted,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(96.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun <T> CompactSegmentPicker(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    val pal = LocalVeloxPalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.bgCanvas)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val active = value == selected
+            Text(
+                text = label,
+                color = if (active) pal.accentFg else pal.textMuted,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) pal.accentBg else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            )
         }
     }
 }

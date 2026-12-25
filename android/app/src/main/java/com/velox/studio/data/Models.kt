@@ -6,8 +6,12 @@ import kotlinx.serialization.Serializable
 enum class ThemeId(val displayName: String) {
     OBSIDIAN("Obsidian"),
     CRIMSON("Crimson"),
+    GRAPHITE("Graphite"),
     ALABASTER("Alabaster"),
-    GRAPHITE("Graphite")
+    MIDNIGHT("Midnight"),
+    EMERALD("Emerald"),
+    AMETHYST("Amethyst"),
+    AMBER("Amber")
 }
 
 @Serializable
