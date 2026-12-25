@@ -53,6 +53,40 @@ class YouTubeEngine(
     @Volatile
     private var webBrowseVersion: String = "2.20250925.01.00"
 
+    // Thread-safe 10-minute in-memory LRU cache of ExtractedMedia so switching
+    // Song <-> Video or tapping Watch Now from Inspector starts in 0 ms!
+    private data class CachedMediaEntry(val media: ExtractedMedia, val fetchedAtMs: Long)
+    private val mediaCacheLock = Any()
+    private val mediaLruCache = object : LinkedHashMap<String, CachedMediaEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMediaEntry>?): Boolean {
+            return size > 24
+        }
+    }
+
+    private fun getCachedMedia(videoId: String): ExtractedMedia? {
+        val now = System.currentTimeMillis()
+        synchronized(mediaCacheLock) {
+            val entry = mediaLruCache[videoId] ?: return null
+            if (now - entry.fetchedAtMs > 10L * 60L * 1000L) {
+                mediaLruCache.remove(videoId)
+                return null
+            }
+            return entry.media
+        }
+    }
+
+    private fun putCachedMedia(videoId: String, media: ExtractedMedia) {
+        synchronized(mediaCacheLock) {
+            mediaLruCache[videoId] = CachedMediaEntry(media, System.currentTimeMillis())
+        }
+    }
+
+    fun invalidateCachedMedia(videoId: String) {
+        synchronized(mediaCacheLock) {
+            mediaLruCache.remove(videoId)
+        }
+    }
+
     @Volatile
     private var preferredClientName: String = ""
 
@@ -1042,9 +1076,16 @@ class YouTubeEngine(
         return cachedVisitorData
     }
 
-    suspend fun extract(urlOrId: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
+    suspend fun extract(urlOrId: String, forceFresh: Boolean = false): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(urlOrId)
             ?: return@withContext Result.failure(IllegalArgumentException("Invalid YouTube link or video ID"))
+
+        if (!forceFresh) {
+            getCachedMedia(videoId)?.let { cached ->
+                VeloxLog.info("YouTubeEngine", "Instant cache hit for $videoId (0ms)", "EXTRACT_CACHE")
+                return@withContext Result.success(cached)
+            }
+        }
 
         val visitor = fetchVisitorData()
         val initialProfiles = getActiveProfiles(false)
@@ -1054,6 +1095,7 @@ class YouTubeEngine(
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
                 preferredClientName = profile.clientName
+                res.getOrNull()?.let { putCachedMedia(videoId, it) }
                 VeloxLog.info("YouTubeEngine", "Extracted $videoId via ${profile.clientName}", "EXTRACT_OK")
                 return@withContext res
             }
@@ -1073,6 +1115,7 @@ class YouTubeEngine(
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
                 preferredClientName = profile.clientName
+                res.getOrNull()?.let { putCachedMedia(videoId, it) }
                 VeloxLog.info("YouTubeEngine", "Self-healed $videoId via ${profile.clientName}", "HEAL_OK")
                 return@withContext res
             }

@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
@@ -73,9 +74,11 @@ class VeloxPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
 
-        val streamHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+        val baseBuilder = (application as? VeloxApp)?.youtubeEngine?.httpClient?.newBuilder()
+            ?: OkHttpClient.Builder()
+        val streamHttpClient = baseBuilder
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .addInterceptor { chain ->
                 val orig = chain.request()
@@ -90,14 +93,27 @@ class VeloxPlaybackService : MediaLibraryService() {
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(streamHttpClient)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val chunkedHttp = YouTubeChunkedDataSource.Factory(httpFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(this, chunkedHttp)
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val fastAudioLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                10_000, // minBufferMs
+                30_000, // maxBufferMs
+                400,    // instant audio start (400ms vs 2500ms default)
+                900     // rapid seek recovery
+            )
+            .setBackBuffer(10_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val exo = ExoPlayer.Builder(this)
+            .setLoadControl(fastAudioLoadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)

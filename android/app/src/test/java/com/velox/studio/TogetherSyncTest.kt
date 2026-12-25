@@ -8,6 +8,7 @@ import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.StreamFormat
 import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
+import com.velox.studio.player.YouTubeChunkedDataSource
 import com.velox.studio.ui.LibrarySortMode
 import com.velox.studio.ui.sortLibraryTracks
 import java.io.File
@@ -295,5 +296,18 @@ class TogetherSyncTest {
         val planProg = YouTubeEngine.selectVideoPlaybackPlan(progOnly, preferredMaxHeight = 1080)!!
         assertEquals(360, planProg.height)
         assertEquals(null, planProg.audioUrl)
+    }
+
+    @Test
+    fun chunkedDataSourceParsesClenAndSlices2MiBCorrectly() {
+        val url = "https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1799&itag=137&clen=5242880&mime=video/mp4"
+        assertEquals(5_242_880L, YouTubeChunkedDataSource.extractClenFromUri(url))
+        assertEquals(-1L, YouTubeChunkedDataSource.extractClenFromUri("https://example.com/video.mp4"))
+
+        val chunk = 2L * 1024L * 1024L
+        assertEquals(chunk, YouTubeChunkedDataSource.computeSliceLength(0L, 5_242_880L, chunk))
+        assertEquals(chunk, YouTubeChunkedDataSource.computeSliceLength(chunk, 5_242_880L, chunk))
+        assertEquals(1_048_576L, YouTubeChunkedDataSource.computeSliceLength(2 * chunk, 5_242_880L, chunk))
+        assertEquals(0L, YouTubeChunkedDataSource.computeSliceLength(5_242_880L, 5_242_880L, chunk))
     }
 }

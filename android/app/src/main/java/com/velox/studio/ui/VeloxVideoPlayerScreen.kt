@@ -99,7 +99,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -110,8 +112,8 @@ import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.SearchItem
+import com.velox.studio.player.YouTubeChunkedDataSource
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -159,10 +161,11 @@ fun VeloxVideoPlayerScreen(
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val activeUaRef = remember { AtomicReference("") }
-    val httpFactory = remember {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+    // Share the existing warm HTTP/2 + TLS 1.3 connection pool + 2 MiB chunked Range bursts
+    val dataSourceFactory = remember(context) {
+        val warmClient = viewModel.youtubeEngine.httpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .addInterceptor { chain ->
                 val ua = activeUaRef.get()
@@ -174,19 +177,35 @@ fun VeloxVideoPlayerScreen(
                 chain.proceed(req)
             }
             .build()
-        OkHttpDataSource.Factory(client)
+        val httpFactory = OkHttpDataSource.Factory(warmClient)
+        val chunkedHttp = YouTubeChunkedDataSource.Factory(httpFactory)
+        DefaultDataSource.Factory(context, chunkedHttp)
     }
-    val dataSourceFactory = remember(context) { DefaultDataSource.Factory(context, httpFactory) }
 
     val exoPlayer = remember(context) {
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        // Ultra-responsive LoadControl: 450ms first-frame startup + 10s RAM back-buffer for 0ms -10s replay!
+        val fastLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                12_000, // minBufferMs
+                35_000, // maxBufferMs
+                450,    // bufferForPlaybackMs (5.5x faster first frame than 2500ms default!)
+                1_000   // bufferForPlaybackAfterRebufferMs (5x faster seek recovery!)
+            )
+            .setBackBuffer(10_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         ExoPlayer.Builder(context)
+            .setLoadControl(fastLoadControl)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .apply {
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            }
     }
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -202,7 +221,7 @@ fun VeloxVideoPlayerScreen(
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
 
     var extractedMedia by remember(request.videoId) { mutableStateOf<ExtractedMedia?>(null) }
-    var selectedMaxHeight by remember { mutableIntStateOf(1080) }
+    var selectedMaxHeight by remember { mutableIntStateOf(if (viewModel.isOnUnmeteredWifi()) 1080 else 720) }
     var activePlan by remember(request.videoId) { mutableStateOf<YouTubeEngine.VideoPlaybackPlan?>(null) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var relatedVideos by remember(request.videoId) { mutableStateOf<List<SearchItem>>(emptyList()) }
@@ -350,7 +369,7 @@ fun VeloxVideoPlayerScreen(
         }
 
         val media = extractedMedia ?: run {
-            val res = viewModel.youtubeEngine.extract(request.videoId)
+            val res = viewModel.youtubeEngine.extract(request.videoId, forceFresh = retryNonce > 0)
             res.getOrElse { err ->
                 isBuffering = false
                 errorMsg = err.message ?: "Could not load video stream"
