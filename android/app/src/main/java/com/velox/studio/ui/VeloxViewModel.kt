@@ -781,13 +781,17 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         libraryStore.skipProfileSetup()
     }
 
-    fun pickProfileAvatar(uri: Uri) {
+    fun pickProfileAvatar(uri: Uri, onDone: (String?) -> Unit = {}) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 libraryStore.saveProfileAvatarFromUri(app, uri)
             }
-            res.onFailure { err ->
-                showBanner(err.message ?: "Avatar failed")
+            res.onSuccess {
+                onDone(null)
+            }.onFailure { err ->
+                val msg = err.message ?: "Fotoğraf yüklenemedi"
+                showBanner(msg)
+                onDone(msg)
             }
         }
     }

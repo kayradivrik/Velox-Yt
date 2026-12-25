@@ -3,7 +3,9 @@ package com.velox.studio.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import com.velox.studio.core.VeloxLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -531,40 +533,57 @@ class LibraryStore(private val baseDir: File) {
 
     /**
      * Imports a user-selected image URI into local app-private storage as a
-     * center-cropped 512x512 JPEG (100% local, survives reboot, zero permissions).
+     * center-cropped 512x512 JPEG (100% local, survives reboot, supports HEIC/WebP/EXIF).
+     * Uses ImageDecoder on Android 9+ (single-pass, handles Samsung OneUI Photo Picker & EXIF rotation)
+     * and single-read ByteArray fallback on Android 8.
      */
     fun saveProfileAvatarFromUri(context: Context, uri: Uri): Result<String> {
         return try {
-            // Pass 1: Read dimensions only to prevent OOM on 48MP camera photos
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { inp ->
-                BitmapFactory.decodeStream(inp, null, boundsOpts)
-            } ?: return Result.failure(IllegalStateException("Cannot open selected image"))
-
-            val srcW = boundsOpts.outWidth
-            val srcH = boundsOpts.outHeight
-            if (srcW <= 0 || srcH <= 0) {
-                return Result.failure(IllegalArgumentException("Unsupported image format"))
+            val decoded: Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val maxDim = maxOf(w, h)
+                    if (maxDim > 1024) {
+                        val scale = 1024f / maxDim.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            } else {
+                // Single-pass stream read so one-shot ContentResolver pipes never fail on reopen
+                val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: return Result.failure(IllegalStateException("Cannot open selected image"))
+                if (rawBytes.isEmpty()) {
+                    return Result.failure(IllegalArgumentException("Empty image file"))
+                }
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+                val srcW = boundsOpts.outWidth
+                val srcH = boundsOpts.outHeight
+                if (srcW <= 0 || srcH <= 0) {
+                    return Result.failure(IllegalArgumentException("Unsupported image format"))
+                }
+                var sampleSize = 1
+                while ((srcW / sampleSize) > 1024 && (srcH / sampleSize) > 1024) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                    ?: return Result.failure(IllegalStateException("Failed to decode image"))
             }
-
-            var sampleSize = 1
-            while ((srcW / sampleSize) > 1024 && (srcH / sampleSize) > 1024) {
-                sampleSize *= 2
-            }
-
-            // Pass 2: Decode downsampled bitmap
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val decoded = context.contentResolver.openInputStream(uri)?.use { inp ->
-                BitmapFactory.decodeStream(inp, null, decodeOpts)
-            } ?: return Result.failure(IllegalStateException("Failed to decode image"))
 
             // Center-crop square and scale to 512x512
-            val side = minOf(decoded.width, decoded.height)
-            val cropX = (decoded.width - side) / 2
-            val cropY = (decoded.height - side) / 2
+            val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+            val cropX = ((decoded.width - side) / 2).coerceAtLeast(0)
+            val cropY = ((decoded.height - side) / 2).coerceAtLeast(0)
             val cropped = Bitmap.createBitmap(decoded, cropX, cropY, side, side)
             if (cropped !== decoded) decoded.recycle()
             val scaled = if (side != 512) {
@@ -579,7 +598,9 @@ class LibraryStore(private val baseDir: File) {
             val target = File(profileDir, "avatar_${System.currentTimeMillis()}.jpg")
             val part = File(profileDir, "${target.name}.part")
             part.outputStream().use { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)) {
+                    error("JPEG compression failed")
+                }
                 fos.flush()
                 fos.fd.sync()
             }
