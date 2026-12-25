@@ -1,5 +1,10 @@
 package com.velox.studio.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -77,8 +83,10 @@ fun HomeScreen(
 ) {
     val pal = LocalVeloxPalette.current
     val settings by viewModel.libraryStore.settings.collectAsState()
+    val playback by viewModel.playerController.state.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val activeVideoId = playback.currentTrack?.videoId.orEmpty()
     val rawRecentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
     val recentlyPlayed = remember(rawRecentlyPlayed) {
         rawRecentlyPlayed.filter { !it.isVideo && YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
@@ -320,16 +328,9 @@ fun HomeScreen(
 
         // 6. Loading / Offline / Borderless Editorial Track List
         when {
-            isLoadingDiscover -> {
+            isLoadingDiscover && discoverTracks.isEmpty() -> {
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = pal.accentBg, strokeWidth = 2.5.dp)
-                    }
+                    DiscoverSkeletonPlaceholder()
                 }
             }
             discoverTracks.isEmpty() -> {
@@ -383,6 +384,7 @@ fun HomeScreen(
                     EditorialTrackRow(
                         item = item,
                         isOffline = downloadedIds.contains(item.videoId),
+                        isPlayingNow = activeVideoId.isNotBlank() && activeVideoId == item.videoId,
                         onPlay = { viewModel.playSearchItem(item, discoverTracks) },
                         onAddQueue = { viewModel.addToQueueSearchItem(item) },
                         onQuickAudio = { viewModel.quickDownloadAudio(item) },
@@ -565,8 +567,10 @@ private fun EditorialRecentCard(
             .width(124.dp)
             .clickable { onClick() }
     ) {
-        val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-            ?.let { File(it) } ?: track.thumbnailUrl
+        val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
+            track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+                ?.let { File(it) } ?: track.thumbnailUrl
+        }
         Box(
             modifier = Modifier
                 .size(124.dp)
@@ -619,6 +623,7 @@ private fun EditorialRecentCard(
 fun EditorialTrackRow(
     item: SearchItem,
     isOffline: Boolean,
+    isPlayingNow: Boolean = false,
     showVideoBadge: Boolean = false,
     onPlay: () -> Unit,
     onAddQueue: () -> Unit,
@@ -650,6 +655,16 @@ fun EditorialTrackRow(
                     .fillMaxSize()
                     .scale(1.34f)
             )
+            if (isPlayingNow) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, null, tint = pal.accentBg, modifier = Modifier.size(22.dp))
+                }
+            }
             if (showVideoBadge) {
                 Text(
                     text = "VIDEO",
@@ -683,7 +698,7 @@ fun EditorialTrackRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = cleanTitle,
-                color = pal.textPrimary,
+                color = if (isPlayingNow) pal.accentBg else pal.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
                 maxLines = 1,
@@ -711,6 +726,67 @@ fun EditorialTrackRow(
         }
         IconButton(onClick = onInspect, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Rounded.MoreVert, null, tint = pal.textMuted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun DiscoverSkeletonPlaceholder() {
+    val pal = LocalVeloxPalette.current
+    val transition = rememberInfiniteTransition(label = "velox_skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeleton_alpha"
+    )
+    val blockColor = pal.bgSurfaceElevated.copy(alpha = alpha)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(blockColor)
+        )
+        repeat(4) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(blockColor)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(blockColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.44f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(blockColor.copy(alpha = alpha * 0.75f))
+                    )
+                }
+            }
         }
     }
 }

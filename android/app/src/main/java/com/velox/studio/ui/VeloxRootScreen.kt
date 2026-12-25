@@ -61,7 +61,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -311,7 +310,22 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             )
                         }
                     )
-                    3 -> DownloadsScreen(viewModel = viewModel, strings = strings)
+                    3 -> DownloadsScreen(
+                        viewModel = viewModel,
+                        strings = strings,
+                        onOpenVideo = { track ->
+                            activeVideoRequest = VideoPlayerRequest(
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artist,
+                                thumbnailUrl = track.thumbnailUrl,
+                                localFilePath = track.localMediaPath,
+                                mediaStoreUri = track.mediaStoreUri,
+                                initialPositionMs = 0L,
+                                resumeAudioOnClose = false
+                            )
+                        }
+                    )
                     4 -> SettingsScreen(
                         viewModel = viewModel,
                         strings = strings,
@@ -624,48 +638,77 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // Live Incoming Friend Room Invite Dialog (1-Tap Join!)
+        // Live Incoming Friend Room Invite Bottom Sheet (1-Tap Join!)
         together.pendingInvite?.let { inv ->
-            AlertDialog(
+            val inviteSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
                 onDismissRequest = { viewModel.togetherClient.dismissPendingInvite() },
-                containerColor = pal.bgSurface,
-                titleContentColor = pal.textPrimary,
-                textContentColor = pal.textSecondary,
-                title = {
+                sheetState = inviteSheetState,
+                containerColor = pal.bgSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 8.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = strings.incomingInviteTitle,
+                        color = pal.textPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 19.sp
                     )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "${inv.fromName} (${inv.fromVeloxId})",
+                        color = pal.textSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp
+                    )
+                    if (inv.trackTitle.isNotBlank()) {
                         Text(
-                            text = "${inv.fromName} (${inv.fromVeloxId})",
-                            color = pal.textPrimary,
+                            text = "♪ ${inv.trackTitle}",
+                            color = pal.accentBg,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (inv.trackTitle.isNotBlank()) {
-                            Text(
-                                text = "♪ ${inv.trackTitle}",
-                                color = pal.accentBg,
-                                fontSize = 13.sp
-                            )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(pal.bgSurfaceElevated)
+                                .clickable { viewModel.togetherClient.dismissPendingInvite() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(strings.cancel, color = pal.textSecondary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(pal.accentBg)
+                                .clickable {
+                                    VeloxHaptics.confirm(rootView)
+                                    viewModel.togetherClient.acceptPendingInvite()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(strings.togetherJoinRoom, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.togetherClient.acceptPendingInvite() }) {
-                        Text(strings.togetherJoinRoom, color = pal.accentBg, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.togetherClient.dismissPendingInvite() }) {
-                        Text(strings.cancel, color = pal.textSecondary)
-                    }
+                    Spacer(Modifier.height(6.dp))
                 }
-            )
+            }
         }
 
         // Full-Screen Native Media3 In-App Video Player (Portrait Theater + Immersive Landscape)
@@ -717,8 +760,10 @@ private fun MiniPlayerBar(
     } else 0f
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
 
-    val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-        ?.let { File(it) } ?: track.thumbnailUrl
+    val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
+        track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+            ?.let { File(it) } ?: track.thumbnailUrl
+    }
     val (miniTitle, miniArtist) = remember(track.title, track.artist) {
         LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
     }
@@ -878,8 +923,10 @@ private fun NowPlayingSheet(
     var showMoreOptions by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
-    val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-        ?.let { File(it) } ?: track.thumbnailUrl
+    val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
+        track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+            ?.let { File(it) } ?: track.thumbnailUrl
+    }
     val (cleanTitle, cleanArtist) = remember(track.title, track.artist) {
         LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
     }
@@ -1721,7 +1768,9 @@ private fun QueueAndSimilarSheet(
 ) {
     val pal = LocalVeloxPalette.current
     val tracks by viewModel.libraryStore.tracks.collectAsState()
-    val downloadedIds = tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+    val downloadedIds = remember(tracks) {
+        tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+    }
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
 
     Column(
@@ -1765,6 +1814,28 @@ private fun QueueAndSimilarSheet(
 
         if (tab == 0) {
             val queueView = LocalView.current
+            if (playback.queue.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = strings.clearLogs,
+                        color = pal.textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                VeloxHaptics.remove(queueView)
+                                viewModel.playerController.clearUpcomingQueue()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
             LazyColumn(
                 modifier = Modifier.height(380.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1776,6 +1847,10 @@ private fun QueueAndSimilarSheet(
                     val isCurrent = idx == playback.currentIndex
                     val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
                         LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+                    }
+                    val thumbModel: Any = remember(item.localCoverPath, item.thumbnailUrl) {
+                        item.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+                            ?.let { File(it) } ?: item.thumbnailUrl
                     }
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
@@ -1796,7 +1871,7 @@ private fun QueueAndSimilarSheet(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(pal.danger.copy(alpha = 0.85f))
                                     .padding(horizontal = 18.dp),
                                 contentAlignment = Alignment.CenterEnd
@@ -1813,28 +1888,32 @@ private fun QueueAndSimilarSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) pal.bgSurfaceElevated else pal.bgCanvas)
-                                .border(
-                                    1.dp,
-                                    if (isCurrent) pal.accentBg else pal.border,
-                                    RoundedCornerShape(10.dp)
-                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isCurrent) pal.accentBg.copy(alpha = 0.14f) else pal.bgSurfaceElevated)
                                 .clickable { viewModel.playerController.playFromQueueIndex(idx) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (isCurrent) "▶" else "${idx + 1}",
-                                color = if (isCurrent) pal.accentBg else pal.textMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                modifier = Modifier.width(24.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(pal.bgInput)
+                            ) {
+                                AsyncImage(
+                                    model = thumbModel,
+                                    contentDescription = cleanTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .scale(1.34f)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = cleanTitle,
-                                    color = pal.textPrimary,
+                                    color = if (isCurrent) pal.accentBg else pal.textPrimary,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 13.sp,
                                     maxLines = 1,
@@ -2041,36 +2120,44 @@ private fun PlaylistImportSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(pl.items, key = { it.videoId }) { item ->
+                        val (cleanPlTitle, cleanPlArtist) = remember(item.title, item.artist) {
+                            LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(pal.bgCanvas)
-                                .border(1.dp, pal.border, RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.bgSurfaceElevated)
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AsyncImage(
-                                model = item.thumbnailUrl,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
-                                    .size(width = 50.dp, height = 38.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(pal.bgInput)
-                            )
+                            ) {
+                                AsyncImage(
+                                    model = item.thumbnailUrl,
+                                    contentDescription = cleanPlTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .scale(1.34f)
+                                )
+                            }
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = item.title,
+                                    text = cleanPlTitle,
                                     color = pal.textPrimary,
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${item.artist} · ${item.durationText}",
+                                    text = "$cleanPlArtist · ${item.durationText}",
                                     color = pal.textMuted,
                                     fontSize = 11.sp,
                                     maxLines = 1,

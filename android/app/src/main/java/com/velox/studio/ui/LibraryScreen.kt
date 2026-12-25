@@ -1,7 +1,6 @@
 package com.velox.studio.ui
 
-import android.content.Intent
-import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,22 +29,26 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,6 +99,7 @@ fun sortLibraryTracks(tracks: List<LibraryTrack>, mode: LibrarySortMode): List<L
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: VeloxViewModel,
@@ -104,18 +109,27 @@ fun LibraryScreen(
     onOpenVideo: (LibraryTrack) -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
-    val context = LocalContext.current
     val view = LocalView.current
+    val settings by viewModel.libraryStore.settings.collectAsState()
+    val playback by viewModel.playerController.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
     val playlists by viewModel.libraryStore.playlists.collectAsState()
+
+    val isEnglish = settings.language == "en"
+    val activeVideoId = playback.currentTrack?.videoId.orEmpty()
 
     var subTab by remember { mutableIntStateOf(0) } // 0=Music, 1=Liked, 2=Playlists, 3=Videos
     var sortMode by remember { mutableStateOf(LibrarySortMode.NEWEST) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var playlistPendingDelete by remember { mutableStateOf<com.velox.studio.data.UserPlaylist?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     var filterQuery by remember { mutableStateOf("") }
+
+    BackHandler(enabled = subTab == 2 && selectedPlaylistId != null) {
+        selectedPlaylistId = null
+    }
 
     fun matchesFilter(t: LibraryTrack): Boolean {
         val q = filterQuery.trim()
@@ -274,6 +288,7 @@ fun LibraryScreen(
             0 -> TrackCollectionView(
                 tracks = audioTracks,
                 likedIds = likedIds,
+                activeVideoId = activeVideoId,
                 emptyMessage = strings.noOfflineMusic,
                 strings = strings,
                 onPlay = { t -> viewModel.playLibraryTrack(t, audioTracks) },
@@ -290,6 +305,7 @@ fun LibraryScreen(
             1 -> TrackCollectionView(
                 tracks = likedTracks,
                 likedIds = likedIds,
+                activeVideoId = activeVideoId,
                 emptyMessage = strings.noLikedYet,
                 strings = strings,
                 onPlay = { t -> viewModel.playLibraryTrack(t, likedTracks) },
@@ -306,7 +322,9 @@ fun LibraryScreen(
             2 -> {
                 val openPl = playlists.find { it.id == selectedPlaylistId }
                 if (openPl != null) {
-                    val plTracks = openPl.trackIds.mapNotNull { id -> tracks.find { it.id == id } }
+                    val plTracks = remember(openPl.trackIds, tracksById) {
+                        openPl.trackIds.mapNotNull { id -> tracksById[id] }
+                    }
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(
                             modifier = Modifier
@@ -319,18 +337,20 @@ fun LibraryScreen(
                                 text = "← ${openPl.name} (${plTracks.size})",
                                 color = pal.textPrimary,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { selectedPlaylistId = null }
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { selectedPlaylistId = null }
                             )
-                            TextButton(onClick = {
-                                viewModel.libraryStore.deletePlaylist(openPl.id)
-                                selectedPlaylistId = null
-                            }) {
+                            TextButton(onClick = { playlistPendingDelete = openPl }) {
                                 Text(strings.delete, color = pal.danger, fontSize = 12.sp)
                             }
                         }
                         TrackCollectionView(
                             tracks = plTracks,
                             likedIds = likedIds,
+                            activeVideoId = activeVideoId,
                             emptyMessage = strings.noOfflineMusic,
                             strings = strings,
                             onPlay = { t -> viewModel.playLibraryTrack(t, plTracks) },
@@ -377,14 +397,14 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${pl.trackIds.size} tracks",
+                                        text = if (isEnglish) "${plMemberTracks.size} tracks" else "${plMemberTracks.size} şarkı",
                                         color = pal.textSecondary,
                                         fontSize = 12.sp
                                     )
                                 }
                                 IconButton(onClick = {
-                                    VeloxHaptics.remove(view)
-                                    viewModel.libraryStore.deletePlaylist(pl.id)
+                                    VeloxHaptics.tick(view)
+                                    playlistPendingDelete = pl
                                 }) {
                                     Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted)
                                 }
@@ -396,6 +416,8 @@ fun LibraryScreen(
             3 -> TrackCollectionView(
                 tracks = videoTracks,
                 likedIds = likedIds,
+                activeVideoId = "",
+                showShuffle = false,
                 emptyMessage = strings.noVideosYet,
                 strings = strings,
                 onPlay = { t -> onOpenVideo(t) },
@@ -407,37 +429,144 @@ fun LibraryScreen(
         }
     }
 
+    // Sleek Bottom Sheet: Create Playlist (replaces legacy AlertDialog)
     if (showCreatePlaylist) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showCreatePlaylist = false },
-            containerColor = pal.bgSurface,
-            titleContentColor = pal.textPrimary,
-            title = { Text(strings.newPlaylist, fontWeight = FontWeight.SemiBold) },
-            text = {
+            sheetState = sheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = strings.newPlaylist,
+                    color = pal.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 OutlinedTextField(
                     value = newPlaylistName,
                     onValueChange = { newPlaylistName = it },
-                    placeholder = { Text(strings.playlistNameHint) },
-                    singleLine = true
+                    placeholder = { Text(strings.playlistNameHint, color = pal.textMuted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = pal.bgSurfaceElevated,
+                        unfocusedContainerColor = pal.bgSurfaceElevated,
+                        focusedBorderColor = pal.accentBg,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = pal.textPrimary,
+                        unfocusedTextColor = pal.textPrimary,
+                        cursorColor = pal.accentBg
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newPlaylistName.isNotBlank()) {
-                        viewModel.libraryStore.createPlaylist(newPlaylistName)
-                        newPlaylistName = ""
-                        showCreatePlaylist = false
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .clickable { showCreatePlaylist = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(strings.cancel, color = pal.textSecondary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     }
-                }) {
-                    Text(strings.create, color = pal.accentBg, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(pal.accentBg)
+                            .clickable {
+                                if (newPlaylistName.isNotBlank()) {
+                                    VeloxHaptics.confirm(view)
+                                    viewModel.libraryStore.createPlaylist(newPlaylistName)
+                                    newPlaylistName = ""
+                                    showCreatePlaylist = false
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(strings.create, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePlaylist = false }) {
-                    Text(strings.cancel, color = pal.textSecondary)
-                }
+                Spacer(Modifier.height(6.dp))
             }
-        )
+        }
+    }
+
+    // Safe Playlist Delete Confirmation Bottom Sheet (prevents accidental 1-tap wipe)
+    playlistPendingDelete?.let { pl ->
+        val delSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { playlistPendingDelete = null },
+            sheetState = delSheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (isEnglish) "Delete \"${pl.name}\"?" else "\"${pl.name}\" silinsin mi?",
+                    color = pal.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isEnglish) "Your offline songs stay safely in your Library." else "Çevrimdışı şarkıların Kitaplıkta güvende kalır, sadece bu liste silinir.",
+                    color = pal.textSecondary,
+                    fontSize = 13.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .clickable { playlistPendingDelete = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(strings.cancel, color = pal.textSecondary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(pal.danger)
+                            .clickable {
+                                VeloxHaptics.remove(view)
+                                viewModel.libraryStore.deletePlaylist(pl.id)
+                                if (selectedPlaylistId == pl.id) selectedPlaylistId = null
+                                playlistPendingDelete = null
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(strings.delete, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
     }
 }
 
@@ -445,6 +574,8 @@ fun LibraryScreen(
 private fun TrackCollectionView(
     tracks: List<LibraryTrack>,
     likedIds: Set<String>,
+    activeVideoId: String = "",
+    showShuffle: Boolean = true,
     emptyMessage: String,
     strings: UiStrings,
     onPlay: (LibraryTrack) -> Unit,
@@ -464,49 +595,56 @@ private fun TrackCollectionView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+        if (showShuffle) {
+            item {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.accentBg)
-                        .clickable { onPlay(tracks.first()) }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.bgSurface)
-                        .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                        .clickable { onShuffleAll() }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Shuffle, null, tint = pal.textPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.shuffle, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.accentBg)
+                            .clickable { onPlay(tracks.first()) }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgSurface)
+                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                            .clickable { onShuffleAll() }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, null, tint = pal.textPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.shuffle, color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    }
                 }
             }
         }
 
         items(tracks, key = { it.id }) { track ->
             val liked = likedIds.contains(track.videoId)
+            val isNowPlaying = activeVideoId.isNotBlank() && activeVideoId == track.videoId && !track.isVideo
             val (cleanTitle, cleanArtist) = remember(track.title, track.artist) {
                 LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
+            }
+            val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
+                track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+                    ?.let { File(it) } ?: track.thumbnailUrl
             }
             var menuExpanded by remember(track.id) { mutableStateOf(false) }
 
@@ -517,8 +655,6 @@ private fun TrackCollectionView(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val coverModel: Any = track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
-                    ?.let { File(it) } ?: track.thumbnailUrl
                 Box(
                     modifier = Modifier
                         .size(52.dp)
@@ -533,12 +669,26 @@ private fun TrackCollectionView(
                             .fillMaxSize()
                             .scale(1.34f)
                     )
+                    if (isNowPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, null, tint = pal.accentBg, modifier = Modifier.size(22.dp))
+                        }
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = cleanTitle,
-                        color = if (track.isMissing) pal.textMuted else pal.textPrimary,
+                        color = when {
+                            track.isMissing -> pal.textMuted
+                            isNowPlaying -> pal.accentBg
+                            else -> pal.textPrimary
+                        },
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -671,15 +821,24 @@ private fun EmptyHintBox(text: String) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .padding(36.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            color = pal.textSecondary,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 19.sp
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Rounded.LibraryMusic,
+                contentDescription = null,
+                tint = pal.textMuted.copy(alpha = 0.45f),
+                modifier = Modifier.size(36.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = text,
+                color = pal.textSecondary,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                lineHeight = 20.sp
+            )
+        }
     }
 }

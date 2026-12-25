@@ -71,6 +71,19 @@ class MediaDownloadEngine(
         private const val RANGE_PACING_MS = 150L
         private const val MAX_CHUNK_RETRIES = 3
         private const val MAX_403_REFRESHES = 3
+        private const val MIN_FREE_SPACE_HEADROOM_BYTES = 24L * 1024L * 1024L // 24 MiB safety cushion
+
+        /** Returns null when sufficient storage is available, or a descriptive error message when low. */
+        fun checkSufficientStorage(usableBytes: Long, requiredBytes: Long): String? {
+            if (usableBytes <= 0L) return null // Unknown/virtual FS: don't block falsely
+            val needed = requiredBytes.coerceAtLeast(0L) + MIN_FREE_SPACE_HEADROOM_BYTES
+            if (usableBytes < needed) {
+                val availMb = usableBytes / (1024L * 1024L)
+                val needMb = needed / (1024L * 1024L)
+                return "Insufficient storage (${availMb} MB free, ~${needMb} MB required)"
+            }
+            return null
+        }
     }
 
     /**
@@ -299,6 +312,56 @@ class MediaDownloadEngine(
         }
     }
 
+    /** Retries a failed or cancelled download job in 1 tap. */
+    fun retryJob(jobId: String) {
+        val old = _jobs.value.firstOrNull { it.id == jobId } ?: return
+        removeJob(jobId)
+        if (old.isAudioOnly) {
+            enqueueQuickAudio(
+                videoId = old.videoId,
+                title = old.title,
+                artist = old.artist,
+                thumbnailUrl = old.thumbnailUrl
+            )
+        } else {
+            val retryId = UUID.randomUUID().toString()
+            addJob(
+                DownloadJob(
+                    id = retryId,
+                    videoId = old.videoId,
+                    title = old.title,
+                    artist = old.artist,
+                    thumbnailUrl = old.thumbnailUrl,
+                    qualityLabel = old.qualityLabel,
+                    isAudioOnly = false,
+                    state = DownloadState.EXTRACTING
+                )
+            )
+            activeJobs[retryId] = scope.launch {
+                try {
+                    val media = ytEngine.extract(old.videoId).getOrThrow()
+                    val opt = media.qualityOptions.firstOrNull { !it.isAudioOnly && it.label == old.qualityLabel }
+                        ?: media.qualityOptions.firstOrNull { !it.isAudioOnly }
+                        ?: error("No video stream found for ${old.videoId}")
+                    executeDownload(retryId, media, opt)
+                } catch (ce: CancellationException) {
+                    updateJob(retryId) { it.copy(state = DownloadState.CANCELLED, speedBps = 0.0) }
+                } catch (t: Throwable) {
+                    VeloxLog.error("Downloader", "Retry failed for ${old.videoId}", "DL_RETRY_FAIL", t)
+                    updateJob(retryId) {
+                        it.copy(
+                            state = DownloadState.FAILED,
+                            speedBps = 0.0,
+                            errorMessage = t.message ?: "Retry failed"
+                        )
+                    }
+                } finally {
+                    activeJobs.remove(retryId)
+                }
+            }
+        }
+    }
+
     private fun findActiveJob(videoId: String, isAudioOnly: Boolean): DownloadJob? {
         return _jobs.value.firstOrNull {
             it.videoId == videoId && it.isAudioOnly == isAudioOnly &&
@@ -356,6 +419,11 @@ class MediaDownloadEngine(
         val safeBase = YouTubeEngine.sanitizeFilename(media.title)
         val ext = option.container.ifBlank { if (option.isAudioOnly) "m4a" else "mp4" }
         val targetDir = if (option.isAudioOnly) libraryStore.offlineAudioDir else libraryStore.offlineVideoDir
+        // Guard against ENOSPC mid-download (especially for large 1080p/4K muxed videos)
+        val requiredSpace = if (option.needsMuxing) option.estimatedBytes * 2L else option.estimatedBytes
+        checkSufficientStorage(targetDir.usableSpace, requiredSpace)?.let { spaceErr ->
+            error(spaceErr)
+        }
         val finalInternalFile = File(targetDir, "${safeBase}_${media.videoId}.$ext")
         val stagedFinalPart = File(libraryStore.stagingDir, "velox_${jobId}_${media.videoId}.$ext.part")
 
@@ -470,8 +538,10 @@ class MediaDownloadEngine(
                     .get()
                     .build()
 
+                val call = ytEngine.httpClient.newCall(req)
+                val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
                 try {
-                    val response = ytEngine.httpClient.newCall(req).execute()
+                    val response = call.execute()
                     var completedStream = false
                     var shouldRetryLoop = false
 
@@ -567,6 +637,7 @@ class MediaDownloadEngine(
                     }
                     delay(RANGE_PACING_MS)
                 } catch (io: IOException) {
+                    if (!coroutineContext.isActive) throw CancellationException("Download cancelled")
                     if (transientRetries >= MAX_CHUNK_RETRIES) {
                         VeloxLog.error("Downloader", "Chunk IO failed after $MAX_CHUNK_RETRIES retries for $videoId", "IO_EXHAUSTED", io)
                         throw io
@@ -580,6 +651,8 @@ class MediaDownloadEngine(
                         io
                     )
                     delay(waitMs)
+                } finally {
+                    cancelHandle?.dispose()
                 }
             }
         }

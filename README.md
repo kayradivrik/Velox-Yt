@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v3.8.2-dc2626?style=flat-square" alt="Release v3.8.2" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v3.9.0-dc2626?style=flat-square" alt="Release v3.9.0" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20ImGui-18181b?style=flat-square" alt="C++20" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Direct Downloads (`v3.8.2`)
+## Direct Downloads (`v3.9.0`)
 
 | Platform | Package | Highlights | Download |
 |---|---|---|---|
-| **Android 8.0+ (SDK 26–35)** | `VELOX-v3.8.2-android.apk` | 100% Local Profile (Photo + Name + Bio Onboarding), Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, VELOX Together, 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.8.2/VELOX-v3.8.2-android.apk) |
-| **Windows x64 (Installer)** | `VELOX-Setup-v3.8.2-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.8.2/VELOX-Setup-v3.8.2-win64.exe) |
-| **Windows x64 (Portable)** | `VELOX-v3.8.2-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.8.2/VELOX-v3.8.2-win64-portable.zip) |
-| **Linux x64 (CLI)** | `VELOX-v3.8.2-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.8.2/VELOX-v3.8.2-linux-x64.tar.gz) |
+| **Android 8.0+ (SDK 26–35)** | `VELOX-v3.9.0-android.apk` | 100% Local Profile (Photo + Name + Bio Onboarding), Synced Lyrics, 5-Band EQ, 4×1 Widget, Crossfade, VELOX Together, 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.9.0/VELOX-v3.9.0-android.apk) |
+| **Windows x64 (Installer)** | `VELOX-Setup-v3.9.0-win64.exe` | Inno Setup installer with Start Menu, Desktop shortcut, PATH & SHA-256 Self-Updater | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.9.0/VELOX-Setup-v3.9.0-win64.exe) |
+| **Windows x64 (Portable)** | `VELOX-v3.9.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.9.0/VELOX-v3.9.0-win64-portable.zip) |
+| **Linux x64 (CLI)** | `VELOX-v3.9.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v3.9.0/VELOX-v3.9.0-linux-x64.tar.gz) |
 
 > [!IMPORTANT]
 > **Educational & Legal Notice:** VELOX Studio is an independent, non-commercial, open-source systems programming project created strictly for educational, research, and lawful personal archiving purposes (such as user-owned, Creative Commons, or public-domain media). It is **not** affiliated with or endorsed by Google LLC, YouTube, or any third-party media platform. VELOX **explicitly refuses DRM-protected streams**, never bypasses paywalls, and hosts zero copyrighted media. By downloading or using this software, you accept sole responsibility for complying with applicable copyright laws and third-party Terms of Service. See the full [Legal Disclaimer & Compliance Policy](#legal-disclaimer-acceptable-use--compliance) below.

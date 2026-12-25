@@ -1,7 +1,6 @@
 package com.velox.studio.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,8 +45,10 @@ fun EqualizerSheet(
     strings: UiStrings
 ) {
     val pal = LocalVeloxPalette.current
+    val view = LocalView.current
     val settings by viewModel.libraryStore.settings.collectAsState()
     val fxState by VeloxAudioEffects.state.collectAsState()
+    val isEnglish = settings.language == "en"
 
     val minMb = fxState.minLevelMb.toFloat()
     val maxMb = fxState.maxLevelMb.toFloat()
@@ -64,23 +66,43 @@ fun EqualizerSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = strings.eqTitle,
                     color = pal.textPrimary,
-                    fontSize = 18.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (fxState.supported) "Android AudioFX · 5-Band DSP" else strings.eqStartPlaybackHint,
+                    text = if (fxState.supported) "5-Band DSP" else strings.eqStartPlaybackHint,
                     color = pal.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
+            }
+            if (settings.eqEnabled) {
+                Text(
+                    text = if (isEnglish) "Reset" else "Sıfırla",
+                    color = pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(pal.bgSurfaceElevated)
+                        .clickable {
+                            VeloxHaptics.tick(view)
+                            viewModel.selectEqPreset(EqPresetId.FLAT)
+                            viewModel.updateBassBoost(0)
+                        }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                )
+                Spacer(Modifier.width(10.dp))
             }
             Switch(
                 checked = settings.eqEnabled,
-                onCheckedChange = { viewModel.setEqEnabled(it) },
+                onCheckedChange = {
+                    VeloxHaptics.tick(view)
+                    viewModel.setEqEnabled(it)
+                },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = pal.accentFg,
                     checkedTrackColor = pal.accentBg
@@ -88,7 +110,7 @@ fun EqualizerSheet(
             )
         }
 
-        // Preset Pills
+        // Preset Pills (clean borderless tonal chips)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(EqPresetId.entries) { preset ->
                 val active = settings.eqPreset == preset && settings.eqEnabled
@@ -102,20 +124,21 @@ fun EqualizerSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
-                        .border(1.dp, if (active) pal.accentBg else pal.border, RoundedCornerShape(18.dp))
-                        .clickable { viewModel.selectEqPreset(preset) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .clickable {
+                            VeloxHaptics.tick(view)
+                            viewModel.selectEqPreset(preset)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
         }
 
-        // 5-Band Frequency Sliders
+        // 5-Band Frequency Sliders (soft borderless surface)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(pal.bgCanvas)
-                .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(pal.bgSurfaceElevated)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -158,13 +181,12 @@ fun EqualizerSheet(
             }
         }
 
-        // Bass Boost Slider
+        // Bass Boost Slider (soft borderless surface)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(pal.bgCanvas)
-                .border(1.dp, pal.border, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(pal.bgSurfaceElevated)
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Row(

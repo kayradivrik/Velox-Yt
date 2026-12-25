@@ -73,6 +73,9 @@ class PlayerController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressJob: Job? = null
+    private var loadJob: Job? = null
+    private var loadGeneration: Long = 0L
+    private var streamRefreshRetryTrackId: String = ""
     private var sleepTimerJob: Job? = null
     private var relatedJob: Job? = null
     private var persistDebounceJob: Job? = null
@@ -222,6 +225,7 @@ class PlayerController(
             _state.value = _state.value.copy(isBuffering = buffering, durationMs = dur)
             if (playbackState == Player.STATE_READY) {
                 consecutiveFailures = 0
+                streamRefreshRetryTrackId = ""
                 if (pendingFadeIn) {
                     pendingFadeIn = false
                     startSmoothFadeIn()
@@ -263,6 +267,24 @@ class PlayerController(
                     }
                     _state.value = _state.value.copy(queue = updatedQ)
                 }
+            } else if (cur != null && cur.videoId.length == 11 &&
+                streamRefreshRetryTrackId != cur.videoId &&
+                (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            ) {
+                // Self-healing: YouTube stream URL expired (HTTP 403/410) or transient CDN drop.
+                // Invalidate cache, re-extract fresh URL, and seamlessly resume at exact timestamp!
+                streamRefreshRetryTrackId = cur.videoId
+                val resumeAt = _state.value.positionMs.coerceAtLeast(0L)
+                VeloxLog.warn(
+                    "Player",
+                    "Stream error ($codeName) for '${cur.title}'; auto-refreshing URL at ${resumeAt}ms",
+                    "STREAM_AUTO_REFRESH"
+                )
+                ytEngine.invalidateCachedMedia(cur.videoId)
+                loadAndPlayIndex(_state.value.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
+                return
             }
 
             _state.value = _state.value.copy(
@@ -439,10 +461,20 @@ class PlayerController(
         persistSessionAsync(immediate = true)
     }
 
+    fun clearUpcomingQueue() {
+        val s = _state.value
+        val cur = s.currentTrack ?: return
+        if (s.queue.size <= 1) return
+        _state.value = s.copy(queue = listOf(cur), currentIndex = 0)
+        persistSessionAsync(immediate = true)
+    }
+
     private fun loadAndPlayIndex(index: Int, skipDepth: Int = 0, initialSeekMs: Long = 0L) {
         val q = _state.value.queue
         if (index !in q.indices) return
         val requested = q[index]
+        loadJob?.cancel()
+        val myGen = ++loadGeneration
 
         if (requested.localMediaPath.isNotBlank()) {
             val f = File(requested.localMediaPath)
@@ -492,7 +524,7 @@ class PlayerController(
         pushWidgetUpdate()
         refreshRecommendationsForTrack(activeTrack)
 
-        scope.launch {
+        loadJob = scope.launch {
             val resolved: Result<Pair<Uri, String?>> = withContext(Dispatchers.IO) {
                 val localFile = activeTrack.localMediaPath.takeIf { it.isNotBlank() }?.let { File(it) }
                 if (localFile != null && localFile.exists() && localFile.length() > 0L) {
@@ -505,6 +537,9 @@ class PlayerController(
                     }
                 }
             }
+
+            // Race-condition guard: discard stale extraction if user skipped to another song!
+            if (myGen != loadGeneration) return@launch
 
             if (resolved.isFailure) {
                 val errMsg = resolved.exceptionOrNull()?.message ?: "Stream unavailable"
@@ -525,9 +560,10 @@ class PlayerController(
                 ?.let { Uri.fromFile(File(it)) }
                 ?: activeTrack.thumbnailUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
 
+            val (cleanTitle, cleanArtist) = LyricsEngine.cleanDisplayMetadata(activeTrack.title, activeTrack.artist)
             val metadata = MediaMetadata.Builder()
-                .setTitle(activeTrack.title)
-                .setArtist(activeTrack.artist)
+                .setTitle(cleanTitle)
+                .setArtist(cleanArtist)
                 .setArtworkUri(artUri)
                 .build()
 
@@ -541,6 +577,7 @@ class PlayerController(
             if (ctrl == null) {
                 connect()
                 delay(450L)
+                if (myGen != loadGeneration) return@launch
                 ctrl = controller
             }
 
@@ -836,10 +873,10 @@ class PlayerController(
             appendAndPlayRadioItem(candidate)
             return
         }
-        // If recommendations haven't finished loading yet, fetch on demand
+        // If recommendations haven't finished loading yet, fetch on demand (strictly music)
         val cur = s.currentTrack ?: return
         scope.launch {
-            val fresh = ytEngine.fetchRelatedTracks(cur.videoId, cur.artist).getOrDefault(emptyList())
+            val fresh = ytEngine.fetchRelatedTracks(cur.videoId, cur.artist, musicOnly = true).getOrDefault(emptyList())
             if (fresh.isNotEmpty()) {
                 _state.value = _state.value.copy(recommendedTracks = fresh)
                 pickNextAutoplayCandidate(fresh, _state.value.queue)?.let { appendAndPlayRadioItem(it) }
@@ -920,11 +957,16 @@ class PlayerController(
     private fun pushWidgetUpdate() {
         val s = _state.value
         val cur = s.currentTrack
+        val (cleanTitle, cleanArtist) = if (cur != null) {
+            LyricsEngine.cleanDisplayMetadata(cur.title, cur.artist)
+        } else {
+            "" to ""
+        }
         scope.launch(Dispatchers.IO) {
             VeloxWidgetProvider.updateAllWidgets(
                 context = context,
-                title = cur?.title.orEmpty(),
-                artist = cur?.artist.orEmpty(),
+                title = cleanTitle,
+                artist = cleanArtist,
                 localCoverPath = cur?.localCoverPath.orEmpty(),
                 isPlaying = s.isPlaying
             )
@@ -962,9 +1004,11 @@ class PlayerController(
     fun release() {
         flushListeningSeconds()
         persistSessionAsync(immediate = true)
+        loadJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         relatedJob?.cancel()
+        fadeInJob?.cancel()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null

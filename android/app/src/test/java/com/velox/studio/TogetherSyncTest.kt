@@ -329,4 +329,16 @@ class TogetherSyncTest {
         assertTrue(YouTubeEngine.isLikelyMusicTrack("Nirvana - Smells Like Teen Spirit (Official Music Video)", "NirvanaVEVO", 5 * 60 + 1))
         assertTrue(YouTubeEngine.isLikelyMusicTrack("Metallica - Master of Puppets (Official Audio)", "Metallica", 8 * 60 + 36))
     }
+
+    @Test
+    fun storagePreCheckRejectsLowDiskAndAllowsHealthyDisk() {
+        val mb = 1024L * 1024L
+        // 500 MB free for 40 MB video -> OK (null error)
+        assertEquals(null, com.velox.studio.core.MediaDownloadEngine.checkSufficientStorage(500L * mb, 40L * mb))
+        // 30 MB free for 50 MB video -> Rejects cleanly before ENOSPC
+        val err = com.velox.studio.core.MediaDownloadEngine.checkSufficientStorage(30L * mb, 50L * mb)
+        assertTrue(err != null && err.contains("Insufficient storage"))
+        // Unknown virtual FS (0 bytes reported) -> does not falsely block
+        assertEquals(null, com.velox.studio.core.MediaDownloadEngine.checkSufficientStorage(0L, 50L * mb))
+    }
 }

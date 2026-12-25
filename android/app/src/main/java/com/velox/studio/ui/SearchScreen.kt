@@ -46,7 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +81,7 @@ fun SearchScreen(
 ) {
     val pal = LocalVeloxPalette.current
     val settings by viewModel.libraryStore.settings.collectAsState()
+    val playback by viewModel.playerController.state.collectAsState()
     val query by viewModel.searchQuery.collectAsState()
     val suggestions by viewModel.searchSuggestions.collectAsState()
     val results by viewModel.searchResults.collectAsState()
@@ -86,6 +89,8 @@ fun SearchScreen(
     val error by viewModel.searchError.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val recentSearches by viewModel.libraryStore.recentSearches.collectAsState()
+    var resultFilter by remember(results) { mutableIntStateOf(0) } // 0=All, 1=Songs, 2=Videos
+    val activeVideoId = playback.currentTrack?.videoId.orEmpty()
 
     val downloadedIds = remember(tracks) {
         tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
@@ -277,65 +282,109 @@ fun SearchScreen(
                 }
             }
             results.isNotEmpty() -> {
-                // Search Results + 1-Tap Play All & Download All
+                val musicResults = remember(results) {
+                    results.filter { YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                }
+                val videoResults = remember(results) {
+                    results.filter { !YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                }
+                val visibleResults = when (resultFilter) {
+                    1 -> musicResults
+                    2 -> videoResults
+                    else -> results
+                }
+
+                // Search Results + All/Songs/Videos Filter Pills + Music-Safe Play All & Download All
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 96.dp)
                 ) {
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(pal.accentBg)
-                                    .clickable { viewModel.playSearchItem(results.first(), results) }
-                                    .padding(vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(pal.bgSurface)
-                                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                                    .clickable { viewModel.downloadBatchAudio(results, query) }
-                                    .padding(vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Download, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("${strings.downloadAll} (${results.size})", color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                            val filterTabs = listOf(
+                                Triple(0, if (isEnglish) "All" else "Tümü", results.size),
+                                Triple(1, if (isEnglish) "Songs" else "Şarkılar", musicResults.size),
+                                Triple(2, if (isEnglish) "Videos" else "Videolar", videoResults.size)
+                            )
+                            items(filterTabs) { (idx, label, count) ->
+                                val active = resultFilter == idx
+                                Text(
+                                    text = "$label ($count)",
+                                    color = if (active) pal.accentFg else pal.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                                        .clickable {
+                                            VeloxHaptics.tick(view)
+                                            resultFilter = idx
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                                )
                             }
                         }
                     }
-                    items(results, key = { it.videoId }) { item ->
+                    if (resultFilter != 2 && musicResults.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.accentBg)
+                                        .clickable { viewModel.playSearchItem(musicResults.first(), musicResults) }
+                                        .padding(vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.bgSurface)
+                                        .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.downloadBatchAudio(musicResults, query) }
+                                        .padding(vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Download, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("${strings.downloadAll} (${musicResults.size})", color = pal.textPrimary, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    items(visibleResults, key = { it.videoId }) { item ->
                         val isVideoItem = remember(item.videoId, item.title, item.artist, item.durationSeconds) {
                             !YouTubeEngine.isLikelyMusicTrack(item.title, item.artist, item.durationSeconds)
                         }
                         EditorialTrackRow(
                             item = item,
                             isOffline = downloadedIds.contains(item.videoId),
+                            isPlayingNow = !isVideoItem && activeVideoId == item.videoId,
                             showVideoBadge = isVideoItem,
                             onPlay = {
                                 if (isVideoItem) {
                                     onWatchVideo(item)
                                 } else {
-                                    val musicResults = results.filter {
-                                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
-                                    }.ifEmpty { listOf(item) }
-                                    viewModel.playSearchItem(item, musicResults)
+                                    val queue = musicResults.ifEmpty { listOf(item) }
+                                    viewModel.playSearchItem(item, queue)
                                 }
                             },
                             onAddQueue = { viewModel.addToQueueSearchItem(item) },

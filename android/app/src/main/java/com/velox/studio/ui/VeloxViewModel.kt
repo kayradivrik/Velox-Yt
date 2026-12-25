@@ -105,6 +105,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     val searchError: StateFlow<String> = _searchError.asStateFlow()
 
     private var suggestJob: Job? = null
+    private var discoverJob: Job? = null
+    private var searchJob: Job? = null
 
     // Discover / Home Recommendations Feed
     private val _selectedMoodId = MutableStateFlow("for_you")
@@ -196,9 +198,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadDiscoverFeed(moodId: String) {
         val lang = libraryStore.settings.value.language
+        discoverJob?.cancel()
         _isLoadingDiscover.value = true
         _discoverError.value = ""
-        viewModelScope.launch {
+        discoverJob = viewModelScope.launch {
             if (moodId == "for_you") {
                 // Strictly pick a verified MUSIC seed (never a Minecraft / news / long video!)
                 val recentMusic = libraryStore.recentlyPlayed.value.firstOrNull {
@@ -283,12 +286,14 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        suggestJob?.cancel()
+        searchJob?.cancel()
         libraryStore.recordSearchQuery(text)
         _searchSuggestions.value = emptyList()
         _isSearching.value = true
         _searchError.value = ""
         val lang = libraryStore.settings.value.language
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             val res = youtubeEngine.search(text, lang = lang)
             _isSearching.value = false
             res.onSuccess { items ->

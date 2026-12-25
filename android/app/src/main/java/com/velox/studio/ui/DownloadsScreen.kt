@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,9 +55,11 @@ import com.velox.studio.data.LibraryTrack
 @Composable
 fun DownloadsScreen(
     viewModel: VeloxViewModel,
-    strings: UiStrings
+    strings: UiStrings,
+    onOpenVideo: (LibraryTrack) -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
+    val view = LocalView.current
     val jobs by viewModel.downloadEngine.jobs.collectAsState()
 
     Column(
@@ -119,22 +123,33 @@ fun DownloadsScreen(
                                 viewModel.downloadEngine.removeJob(job.id)
                             }
                         },
+                        onRetry = {
+                            VeloxHaptics.tick(view)
+                            viewModel.downloadEngine.retryJob(job.id)
+                        },
                         onPlay = {
-                            val track = viewModel.libraryStore.findDownloadedAudio(job.videoId)
-                                ?: LibraryTrack(
-                                    id = job.id,
-                                    videoId = job.videoId,
-                                    title = job.title,
-                                    artist = job.artist,
-                                    durationSeconds = 0L,
-                                    thumbnailUrl = job.thumbnailUrl,
-                                    localMediaPath = job.outputPath,
-                                    mediaStoreUri = job.mediaStoreUri,
-                                    isVideo = !job.isAudioOnly,
-                                    qualityLabel = job.qualityLabel,
-                                    fileSizeBytes = job.totalBytes
-                                )
-                            viewModel.playLibraryTrack(track, listOf(track))
+                            val track = if (job.isAudioOnly) {
+                                viewModel.libraryStore.findDownloadedAudio(job.videoId)
+                            } else {
+                                viewModel.libraryStore.findExistingTrack(job.videoId, isVideo = true)
+                            } ?: LibraryTrack(
+                                id = job.id,
+                                videoId = job.videoId,
+                                title = job.title,
+                                artist = job.artist,
+                                durationSeconds = 0L,
+                                thumbnailUrl = job.thumbnailUrl,
+                                localMediaPath = job.outputPath,
+                                mediaStoreUri = job.mediaStoreUri,
+                                isVideo = !job.isAudioOnly,
+                                qualityLabel = job.qualityLabel,
+                                fileSizeBytes = job.totalBytes
+                            )
+                            if (track.isVideo) {
+                                onOpenVideo(track)
+                            } else {
+                                viewModel.playLibraryTrack(track, listOf(track))
+                            }
                         }
                     )
                 }
@@ -148,6 +163,7 @@ private fun DownloadJobCard(
     job: DownloadJob,
     strings: UiStrings,
     onCancelOrRemove: () -> Unit,
+    onRetry: () -> Unit,
     onPlay: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
@@ -262,36 +278,62 @@ private fun DownloadJobCard(
             }
         }
 
-        if (job.state == DownloadState.FAILED) {
+        if (job.state == DownloadState.FAILED || job.state == DownloadState.CANCELLED) {
             Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(pal.bgSurfaceElevated)
-                    .border(1.dp, pal.danger.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-                    .clickable {
-                        SupportHelper.sendDeveloperEmail(
-                            context = context,
-                            subject = "[VELOX Download Failed] ${job.title}",
-                            failedItemInfo = "${job.title} (${job.videoId}) · ${job.qualityLabel}",
-                            errorMessage = job.errorMessage
-                        )
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Email, null, tint = pal.danger, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "${strings.reportToDev} (${SupportHelper.SUPPORT_EMAIL})",
-                    color = pal.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(pal.accentBg)
+                        .clickable { onRetry() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.Refresh, null, tint = pal.accentFg, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = strings.retryBtn,
+                        color = pal.accentFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                if (job.state == DownloadState.FAILED) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .clickable {
+                                SupportHelper.sendDeveloperEmail(
+                                    context = context,
+                                    subject = "[VELOX Download Failed] ${job.title}",
+                                    failedItemInfo = "${job.title} (${job.videoId}) · ${job.qualityLabel}",
+                                    errorMessage = job.errorMessage
+                                )
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.Email, null, tint = pal.danger, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = strings.reportToDev,
+                            color = pal.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
