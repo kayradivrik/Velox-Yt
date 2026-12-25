@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -542,55 +544,71 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // Add-to-Playlist Picker Dialog
+        // Sleek Bottom Sheet: Add-to-Playlist Picker
         trackForPlaylistDialog?.let { track ->
-            AlertDialog(
+            val plSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
                 onDismissRequest = { trackForPlaylistDialog = null },
-                containerColor = pal.bgSurface,
-                titleContentColor = pal.textPrimary,
-                textContentColor = pal.textSecondary,
-                title = { Text(strings.addToPlaylist, fontWeight = FontWeight.SemiBold) },
-                text = {
+                sheetState = plSheetState,
+                containerColor = pal.bgSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .navigationBarsPadding()
+                ) {
+                    Text(
+                        text = strings.addToPlaylist,
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
                     if (playlists.isEmpty()) {
-                        Text(strings.noPlaylistsYet)
+                        Text(
+                            text = strings.noPlaylistsYet,
+                            color = pal.textMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            playlists.forEach { pl ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(pal.bgSurfaceElevated)
-                                        .clickable {
-                                            viewModel.libraryStore.addTrackToPlaylist(pl.id, track.id)
-                                            trackForPlaylistDialog = null
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = pl.name,
-                                        color = pal.textPrimary,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${pl.trackIds.size}",
-                                        color = pal.textMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp
-                                    )
-                                }
+                        playlists.forEachIndexed { idx, pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        VeloxHaptics.confirm(rootView)
+                                        viewModel.libraryStore.addTrackToPlaylist(pl.id, track.id)
+                                        trackForPlaylistDialog = null
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.QueueMusic, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = pl.name,
+                                    color = pal.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${pl.trackIds.size}",
+                                    color = pal.textMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            if (idx < playlists.lastIndex) {
+                                HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
                             }
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { trackForPlaylistDialog = null }) {
-                        Text(strings.cancel, color = pal.accentBg)
-                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-            )
+            }
         }
 
         // Live Incoming Friend Room Invite Dialog (1-Tap Join!)
@@ -808,6 +826,7 @@ private fun MiniPlayerBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NowPlayingSheet(
     playback: PlaybackUiState,
@@ -1282,155 +1301,186 @@ private fun NowPlayingSheet(
         }
     }
 
-    // Secondary Options Dialog (Volume, Playback Speed, Sleep Timer, Audio Spec) — keeps player uncluttered!
+    // Sleek Bottom Sheet: Secondary Player Options (Volume, Speed, Sleep Timer)
     if (showMoreOptions) {
-        AlertDialog(
+        val optSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showMoreOptions = false },
-            containerColor = pal.bgSurface,
-            titleContentColor = pal.textPrimary,
-            title = { Text(strings.playerOptionsTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            sheetState = optSheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.playerOptionsTitle,
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     if (playback.audioSpecLabel.isNotBlank()) {
                         Text(
                             text = playback.audioSpecLabel,
                             color = pal.textMuted,
-                            fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
                         )
                     }
-                    // App Volume Slider
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(strings.volumeLabel, color = pal.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("${(playback.volume * 100).toInt()}%", color = pal.textMuted, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        VeloxSeekBar(
-                            progress = playback.volume,
-                            onSeekFraction = onVolumeChange,
-                            activeColor = pal.accentBg,
-                            trackColor = pal.border
-                        )
-                    }
-                    // Speed + Sleep Timer Pills
+                }
+
+                // App Volume
+                Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.bgSurfaceElevated)
-                                .clickable { onCycleSpeed() }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = "${strings.playbackSpeedLabel}: ${"%.2g".format(playback.playbackSpeed)}x",
-                                color = pal.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.bgSurfaceElevated)
-                                .clickable {
-                                    showMoreOptions = false
-                                    showSleepDialog = true
-                                }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Bedtime, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = when {
-                                    playback.sleepAtEndOfTrack -> strings.sleepEndOfTrack
-                                    playback.sleepTimerRemainingSec > 0 -> formatDuration(playback.sleepTimerRemainingSec.toLong())
-                                    else -> strings.sleepTimer
-                                },
-                                color = if (playback.sleepAtEndOfTrack || playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.textPrimary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(strings.volumeLabel, color = pal.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${(playback.volume * 100).toInt()}%", color = pal.textMuted, fontSize = 12.sp)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    VeloxSeekBar(
+                        progress = playback.volume,
+                        onSeekFraction = onVolumeChange,
+                        activeColor = pal.accentBg,
+                        trackColor = pal.border
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMoreOptions = false }) {
-                    Text(strings.cancel, color = pal.accentBg)
+
+                HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                // Speed Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onCycleSpeed() }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.playbackSpeedLabel,
+                        color = pal.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${"%.2g".format(playback.playbackSpeed)}x",
+                        color = pal.accentBg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
+
+                HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                // Sleep Timer Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            showMoreOptions = false
+                            showSleepDialog = true
+                        }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Bedtime, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = strings.sleepTimer,
+                        color = pal.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = when {
+                            playback.sleepAtEndOfTrack -> strings.sleepEndOfTrack
+                            playback.sleepTimerRemainingSec > 0 -> formatDuration(playback.sleepTimerRemainingSec.toLong())
+                            else -> strings.sleepOff
+                        },
+                        color = if (playback.sleepAtEndOfTrack || playback.sleepTimerRemainingSec > 0) pal.accentBg else pal.textMuted,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(10.dp))
             }
-        )
+        }
     }
 
+    // Sleek Bottom Sheet: Sleep Timer Picker (clean borderless rows + Checkmark!)
     if (showSleepDialog) {
-        AlertDialog(
+        val sleepSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showSleepDialog = false },
-            containerColor = pal.bgSurface,
-            titleContentColor = pal.textPrimary,
-            title = { Text(strings.sleepTimer) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // End of current song option
+            sheetState = sleepSheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .navigationBarsPadding()
+            ) {
+                Text(
+                    text = strings.sleepTimer,
+                    color = pal.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
+                val sleepChoices: List<Triple<String, Boolean, () -> Unit>> = listOf(
+                    Triple(strings.sleepEndOfTrack, playback.sleepAtEndOfTrack) { onSetSleepEndOfTrack() },
+                    Triple("15 min", !playback.sleepAtEndOfTrack && playback.sleepTimerRemainingSec in 1..900) { onSetSleepMinutes(15) },
+                    Triple("30 min", !playback.sleepAtEndOfTrack && playback.sleepTimerRemainingSec in 901..1800) { onSetSleepMinutes(30) },
+                    Triple("45 min", !playback.sleepAtEndOfTrack && playback.sleepTimerRemainingSec in 1801..2700) { onSetSleepMinutes(45) },
+                    Triple("60 min", !playback.sleepAtEndOfTrack && playback.sleepTimerRemainingSec > 2700) { onSetSleepMinutes(60) },
+                    Triple(strings.sleepOff, !playback.sleepAtEndOfTrack && playback.sleepTimerRemainingSec == 0) { onSetSleepMinutes(0) }
+                )
+
+                sleepChoices.forEachIndexed { idx, (label, active, action) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (playback.sleepAtEndOfTrack) pal.accentBg else pal.bgSurfaceElevated)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable {
-                                onSetSleepEndOfTrack()
+                                action()
                                 showSleepDialog = false
                             }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 6.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = strings.sleepEndOfTrack,
-                            color = if (playback.sleepAtEndOfTrack) pal.accentFg else pal.textPrimary,
-                            fontWeight = FontWeight.SemiBold
+                            text = label,
+                            color = if (active) pal.accentBg else pal.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    listOf(0, 15, 30, 45, 60).forEach { mins ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(pal.bgSurfaceElevated)
-                                .clickable {
-                                    onSetSleepMinutes(mins)
-                                    showSleepDialog = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                text = if (mins == 0) strings.sleepOff else "$mins min",
-                                color = pal.textPrimary
-                            )
+                        if (active) {
+                            Icon(Icons.Rounded.Check, null, tint = pal.accentBg, modifier = Modifier.size(20.dp))
                         }
                     }
+                    if (idx < sleepChoices.lastIndex) {
+                        HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSleepDialog = false }) {
-                    Text(strings.cancel, color = pal.accentBg)
-                }
+                Spacer(Modifier.height(10.dp))
             }
-        )
+        }
     }
 }
 

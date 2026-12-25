@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -52,13 +53,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,7 +140,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  *   via ExoPlayer MergingMediaSource with on-the-fly quality switching (1080p/720p/480p/360p).
  * - Custom sleek VELOX Cinema overlay: double-tap +/-10s seek, auto-hide controls, speed, Fit/Zoom.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun VeloxVideoPlayerScreen(
     request: VideoPlayerRequest,
@@ -946,48 +948,95 @@ fun VeloxVideoPlayerScreen(
         }
     }
 
-    // Quality Picker Dialog (1080p / 720p / 480p / 360p)
+    // Sleek YouTube-Style Bottom Sheet Quality Picker (zero chunky boxes!)
     if (showQualityDialog && activePlan != null) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showQualityDialog = false },
-            containerColor = pal.bgSurface,
-            titleContentColor = pal.textPrimary,
-            title = { Text(strings.qualityLabel, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    activePlan!!.availableHeights.forEach { h ->
-                        val active = h == activePlan!!.height
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
-                                .clickable {
-                                    selectedMaxHeight = h
-                                    showQualityDialog = false
-                                    VeloxHaptics.tick(view)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${h}p${if (h >= 1080) " HD" else ""}",
-                                color = if (active) pal.accentFg else pal.textPrimary,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                            )
-                            if (active) {
-                                Text("●", color = pal.accentFg, fontSize = 11.sp)
+            sheetState = sheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.qualityLabel,
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${activePlan!!.height}p · ${activePlan!!.codecLabel}",
+                        color = pal.textMuted,
+                        fontSize = 12.sp
+                    )
+                }
+
+                activePlan!!.availableHeights.forEachIndexed { idx, h ->
+                    val active = h == activePlan!!.height
+                    val tag = when {
+                        h >= 2160 -> "4K UHD"
+                        h >= 1440 -> "2K QHD"
+                        h >= 1080 -> "Full HD"
+                        h >= 720 -> "HD"
+                        h <= 240 -> "Data Saver"
+                        else -> ""
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                selectedMaxHeight = h
+                                showQualityDialog = false
+                                VeloxHaptics.tick(view)
                             }
+                            .padding(horizontal = 6.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${h}p",
+                            color = if (active) pal.accentBg else pal.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        if (tag.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = tag,
+                                color = pal.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (active) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = pal.accentBg,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
+                    if (idx < activePlan!!.availableHeights.lastIndex) {
+                        HorizontalDivider(
+                            color = pal.border.copy(alpha = 0.45f),
+                            thickness = 0.5.dp
+                        )
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) {
-                    Text(strings.cancel, color = pal.accentBg)
-                }
+                Spacer(Modifier.height(10.dp))
             }
-        )
+        }
     }
 }
