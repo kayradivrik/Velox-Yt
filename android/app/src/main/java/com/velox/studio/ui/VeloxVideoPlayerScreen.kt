@@ -140,7 +140,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  *   via ExoPlayer MergingMediaSource with on-the-fly quality switching (1080p/720p/480p/360p).
  * - Custom sleek VELOX Cinema overlay: double-tap +/-10s seek, auto-hide controls, speed, Fit/Zoom.
  */
-@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VeloxVideoPlayerScreen(
     request: VideoPlayerRequest,
