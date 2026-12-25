@@ -1,15 +1,20 @@
 package com.velox.studio
 
 import android.app.Application
+import android.os.Build
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.MediaDownloadEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
 import okhttp3.OkHttpClient
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class VeloxApp : Application() {
@@ -29,8 +34,23 @@ class VeloxApp : Application() {
     lateinit var playerController: PlayerController
         private set
 
+    val lastCrashFile: File
+        get() = File(filesDir, "velox_last_crash.txt")
+
+    fun readLastCrashReport(): String = runCatching {
+        if (lastCrashFile.exists() && lastCrashFile.length() > 0L) {
+            lastCrashFile.readText(Charsets.UTF_8).take(8000)
+        } else ""
+    }.getOrDefault("")
+
+    fun clearLastCrashReport() {
+        runCatching { if (lastCrashFile.exists()) lastCrashFile.delete() }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        installCrashForensicsHandler()
+
         httpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -46,5 +66,29 @@ class VeloxApp : Application() {
         togetherClient = TogetherSyncClient(httpClient)
         playerController = PlayerController(this, youtubeEngine, libraryStore, togetherClient)
         playerController.connect()
+    }
+
+    private fun installCrashForensicsHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val report = buildString {
+                    appendLine("VELOX Studio Crash Report")
+                    appendLine("Time: $ts")
+                    appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})")
+                    appendLine("Thread: ${thread.name}")
+                    appendLine()
+                    appendLine(throwable.stackTraceToString().take(6000))
+                }
+                AtomicFiles.writeTextAtomic(lastCrashFile, report)
+                VeloxLog.error("CrashGuard", "Uncaught exception on ${thread.name}", "UNCAUGHT", throwable)
+            } catch (_: Throwable) {
+                // Never mask original exception
+            } finally {
+                previous?.uncaughtException(thread, throwable)
+            }
+        }
     }
 }

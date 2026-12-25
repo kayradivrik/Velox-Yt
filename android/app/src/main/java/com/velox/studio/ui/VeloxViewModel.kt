@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -59,6 +60,11 @@ data class MoodPreset(
     val queryEn: String
 )
 
+data class UndoDeleteEvent(
+    val id: Long,
+    val title: String
+)
+
 class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as VeloxApp
@@ -85,6 +91,19 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _splashFinished = MutableStateFlow(false)
     val splashFinished: StateFlow<Boolean> = _splashFinished.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(true)
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _lastCrashReport = MutableStateFlow("")
+    val lastCrashReport: StateFlow<String> = _lastCrashReport.asStateFlow()
+
+    private val _pendingUndoDelete = MutableStateFlow<UndoDeleteEvent?>(null)
+    val pendingUndoDelete: StateFlow<UndoDeleteEvent?> = _pendingUndoDelete.asStateFlow()
+
+    private var detachedForUndo: LibraryStore.DetachedTrackRecord? = null
+    private var undoCommitJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val _storageSummary = MutableStateFlow(LibraryStore.StorageSummary())
     val storageSummary: StateFlow<LibraryStore.StorageSummary> = _storageSummary.asStateFlow()
@@ -152,6 +171,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsJob: Job? = null
 
     init {
+        _lastCrashReport.value = app.readLastCrashReport()
+        registerConnectivityMonitor()
         loadDiscoverFeed("for_you")
         togetherClient.onReactionReceived = { label ->
             showBanner(label)
@@ -159,6 +180,95 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         togetherClient.onInfoBanner = { msg ->
             showBanner(msg)
         }
+    }
+
+    private fun registerConnectivityMonitor() {
+        runCatching {
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
+            _isOnline.value = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val wasOffline = !_isOnline.value
+                    _isOnline.value = true
+                    // Auto-heal Discover if it previously failed while offline
+                    if (wasOffline && _discoverTracks.value.isEmpty()) {
+                        viewModelScope.launch { refreshDiscover() }
+                    }
+                }
+                override fun onLost(network: Network) {
+                    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                    _isOnline.value = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
+        // Commit any un-undone deletion file cleanup cleanly
+        detachedForUndo?.let { rec ->
+            detachedForUndo = null
+            libraryStore.finalizeDeleteTrackFile(rec.track)
+        }
+    }
+
+    fun clearCrashReport() {
+        app.clearLastCrashReport()
+        _lastCrashReport.value = ""
+    }
+
+    /**
+     * Accident-proof track deletion: removes track from UI immediately, shows a 6-second
+     * "Geri Al / Undo" snackbar, and ONLY deletes the physical file after the window expires.
+     */
+    fun deleteTrackWithUndo(track: LibraryTrack) {
+        // Finalize any earlier pending delete before starting a new one
+        undoCommitJob?.cancel()
+        detachedForUndo?.let { prev ->
+            viewModelScope.launch(Dispatchers.IO) {
+                libraryStore.finalizeDeleteTrackFile(prev.track)
+            }
+            detachedForUndo = null
+        }
+
+        val detached = libraryStore.detachTrackForUndo(track.id) ?: return
+        detachedForUndo = detached
+        val cleanTitle = com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(track.title, track.artist).first
+        _pendingUndoDelete.value = UndoDeleteEvent(System.currentTimeMillis(), cleanTitle)
+
+        undoCommitJob = viewModelScope.launch {
+            delay(6000L)
+            val pending = detachedForUndo
+            if (pending != null && pending.track.id == detached.track.id) {
+                detachedForUndo = null
+                _pendingUndoDelete.value = null
+                withContext(Dispatchers.IO) {
+                    libraryStore.finalizeDeleteTrackFile(pending.track)
+                }
+            }
+        }
+    }
+
+    fun undoLastTrackDelete() {
+        undoCommitJob?.cancel()
+        val pending = detachedForUndo ?: return
+        detachedForUndo = null
+        _pendingUndoDelete.value = null
+        libraryStore.restoreDetachedTrack(pending)
+    }
+
+    fun dismissUndoBanner() {
+        _pendingUndoDelete.value = null
     }
 
     fun markSplashFinished() {
@@ -370,8 +480,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadBatchAudio(items: List<SearchItem>, label: String = "") {
-        if (items.isEmpty()) return
-        items.forEach { item ->
+        val uniqueItems = items.distinctBy { it.videoId }
+        if (uniqueItems.isEmpty()) return
+        uniqueItems.forEach { item ->
             downloadEngine.enqueueQuickAudio(
                 videoId = item.videoId,
                 title = item.title,
@@ -379,7 +490,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 thumbnailUrl = item.thumbnailUrl
             )
         }
-        val tag = if (label.isNotBlank()) "$label (${items.size})" else "${items.size} tracks"
+        val tag = if (label.isNotBlank()) "$label (${uniqueItems.size})" else "${uniqueItems.size} tracks"
         showBanner("Batch M4A -> $tag")
     }
 

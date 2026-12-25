@@ -300,7 +300,7 @@ fun LibraryScreen(
                 },
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
-                onDelete = { viewModel.libraryStore.removeTrack(it.id) }
+                onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
             1 -> TrackCollectionView(
                 tracks = likedTracks,
@@ -317,7 +317,7 @@ fun LibraryScreen(
                 },
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
-                onDelete = { viewModel.libraryStore.removeTrack(it.id) }
+                onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
             2 -> {
                 val openPl = playlists.find { it.id == selectedPlaylistId }
@@ -424,7 +424,7 @@ fun LibraryScreen(
                 onShuffleAll = {},
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
-                onDelete = { viewModel.libraryStore.removeTrack(it.id) }
+                onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
         }
     }

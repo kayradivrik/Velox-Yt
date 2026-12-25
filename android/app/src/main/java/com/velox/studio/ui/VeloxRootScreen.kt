@@ -1,6 +1,8 @@
 package com.velox.studio.ui
 
+import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,8 +78,10 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -90,9 +94,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -136,8 +143,14 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val lyrics by viewModel.lyrics.collectAsState()
     val isLoadingLyrics by viewModel.isLoadingLyrics.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
+    val isOnline by viewModel.isOnline.collectAsState()
+    val pendingUndoDelete by viewModel.pendingUndoDelete.collectAsState()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
+    val isEnglish = settings.language == "en"
+    val rootContext = LocalContext.current
+    val rootScope = rememberCoroutineScope()
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -158,6 +171,44 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         if (banner.isNotBlank()) {
             snackbarHostState.showSnackbar(banner)
             viewModel.clearBanner()
+        }
+    }
+
+    // Accident-Proof 5-Second Undo Snackbar for Deleted Offline Songs/Videos
+    LaunchedEffect(pendingUndoDelete?.id) {
+        val evt = pendingUndoDelete ?: return@LaunchedEffect
+        val msg = if (isEnglish) "Removed \"${evt.title}\"" else "\"${evt.title}\" silindi"
+        val action = if (isEnglish) "Undo" else "Geri Al"
+        val res = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = action,
+            duration = SnackbarDuration.Long
+        )
+        if (res == SnackbarResult.ActionPerformed) {
+            viewModel.undoLastTrackDelete()
+        } else {
+            viewModel.dismissUndoBanner()
+        }
+    }
+
+    // Accident-Prevention Back Guard: returns to Discover from other tabs, requires double-back on Discover to exit!
+    BackHandler(enabled = activeVideoRequest == null && !showNowPlaying && splashFinished && settings.profileCompleted) {
+        if (selectedTab != 0) {
+            selectedTab = 0
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs < 2000L) {
+                (rootContext as? Activity)?.finish()
+            } else {
+                lastBackPressMs = now
+                rootScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = if (isEnglish) "Press back again to exit" else "Çıkmak için tekrar geri basın",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+            }
         }
     }
 
@@ -263,12 +314,40 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 }
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .statusBarsPadding()
             ) {
+                // Ultra-calm Offline Mode strip (disappears automatically when internet returns)
+                if (!isOnline) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pal.bgSurfaceElevated)
+                            .clickable { selectedTab = 2 }
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isEnglish) "Offline · Saved songs are ready" else "Çevrimdışı · Kayıtlı şarkıların hazır",
+                            color = pal.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (selectedTab != 2) {
+                            Text(
+                                text = strings.navLibrary,
+                                color = pal.accentBg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
                     0 -> HomeScreen(
                         viewModel = viewModel,
@@ -333,6 +412,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         onOpenStats = { showStatsSheet = true },
                         onOpenProfile = { showProfileSheet = true }
                     )
+                }
                 }
             }
         }

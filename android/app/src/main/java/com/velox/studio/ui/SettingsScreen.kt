@@ -101,6 +101,7 @@ fun SettingsScreen(
     val updateProgress by viewModel.updateDownloadProgress.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
+    val lastCrashReport by viewModel.lastCrashReport.collectAsState()
     val logEntries by VeloxLog.entries.collectAsState()
     val isTr = settings.language != "en"
 
@@ -598,6 +599,64 @@ fun SettingsScreen(
                 trailing = "clients.json",
                 onClick = { viewModel.refreshRemoteProfiles() }
             )
+
+            // Automatic Crash Forensic Recovery Row (only shown if a previous crash occurred)
+            if (lastCrashReport.isNotBlank()) {
+                SettingsInsetDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Terminal, null, tint = pal.danger, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isTr) "Son Çökme Raporu Kaydedildi" else "Last Crash Report Saved",
+                            color = pal.danger,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (isTr) "Geliştiriciye gönderip sorunu hızla çözdürebilirsin" else "Send to developer for a quick fix",
+                            color = pal.textMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isTr) "Gönder" else "Send",
+                        color = pal.accentFg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.danger)
+                            .clickable {
+                                SupportHelper.sendDeveloperEmail(
+                                    context = context,
+                                    subject = "[VELOX Crash Report] v${BuildConfig.VERSION_NAME}",
+                                    errorMessage = lastCrashReport
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isTr) "Sil" else "Clear",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.bgCanvas)
+                            .clickable { viewModel.clearCrashReport() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
             SettingsInsetDivider()
 
             // Collapsible Diagnostics Log Drawer (no giant terminal wall by default!)

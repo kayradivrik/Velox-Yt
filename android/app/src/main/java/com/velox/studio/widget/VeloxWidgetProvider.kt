@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import com.velox.studio.MainActivity
 import com.velox.studio.R
 import com.velox.studio.VeloxApp
+import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import java.io.File
 
@@ -133,10 +134,15 @@ class VeloxWidgetProvider : AppWidgetProvider() {
         val app = context.applicationContext as? VeloxApp
         val st = app?.playerController?.state?.value
         val cur = st?.currentTrack
+        val (cleanTitle, cleanArtist) = if (cur != null) {
+            LyricsEngine.cleanDisplayMetadata(cur.title, cur.artist)
+        } else {
+            "" to ""
+        }
         updateAllWidgets(
             context = context,
-            title = cur?.title.orEmpty(),
-            artist = cur?.artist.orEmpty(),
+            title = cleanTitle,
+            artist = cleanArtist,
             localCoverPath = cur?.localCoverPath.orEmpty(),
             isPlaying = st?.isPlaying == true
         )

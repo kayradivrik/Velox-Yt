@@ -43,16 +43,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleShareIntent(intent)
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent == null || intent.getBooleanExtra(EXTRA_INTENT_CONSUMED, false)) return
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.putExtra(EXTRA_INTENT_CONSUMED, true)
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             val url = YouTubeEngine.extractFirstUrl(sharedText) ?: sharedText.trim()
             if (url.isNotBlank()) {
                 viewModel.inspectUrl(url)
             }
         }
+    }
+
+    companion object {
+        private const val EXTRA_INTENT_CONSUMED = "com.velox.studio.EXTRA_INTENT_CONSUMED"
     }
 }

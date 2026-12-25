@@ -228,26 +228,68 @@ class LibraryStore(private val baseDir: File) {
         }
     }
 
+    data class DetachedTrackRecord(
+        val track: LibraryTrack,
+        val originalIndex: Int,
+        val playlistIds: List<String>
+    )
+
+    /**
+     * Soft-deletes a track from index & playlists WITHOUT deleting its physical media file yet,
+     * allowing a 5-second Undo window to restore it cleanly with zero re-download!
+     */
+    @Synchronized
+    fun detachTrackForUndo(trackId: String): DetachedTrackRecord? {
+        val idx = _tracks.value.indexOfFirst { it.id == trackId }
+        if (idx < 0) return null
+        val target = _tracks.value[idx]
+        val memberPlaylists = _playlists.value.filter { it.trackIds.contains(trackId) }.map { it.id }
+        _tracks.value = _tracks.value.filterNot { it.id == trackId }
+        _playlists.value = _playlists.value.map { pl ->
+            pl.copy(trackIds = pl.trackIds.filterNot { it == trackId })
+        }
+        saveLibrary()
+        return DetachedTrackRecord(target, idx, memberPlaylists)
+    }
+
+    /** Restores a soft-deleted track and its exact playlist memberships on Undo. */
+    @Synchronized
+    fun restoreDetachedTrack(record: DetachedTrackRecord) {
+        val current = _tracks.value.toMutableList()
+        if (current.none { it.id == record.track.id }) {
+            val insertAt = record.originalIndex.coerceIn(0, current.size)
+            current.add(insertAt, record.track)
+            _tracks.value = current
+        }
+        if (record.playlistIds.isNotEmpty()) {
+            val idSet = record.playlistIds.toSet()
+            _playlists.value = _playlists.value.map { pl ->
+                if (idSet.contains(pl.id) && !pl.trackIds.contains(record.track.id)) {
+                    pl.copy(trackIds = pl.trackIds + record.track.id)
+                } else pl
+            }
+        }
+        saveLibrary()
+    }
+
+    /** Physically removes the media file after the Undo window expires without restore. */
+    fun finalizeDeleteTrackFile(track: LibraryTrack) {
+        if (track.localMediaPath.isNotBlank()) {
+            try {
+                val f = File(track.localMediaPath)
+                if (f.exists() && !f.delete()) {
+                    VeloxLog.warn("LibraryStore", "Could not delete file ${f.name}", "DEL_WARN")
+                }
+            } catch (t: Throwable) {
+                VeloxLog.warn("LibraryStore", "File delete exception for ${track.title}", "DEL_ERR", t)
+            }
+        }
+    }
+
     @Synchronized
     fun removeTrack(trackId: String) {
-        val target = _tracks.value.find { it.id == trackId }
-        if (target != null) {
-            if (target.localMediaPath.isNotBlank()) {
-                try {
-                    val f = File(target.localMediaPath)
-                    if (f.exists() && !f.delete()) {
-                        VeloxLog.warn("LibraryStore", "Could not delete file ${f.name}", "DEL_WARN")
-                    }
-                } catch (t: Throwable) {
-                    VeloxLog.warn("LibraryStore", "File delete exception for ${target.title}", "DEL_ERR", t)
-                }
-            }
-            _tracks.value = _tracks.value.filterNot { it.id == trackId }
-            _playlists.value = _playlists.value.map { pl ->
-                pl.copy(trackIds = pl.trackIds.filterNot { it == trackId })
-            }
-            saveLibrary()
-        }
+        val record = detachTrackForUndo(trackId) ?: return
+        finalizeDeleteTrackFile(record.track)
     }
 
     @Synchronized
@@ -402,9 +444,19 @@ class LibraryStore(private val baseDir: File) {
     @Synchronized
     fun importBackupJson(rawJson: String): Result<BackupImportSummary> {
         return try {
+            // OOM safety guard: refuse absurdly huge accidental files (> 10 MB)
+            if (rawJson.length > 10 * 1024 * 1024) {
+                return Result.failure(IllegalArgumentException("Backup file too large (> 10 MB)"))
+            }
             val payload = json.decodeFromString<VeloxBackupPayload>(rawJson)
             if (payload.schemaVersion <= 0) {
                 return Result.failure(IllegalArgumentException("Unsupported backup schema"))
+            }
+
+            // Accident prevention: save automatic safety snapshot before merging external data
+            runCatching {
+                val safetyFile = File(baseDir, "velox_pre_import_safety.json")
+                AtomicFiles.writeTextAtomic(safetyFile, exportBackupJson())
             }
 
             // 1. Idempotent merge of Liked IDs
@@ -657,8 +709,10 @@ class LibraryStore(private val baseDir: File) {
         val musicBytes = musicFiles.sumOf { it.length() }
         val videoBytes = videoFiles.sumOf { it.length() }
 
-        val lyricsDir = File(baseDir, "lyrics_cache")
-        var cacheBytes = dirSizeBytes(stagingDir) + dirSizeBytes(lyricsDir) + dirSizeBytes(coversDir)
+        val lyricsDir = File(baseDir, "lyrics")
+        val legacyLyricsDir = File(baseDir, "lyrics_cache")
+        var cacheBytes = dirSizeBytes(stagingDir) + dirSizeBytes(lyricsDir) +
+            dirSizeBytes(legacyLyricsDir) + dirSizeBytes(coversDir)
         for (extra in extraCacheDirs) {
             cacheBytes += dirSizeBytes(extra)
         }
@@ -691,12 +745,13 @@ class LibraryStore(private val baseDir: File) {
             }
         }
 
-        // 2. Lyrics disk cache
-        val lyricsDir = File(baseDir, "lyrics_cache")
-        lyricsDir.listFiles()?.forEach { f ->
-            if (f.isFile) {
-                val len = f.length()
-                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+        // 2. Lyrics disk cache (both active `lyrics/` and legacy `lyrics_cache/`)
+        listOf(File(baseDir, "lyrics"), File(baseDir, "lyrics_cache")).forEach { ldir ->
+            ldir.listFiles()?.forEach { f ->
+                if (f.isFile) {
+                    val len = f.length()
+                    if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+                }
             }
         }
 

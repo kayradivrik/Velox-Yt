@@ -341,4 +341,66 @@ class TogetherSyncTest {
         // Unknown virtual FS (0 bytes reported) -> does not falsely block
         assertEquals(null, com.velox.studio.core.MediaDownloadEngine.checkSufficientStorage(0L, 50L * mb))
     }
+
+    @Test
+    fun softDeleteUndoRestoresTrackAndPlaylistsWhilePreservingDiskFile() {
+        val tempDir = Files.createTempDirectory("velox_undo_test").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            val audioFile = File(store.offlineAudioDir, "song_undo.m4a").apply { writeBytes(ByteArray(2048)) }
+            val t1 = LibraryTrack("id1", "vid11111111", "Song One", "Artist", 200L, "", localMediaPath = audioFile.absolutePath)
+            val t2 = LibraryTrack("id2", "vid22222222", "Song Two", "Artist", 210L, "")
+            store.upsertTrack(t1)
+            store.upsertTrack(t2)
+            val pl = store.createPlaylist("Night Drive")
+            store.addTrackToPlaylist(pl.id, t1.id)
+
+            // 1. Detach for Undo -> removed from UI/playlists, physical file STILL preserved!
+            val record = store.detachTrackForUndo(t1.id)!!
+            assertTrue(store.tracks.value.none { it.id == t1.id })
+            assertTrue(store.playlists.value.first().trackIds.isEmpty())
+            assertTrue(audioFile.exists())
+
+            // 2. Restore on Undo -> track and playlist membership return intact!
+            store.restoreDetachedTrack(record)
+            assertTrue(store.tracks.value.any { it.id == t1.id })
+            assertTrue(store.playlists.value.first().trackIds.contains(t1.id))
+            assertTrue(audioFile.exists())
+
+            // 3. Finalize delete after window -> file removed cleanly
+            store.detachTrackForUndo(t1.id)
+            store.finalizeDeleteTrackFile(t1)
+            assertFalse(audioFile.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupImportCreatesSafetySnapshotAndClearsActiveLyricsCache() {
+        val tempDir = Files.createTempDirectory("velox_safety_test").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            store.toggleLike("vidAAAAAAAA")
+            val exported = store.exportBackupJson()
+
+            // Oversized (>10MB) accidental file must fail cleanly without throwing OOM
+            val oversized = "x".repeat(10 * 1024 * 1024 + 8)
+            assertTrue(store.importBackupJson(oversized).isFailure)
+
+            // Valid import writes automatic pre-import safety snapshot
+            assertTrue(store.importBackupJson(exported).isSuccess)
+            val safetyFile = File(tempDir, "velox_pre_import_safety.json")
+            assertTrue(safetyFile.exists() && safetyFile.length() > 0L)
+
+            // Active `lyrics/` folder is both counted in storage summary and cleared safely
+            val lyricsDir = File(tempDir, "lyrics").apply { mkdirs() }
+            val lrc = File(lyricsDir, "test.json").apply { writeBytes(ByteArray(4096)) }
+            assertTrue(store.computeStorageSummary().cacheBytes >= 4096L)
+            assertTrue(store.clearNonMediaCaches() >= 4096L)
+            assertFalse(lrc.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

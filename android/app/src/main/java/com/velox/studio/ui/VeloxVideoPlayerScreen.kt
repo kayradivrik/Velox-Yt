@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -225,6 +227,24 @@ fun VeloxVideoPlayerScreen(
     var activePlan by remember(request.videoId) { mutableStateOf<YouTubeEngine.VideoPlaybackPlan?>(null) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var relatedVideos by remember(request.videoId) { mutableStateOf<List<SearchItem>>(emptyList()) }
+    var isTouchLocked by remember { mutableStateOf(false) }
+    var showUnlockPill by remember { mutableStateOf(false) }
+    var autoRefreshedVideoId by remember { mutableStateOf("") }
+    var resumeOverrideMs by remember { mutableLongStateOf(-1L) }
+    val isTr = remember { viewModel.libraryStore.settings.value.language != "en" }
+
+    LaunchedEffect(isLandscape) {
+        if (!isLandscape) {
+            isTouchLocked = false
+            showUnlockPill = false
+        }
+    }
+    LaunchedEffect(showUnlockPill) {
+        if (showUnlockPill) {
+            delay(2500L)
+            showUnlockPill = false
+        }
+    }
 
     val hasLocalFile = remember(request.localFilePath, request.mediaStoreUri) {
         (request.localFilePath.isNotBlank() && File(request.localFilePath).let { it.exists() && it.length() > 0L }) ||
@@ -251,7 +271,9 @@ fun VeloxVideoPlayerScreen(
     }
 
     BackHandler {
-        if (isLandscape) {
+        if (isTouchLocked) {
+            showUnlockPill = true
+        } else if (isLandscape) {
             setFullscreenLandscape(false)
         } else {
             exitPlayer()
@@ -271,6 +293,24 @@ fun VeloxVideoPlayerScreen(
                 if (dur > 0L) durationMs = dur
             }
             override fun onPlayerError(error: PlaybackException) {
+                // Self-healing: auto-refresh expired YouTube stream URL once before showing error
+                val isStreamHttpErr = !hasLocalFile &&
+                    request.videoId.length == 11 &&
+                    autoRefreshedVideoId != request.videoId &&
+                    (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                if (isStreamHttpErr) {
+                    autoRefreshedVideoId = request.videoId
+                    resumeOverrideMs = maxOf(positionMs, exoPlayer.currentPosition).coerceAtLeast(0L)
+                    VeloxLog.warn("VideoPlayer", "Auto-refreshing expired video stream for ${request.videoId} @ ${resumeOverrideMs}ms", "VID_AUTO_REFRESH")
+                    viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
+                    extractedMedia = null
+                    errorMsg = ""
+                    isBuffering = true
+                    retryNonce++
+                    return
+                }
                 isBuffering = false
                 isPlaying = false
                 errorMsg = error.cause?.message ?: error.message ?: "Video playback error (${error.errorCodeName})"
@@ -344,12 +384,14 @@ fun VeloxVideoPlayerScreen(
         errorMsg = ""
         isBuffering = true
         val isQualitySwitchOnly = extractedMedia != null
-        val resumePos = if (isQualitySwitchOnly && exoPlayer.currentPosition > 1000L) {
-            exoPlayer.currentPosition
-        } else {
-            positionMs = request.initialPositionMs
-            durationMs = 0L
-            request.initialPositionMs
+        val resumePos = when {
+            resumeOverrideMs >= 0L -> resumeOverrideMs.also { resumeOverrideMs = -1L }
+            isQualitySwitchOnly && exoPlayer.currentPosition > 1000L -> exoPlayer.currentPosition
+            else -> {
+                positionMs = request.initialPositionMs
+                durationMs = 0L
+                request.initialPositionMs
+            }
         }
 
         if (hasLocalFile) {
@@ -432,10 +474,20 @@ fun VeloxVideoPlayerScreen(
         Box(
             modifier = videoSurfaceModifier
                 .background(Color.Black)
-                .pointerInput(Unit) {
+                .pointerInput(isTouchLocked) {
                     detectTapGestures(
-                        onTap = { controlsVisible = !controlsVisible },
+                        onTap = {
+                            if (isTouchLocked) {
+                                showUnlockPill = !showUnlockPill
+                            } else {
+                                controlsVisible = !controlsVisible
+                            }
+                        },
                         onDoubleTap = { offset ->
+                            if (isTouchLocked) {
+                                showUnlockPill = true
+                                return@detectTapGestures
+                            }
                             val isRight = offset.x > size.width / 2f
                             val delta = if (isRight) 10_000L else -10_000L
                             val target = (exoPlayer.currentPosition + delta)
@@ -526,13 +578,19 @@ fun VeloxVideoPlayerScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(pal.accentBg)
-                                .clickable { retryNonce++ }
+                                .clickable {
+                                    resumeOverrideMs = maxOf(positionMs, exoPlayer.currentPosition).coerceAtLeast(0L)
+                                    viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
+                                    extractedMedia = null
+                                    errorMsg = ""
+                                    retryNonce++
+                                }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Retry", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(strings.retryBtn, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (request.mediaStoreUri.isNotBlank()) {
                             Row(
@@ -560,9 +618,42 @@ fun VeloxVideoPlayerScreen(
                 }
             }
 
+            // Touch-Lock Unlock Pill (prevents accidental taps/seeks in fullscreen!)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isTouchLocked && showUnlockPill && errorMsg.isBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 26.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .clickable {
+                            VeloxHaptics.confirm(view)
+                            isTouchLocked = false
+                            showUnlockPill = false
+                            controlsVisible = true
+                        }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.LockOpen, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isTr) "Ekran Kilidini Aç" else "Unlock Screen",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             // Sleek Cinema Controls Overlay
             androidx.compose.animation.AnimatedVisibility(
-                visible = controlsVisible && errorMsg.isBlank(),
+                visible = !isTouchLocked && controlsVisible && errorMsg.isBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -650,6 +741,17 @@ fun VeloxVideoPlayerScreen(
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(Icons.Rounded.AspectRatio, null, tint = if (zoomFill) pal.accentBg else Color.White, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    VeloxHaptics.confirm(view)
+                                    isTouchLocked = true
+                                    controlsVisible = false
+                                    showUnlockPill = true
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
