@@ -11,6 +11,8 @@ import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.player.PlayerController
 import com.velox.studio.player.TogetherSyncClient
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
 import java.text.SimpleDateFormat
@@ -54,9 +56,15 @@ class VeloxApp : Application() {
         super.onCreate()
         installCrashForensicsHandler()
 
+        val fastDispatcher = Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 12
+        }
         httpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .dispatcher(fastDispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .addInterceptor { chain ->
@@ -74,6 +82,7 @@ class VeloxApp : Application() {
         libraryStore = LibraryStore(this)
         VeloxLog.init(libraryStore.logFile)
         youtubeEngine = YouTubeEngine(httpClient, libraryStore.clientsCacheFile)
+        youtubeEngine.warmUpAsync()
         universalExtractor = UniversalMediaExtractor(httpClient, youtubeEngine)
         lyricsEngine = LyricsEngine(httpClient, File(filesDir, "lyrics"))
         downloadEngine = MediaDownloadEngine(this, youtubeEngine, libraryStore)

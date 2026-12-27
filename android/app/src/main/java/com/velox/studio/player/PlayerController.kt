@@ -712,6 +712,11 @@ class PlayerController(
                 }
                 broadcastTogetherStateIfAllowed(isHeartbeat = false)
                 pushFriendNowPlayingPresence()
+                // Predictive Next-Track Prefetch: pre-warm the next song in queue so Skip Next starts in 0ms!
+                val nextInQueue = _state.value.queue.getOrNull(index + 1)
+                if (nextInQueue != null && nextInQueue.localMediaPath.isBlank() && nextInQueue.videoId.length == 11) {
+                    ytEngine.prefetchMedia(nextInQueue.videoId)
+                }
             } else {
                 VeloxLog.error("Player", "MediaController still null after reconnect", "CTRL_NULL")
                 _state.value = _state.value.copy(
@@ -733,6 +738,13 @@ class PlayerController(
                     recommendedTracks = items,
                     isLoadingRecommendations = false
                 )
+                // If at end of queue with Autoplay Radio enabled, pre-warm #1 recommended track!
+                val st = _state.value
+                if (st.currentIndex >= st.queue.lastIndex && libraryStore.settings.value.autoplayRadioEnabled) {
+                    pickNextAutoplayCandidate(items, st.queue)?.videoId?.let { vid ->
+                        ytEngine.prefetchMedia(vid)
+                    }
+                }
             }.onFailure { err ->
                 VeloxLog.warn("Player", "Related tracks unavailable for ${track.videoId}", "REL_UNAVAIL", err)
                 _state.value = _state.value.copy(isLoadingRecommendations = false)

@@ -382,6 +382,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                             com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(it.title, it.artist).first
                         }.orEmpty()
                         _isLoadingDiscover.value = false
+                        // Predictive prefetch of Hero #1 song so tapping Discover Hero plays instantaneously!
+                        items.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
                         return@launch
                     }
                 }
@@ -392,6 +394,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                     val items = if (musicOnly.size >= 3) musicOnly else rawItems
                     _discoverTracks.value = items
                     _discoverSubtitle.value = ""
+                    items.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
                     if (items.isEmpty()) _discoverError.value = "No recommendations loaded"
                 }.onFailure { err ->
                     _discoverError.value = err.message ?: "Offline"
@@ -406,6 +409,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                     val items = if (musicOnly.size >= 3) musicOnly else rawItems
                     _discoverTracks.value = items
                     _discoverSubtitle.value = ""
+                    items.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
                     if (items.isEmpty()) _discoverError.value = "No songs found"
                 }.onFailure { err ->
                     _discoverError.value = err.message ?: "Offline"
@@ -452,6 +456,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             _isSearching.value = false
             res.onSuccess { items ->
                 _searchResults.value = items
+                items.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
                 if (items.isEmpty()) _searchError.value = "No results found"
             }.onFailure { err ->
                 VeloxLog.error("Search", "Search failed for '$text'", "SEARCH_ERR", err)

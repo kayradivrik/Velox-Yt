@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.YouTubeEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Editorial Spotify / Apple-Music-grade Artist Profile Screen.
@@ -94,22 +96,40 @@ fun ArtistProfileScreen(
         tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
     }
 
-    var profile by remember(artistName) { mutableStateOf<YouTubeEngine.ArtistProfileData?>(null) }
-    var isLoading by remember(artistName) { mutableStateOf(true) }
+    val initialCached = remember(artistName, settings.language) {
+        viewModel.youtubeEngine.getCachedArtistProfile(artistName, lang = settings.language)
+    }
+    var profile by remember(artistName) { mutableStateOf(initialCached) }
+    var isLoading by remember(artistName) { mutableStateOf(initialCached == null) }
     var errorMsg by remember(artistName) { mutableStateOf("") }
     var showAllPopular by remember(artistName) { mutableStateOf(false) }
 
     BackHandler { onBack() }
 
     LaunchedEffect(artistName) {
+        if (profile != null) {
+            isLoading = false
+            return@LaunchedEffect
+        }
         isLoading = true
         errorMsg = ""
-        val res = viewModel.youtubeEngine.fetchArtistProfile(artistName, lang = settings.language)
+        val res = viewModel.youtubeEngine.fetchArtistProfileProgressive(
+            rawArtistName = artistName,
+            lang = settings.language,
+            onPartial = { partial ->
+                withContext(Dispatchers.Main.immediate) {
+                    profile = partial
+                    isLoading = false
+                }
+            }
+        )
         res.onSuccess {
             profile = it
             isLoading = false
         }.onFailure { err ->
-            errorMsg = err.message ?: (if (isEnglish) "Could not load artist" else "Sanatçı yüklenemedi")
+            if (profile == null) {
+                errorMsg = err.message ?: (if (isEnglish) "Could not load artist" else "Sanatçı yüklenemedi")
+            }
             isLoading = false
         }
     }
