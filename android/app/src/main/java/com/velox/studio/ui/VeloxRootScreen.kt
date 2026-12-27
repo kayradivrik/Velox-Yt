@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -122,6 +123,7 @@ import coil.compose.AsyncImage
 import com.velox.studio.core.LyricsData
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.SupportHelper
+import com.velox.studio.data.AudioMoodPreset
 import com.velox.studio.data.DownloadState
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.player.PlaybackUiState
@@ -160,7 +162,15 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var showTogetherSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var activeVideoRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
+    var artistStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var trackForPlaylistDialog by remember { mutableStateOf<LibraryTrack?>(null) }
+
+    fun openArtist(rawName: String) {
+        val clean = LyricsEngine.cleanArtistName(rawName).ifBlank { rawName.trim() }
+        if (clean.isBlank()) return
+        if (artistStack.lastOrNull()?.equals(clean, ignoreCase = true) == true) return
+        artistStack = artistStack + clean
+    }
 
     LaunchedEffect(playback.currentTrack?.videoId) {
         playback.currentTrack?.let { viewModel.loadLyricsForTrack(it) }
@@ -192,7 +202,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     }
 
     // Accident-Prevention Back Guard: returns to Discover from other tabs, requires double-back on Discover to exit!
-    BackHandler(enabled = activeVideoRequest == null && !showNowPlaying && splashFinished && settings.profileCompleted) {
+    BackHandler(enabled = activeVideoRequest == null && artistStack.isEmpty() && !showNowPlaying && splashFinished && settings.profileCompleted) {
         if (selectedTab != 0) {
             selectedTab = 0
         } else {
@@ -387,7 +397,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                 initialPositionMs = 0L,
                                 resumeAudioOnClose = false
                             )
-                        }
+                        },
+                        onOpenArtist = { artist -> openArtist(artist) }
                     )
                     3 -> DownloadsScreen(
                         viewModel = viewModel,
@@ -437,10 +448,24 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     isLiked = likedIds.contains(curTrack.videoId),
                     isOfflineReady = isOfflineReady,
                     autoplayEnabled = settings.autoplayRadioEnabled,
+                    loudnessEnabled = settings.loudnessNormalizationEnabled,
+                    isEnglish = isEnglish,
                     togetherActive = together.isInRoom,
                     togetherCount = together.members.size,
                     strings = strings,
                     onClose = { showNowPlaying = false },
+                    onOpenArtist = { artist ->
+                        showNowPlaying = false
+                        openArtist(artist)
+                    },
+                    onToggleLoudness = {
+                        VeloxHaptics.tick(rootView)
+                        viewModel.setLoudnessNormalization(it)
+                    },
+                    onSelectAudioMood = { mood ->
+                        VeloxHaptics.tick(rootView)
+                        viewModel.setAudioMoodPreset(mood)
+                    },
                     onTogglePlay = {
                         VeloxHaptics.tick(rootView)
                         viewModel.playerController.togglePlayPause()
@@ -796,7 +821,21 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             }
         }
 
-        // Full-Screen Native Media3 In-App Video Player (Portrait Theater + Immersive Landscape)
+        // Editorial Full-Screen Artist Profile Overlay (with multi-hop Back Stack!)
+        artistStack.lastOrNull()?.let { currentArtist ->
+            ArtistProfileScreen(
+                artistName = currentArtist,
+                viewModel = viewModel,
+                strings = strings,
+                onOpenRelatedArtist = { nextArtist -> openArtist(nextArtist) },
+                onOpenReleasePlaylist = { playlistUrl -> viewModel.inspectPlaylist(playlistUrl) },
+                onBack = {
+                    artistStack = if (artistStack.size > 1) artistStack.dropLast(1) else emptyList()
+                }
+            )
+        }
+
+        // Full-Screen Native Media3 In-App Video Player (Portrait Theater + Immersive Landscape + PiP)
         activeVideoRequest?.let { vidReq ->
             VeloxVideoPlayerScreen(
                 request = vidReq,
@@ -978,10 +1017,15 @@ private fun NowPlayingSheet(
     isLiked: Boolean,
     isOfflineReady: Boolean,
     autoplayEnabled: Boolean,
+    loudnessEnabled: Boolean,
+    isEnglish: Boolean,
     togetherActive: Boolean,
     togetherCount: Int,
     strings: UiStrings,
     onClose: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onToggleLoudness: (Boolean) -> Unit,
+    onSelectAudioMood: (AudioMoodPreset) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -1198,13 +1242,30 @@ private fun NowPlayingSheet(
                     letterSpacing = (-0.3).sp
                 )
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    text = cleanArtist,
-                    color = Color.White.copy(alpha = 0.68f),
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenArtist(cleanArtist) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = cleanArtist,
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -1497,6 +1558,83 @@ private fun NowPlayingSheet(
                         activeColor = pal.accentBg,
                         trackColor = pal.border
                     )
+                }
+
+                HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                // Go to Artist Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            showMoreOptions = false
+                            onOpenArtist(cleanArtist)
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Person, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = if (isEnglish) "Go to Artist · $cleanArtist" else "Sanatçıya Git · $cleanArtist",
+                        color = pal.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(18.dp))
+                }
+
+                HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                // Night / Slowed / Nightcore Atmosphere Mood Strip
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isEnglish) "Sound Atmosphere" else "Ses Modu",
+                            color = pal.textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = if (loudnessEnabled) {
+                                if (isEnglish) "Normalize ON" else "Ses Denge AÇIK"
+                            } else {
+                                if (isEnglish) "Normalize OFF" else "Ses Denge KAPALI"
+                            },
+                            color = if (loudnessEnabled) pal.accentBg else pal.textMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (loudnessEnabled) pal.accentBg.copy(alpha = 0.14f) else pal.bgSurfaceElevated)
+                                .clickable { onToggleLoudness(!loudnessEnabled) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AudioMoodPreset.entries) { mood ->
+                            val active = playback.audioMoodPreset == mood
+                            Text(
+                                text = if (isEnglish) mood.labelEn else mood.labelTr,
+                                color = if (active) pal.accentFg else pal.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                                    .clickable { onSelectAudioMood(mood) }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)

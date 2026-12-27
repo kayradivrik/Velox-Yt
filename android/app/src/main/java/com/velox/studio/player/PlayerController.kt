@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -14,6 +15,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
+import com.velox.studio.data.AudioMoodPreset
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import com.velox.studio.data.PlaybackSnapshot
@@ -43,6 +45,8 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val volume: Float = 1.0f,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val audioMoodPreset: AudioMoodPreset = AudioMoodPreset.NORMAL,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val sleepTimerRemainingSec: Int = 0,
@@ -315,7 +319,7 @@ class PlayerController(
                 val ctrl = future.get()
                 controller = ctrl
                 ctrl.volume = _state.value.volume
-                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
+                ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
                 ctrl.addListener(playerListener)
                 startProgressTicker()
                 VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
@@ -464,7 +468,7 @@ class PlayerController(
             if (ctrl != null) {
                 loadedMediaOnce = true
                 ctrl.volume = _state.value.volume
-                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
+                ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 ctrl.play()
@@ -645,7 +649,7 @@ class PlayerController(
             if (ctrl != null) {
                 loadedMediaOnce = true
                 ctrl.volume = if (pendingFadeIn) (_state.value.volume * 0.08f) else _state.value.volume
-                ctrl.setPlaybackSpeed(_state.value.playbackSpeed)
+                ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 if (initialSeekMs > 0L) {
@@ -864,8 +868,25 @@ class PlayerController(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
-        controller?.setPlaybackSpeed(clamped)
-        _state.value = _state.value.copy(playbackSpeed = clamped)
+        val pitch = 1.0f
+        controller?.setPlaybackParameters(PlaybackParameters(clamped, pitch))
+        _state.value = _state.value.copy(
+            playbackSpeed = clamped,
+            playbackPitch = pitch,
+            audioMoodPreset = AudioMoodPreset.NORMAL
+        )
+    }
+
+    /** Applies 1-tap Night / Slowed / Nightcore speed+pitch aesthetic smoothly via Media3. */
+    fun setAudioMoodPreset(preset: AudioMoodPreset) {
+        val s = preset.speed.coerceIn(0.5f, 2.0f)
+        val p = preset.pitch.coerceIn(0.5f, 2.0f)
+        controller?.setPlaybackParameters(PlaybackParameters(s, p))
+        _state.value = _state.value.copy(
+            playbackSpeed = s,
+            playbackPitch = p,
+            audioMoodPreset = preset
+        )
     }
 
     fun skipNext() {

@@ -2,6 +2,7 @@ package com.velox.studio.player
 
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.data.EqPresetId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +17,8 @@ data class EqRuntimeState(
     val bandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     val minLevelMb: Int = -1500,
     val maxLevelMb: Int = 1500,
-    val bassBoostStrength: Int = 0 // 0..1000
+    val bassBoostStrength: Int = 0, // 0..1000
+    val loudnessEnabled: Boolean = false
 )
 
 /**
@@ -30,6 +32,8 @@ object VeloxAudioEffects {
     private var attachedSessionId: Int = 0
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private const val STUDIO_LOUDNESS_GAIN_MB = 450 // +4.5 dB clean loudness leveling
 
     private val _state = MutableStateFlow(EqRuntimeState())
     val state: StateFlow<EqRuntimeState> = _state.asStateFlow()
@@ -56,12 +60,13 @@ object VeloxAudioEffects {
         enabled: Boolean,
         preset: EqPresetId,
         bandLevelsMb: List<Int>,
-        bassStrength: Int
+        bassStrength: Int,
+        loudnessEnabled: Boolean = false
     ) {
         if (audioSessionId <= 0) return
         synchronized(lock) {
             if (attachedSessionId == audioSessionId && equalizer != null) {
-                applyLocked(enabled, preset, bandLevelsMb, bassStrength)
+                applyLocked(enabled, preset, bandLevelsMb, bassStrength, loudnessEnabled)
                 return
             }
             releaseLocked()
@@ -96,15 +101,21 @@ object VeloxAudioEffects {
                 VeloxLog.warn("AudioFX", "Device BassBoost unavailable on session $audioSessionId", "BB_UNSUP", t)
             }
 
+            try {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+            } catch (t: Throwable) {
+                VeloxLog.warn("AudioFX", "Device LoudnessEnhancer unavailable on session $audioSessionId", "LE_UNSUP", t)
+            }
+
             _state.value = _state.value.copy(
-                supported = eqOk || bassBoost != null,
+                supported = eqOk || bassBoost != null || loudnessEnhancer != null,
                 bandLabels = if (labels.size == 5) labels else _state.value.bandLabels,
                 minLevelMb = minMb,
                 maxLevelMb = maxMb
             )
-            applyLocked(enabled, preset, bandLevelsMb, bassStrength)
+            applyLocked(enabled, preset, bandLevelsMb, bassStrength, loudnessEnabled)
             if (eqOk) {
-                VeloxLog.info("AudioFX", "Attached 5-band Equalizer & BassBoost to session $audioSessionId", "EQ_ATTACH")
+                VeloxLog.info("AudioFX", "Attached 5-band EQ, BassBoost & LoudnessEnhancer to session $audioSessionId", "EQ_ATTACH")
             }
         }
     }
@@ -113,10 +124,11 @@ object VeloxAudioEffects {
         enabled: Boolean,
         preset: EqPresetId,
         bandLevelsMb: List<Int>,
-        bassStrength: Int
+        bassStrength: Int,
+        loudnessEnabled: Boolean = _state.value.loudnessEnabled
     ) {
         synchronized(lock) {
-            applyLocked(enabled, preset, bandLevelsMb, bassStrength)
+            applyLocked(enabled, preset, bandLevelsMb, bassStrength, loudnessEnabled)
         }
     }
 
@@ -124,7 +136,8 @@ object VeloxAudioEffects {
         enabled: Boolean,
         preset: EqPresetId,
         bandLevelsMb: List<Int>,
-        bassStrength: Int
+        bassStrength: Int,
+        loudnessEnabled: Boolean
     ) {
         val cur = _state.value
         val normalizedBands = List(5) { idx ->
@@ -155,11 +168,21 @@ object VeloxAudioEffects {
             VeloxLog.warn("AudioFX", "BassBoost apply warning", "BB_APPLY", t)
         }
 
+        try {
+            loudnessEnhancer?.let { le ->
+                le.setTargetGain(if (loudnessEnabled) STUDIO_LOUDNESS_GAIN_MB else 0)
+                le.enabled = loudnessEnabled
+            }
+        } catch (t: Throwable) {
+            VeloxLog.warn("AudioFX", "LoudnessEnhancer apply warning", "LE_APPLY", t)
+        }
+
         _state.value = _state.value.copy(
             enabled = enabled,
             preset = preset,
             bandLevelsMb = normalizedBands,
-            bassBoostStrength = clampedBass
+            bassBoostStrength = clampedBass,
+            loudnessEnabled = loudnessEnabled
         )
     }
 
@@ -180,8 +203,14 @@ object VeloxAudioEffects {
         } catch (t: Throwable) {
             VeloxLog.warn("AudioFX", "BassBoost release warning", "BB_REL", t)
         }
+        try {
+            loudnessEnhancer?.release()
+        } catch (t: Throwable) {
+            VeloxLog.warn("AudioFX", "LoudnessEnhancer release warning", "LE_REL", t)
+        }
         equalizer = null
         bassBoost = null
+        loudnessEnhancer = null
         attachedSessionId = 0
     }
 }

@@ -16,6 +16,7 @@ import com.velox.studio.core.LyricsData
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.AtomicFiles
+import com.velox.studio.data.AudioMoodPreset
 import com.velox.studio.data.EqPresetId
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.ExtractedPlaylist
@@ -92,6 +93,12 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _splashFinished = MutableStateFlow(false)
     val splashFinished: StateFlow<Boolean> = _splashFinished.asStateFlow()
+
+    private val _pipEligible = MutableStateFlow(false)
+    val pipEligible: StateFlow<Boolean> = _pipEligible.asStateFlow()
+
+    private val _isInPipMode = MutableStateFlow(false)
+    val isInPipMode: StateFlow<Boolean> = _isInPipMode.asStateFlow()
 
     private val _isOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
@@ -274,6 +281,14 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markSplashFinished() {
         _splashFinished.value = true
+    }
+
+    fun setVideoPipEligible(eligible: Boolean) {
+        _pipEligible.value = eligible
+    }
+
+    fun setInPipMode(inPip: Boolean) {
+        _isInPipMode.value = inPip
     }
 
     fun updateSearchQuery(q: String) {
@@ -777,11 +792,21 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Native 5-Band Equalizer & Bass Boost Controls
+    // Native 5-Band Equalizer, Bass Boost, Loudness Normalization & Slowed/Pitch Controls
     fun setEqEnabled(enabled: Boolean) {
         libraryStore.updateSettings { it.copy(eqEnabled = enabled) }
         val s = libraryStore.settings.value
-        VeloxAudioEffects.applySettings(s.eqEnabled, s.eqPreset, s.eqBandLevelsMb, s.bassBoostStrength)
+        VeloxAudioEffects.applySettings(s.eqEnabled, s.eqPreset, s.eqBandLevelsMb, s.bassBoostStrength, s.loudnessNormalizationEnabled)
+    }
+
+    fun setLoudnessNormalization(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(loudnessNormalizationEnabled = enabled) }
+        val s = libraryStore.settings.value
+        VeloxAudioEffects.applySettings(s.eqEnabled, s.eqPreset, s.eqBandLevelsMb, s.bassBoostStrength, s.loudnessNormalizationEnabled)
+    }
+
+    fun setAudioMoodPreset(preset: AudioMoodPreset) {
+        playerController.setAudioMoodPreset(preset)
     }
 
     fun selectEqPreset(preset: EqPresetId) {
@@ -794,7 +819,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 bassBoostStrength = bass
             )
         }
-        VeloxAudioEffects.applySettings(true, preset, bands, bass)
+        val s = libraryStore.settings.value
+        VeloxAudioEffects.applySettings(true, preset, bands, bass, s.loudnessNormalizationEnabled)
     }
 
     fun updateEqBand(bandIndex: Int, levelMb: Int) {
@@ -811,7 +837,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 eqBandLevelsMb = nextBands
             )
         }
-        VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, cur.bassBoostStrength)
+        VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, cur.bassBoostStrength, cur.loudnessNormalizationEnabled)
     }
 
     fun updateBassBoost(strength: Int) {
@@ -823,7 +849,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 bassBoostStrength = clamped
             )
         }
-        VeloxAudioEffects.applySettings(true, cur.eqPreset, cur.eqBandLevelsMb, clamped)
+        VeloxAudioEffects.applySettings(true, cur.eqPreset, cur.eqBandLevelsMb, clamped, cur.loudnessNormalizationEnabled)
     }
 
     // Single-File Backup & Restore via Android Storage Access Framework

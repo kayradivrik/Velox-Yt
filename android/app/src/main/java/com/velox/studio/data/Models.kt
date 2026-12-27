@@ -25,6 +25,19 @@ enum class EqPresetId(val displayName: String) {
 }
 
 @Serializable
+enum class AudioMoodPreset(
+    val labelTr: String,
+    val labelEn: String,
+    val speed: Float,
+    val pitch: Float
+) {
+    NORMAL("Normal", "Normal", 1.0f, 1.0f),
+    NIGHT("Gece", "Night", 0.92f, 0.95f),
+    SLOWED("Slowed", "Slowed", 0.85f, 0.88f),
+    NIGHTCORE("Nightcore", "Nightcore", 1.22f, 1.15f)
+}
+
+@Serializable
 data class AppSettings(
     val theme: ThemeId = ThemeId.OBSIDIAN,
     val language: String = "tr", // "tr" or "en"
@@ -37,6 +50,7 @@ data class AppSettings(
     val eqPreset: EqPresetId = EqPresetId.FLAT,
     val eqBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0), // 5-band millibels (-1500..1500)
     val bassBoostStrength: Int = 0, // 0..1000
+    val loudnessNormalizationEnabled: Boolean = false,
     val togetherServerUrl: String = "",
     val togetherAccessKey: String = "",
     val togetherDisplayName: String = "VELOX",

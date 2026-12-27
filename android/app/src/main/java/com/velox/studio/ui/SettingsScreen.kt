@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -338,6 +339,45 @@ fun SettingsScreen(
                         VeloxHaptics.tick(view)
                         viewModel.setCrossfadeSeconds(it)
                     }
+                )
+            }
+            SettingsInsetDivider()
+
+            // Loudness Normalization (Android native LoudnessEnhancer)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.VolumeUp, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Ses Dengele" else "Normalize Volume",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isTr) "Kısık ve yüksek şarkıların sesini eşitler" else "Balances quiet and loud tracks smoothly",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.loudnessNormalizationEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setLoudnessNormalization(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
                 )
             }
             SettingsInsetDivider()

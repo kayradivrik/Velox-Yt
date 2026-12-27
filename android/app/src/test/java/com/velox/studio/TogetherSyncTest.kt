@@ -479,4 +479,23 @@ class TogetherSyncTest {
         assertEquals(1080, parsedMaster.variants.first().height)
         assertEquals("https://cdn.example.com/stream/hd/index.m3u8", parsedMaster.variants.first().url)
     }
+
+    @Test
+    fun artistProfileExtractsCleanUniqueSimilarArtistsAndAudioMoodBoundsAreSafe() {
+        val related = listOf(
+            com.velox.studio.data.SearchItem("v1", "Song A", "Kayra - Topic", "3:40", 220, "https://img/1.jpg"),
+            com.velox.studio.data.SearchItem("v2", "Song B", "FaraziVEVO", "3:10", 190, "https://img/2.jpg"),
+            com.velox.studio.data.SearchItem("v3", "Song C", "Farazi - Topic", "3:20", 200, "https://img/3.jpg"),
+            com.velox.studio.data.SearchItem("v4", "Song D", "Da Poet", "4:00", 240, "https://img/4.jpg"),
+            com.velox.studio.data.SearchItem("v5", "Song E", "Various Artists", "3:00", 180, "https://img/5.jpg")
+        )
+        val sims = YouTubeEngine.extractRelatedArtistsFromTracks("Kayra", related, maxCount = 6)
+        assertEquals(listOf("Farazi", "Da Poet"), sims.map { it.name })
+
+        // Verify all Night / Slowed / Nightcore presets stay strictly inside Media3 safe bounds
+        for (preset in com.velox.studio.data.AudioMoodPreset.entries) {
+            assertTrue(preset.speed in 0.5f..2.0f)
+            assertTrue(preset.pitch in 0.5f..2.0f)
+        }
+    }
 }

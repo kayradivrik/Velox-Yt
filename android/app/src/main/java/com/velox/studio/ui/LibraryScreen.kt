@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -106,7 +107,8 @@ fun LibraryScreen(
     strings: UiStrings,
     onAddToPlaylist: (LibraryTrack) -> Unit,
     onOpenStats: () -> Unit = {},
-    onOpenVideo: (LibraryTrack) -> Unit = {}
+    onOpenVideo: (LibraryTrack) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val view = LocalView.current
@@ -300,6 +302,7 @@ fun LibraryScreen(
                 },
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
+                onOpenArtist = onOpenArtist,
                 onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
             1 -> TrackCollectionView(
@@ -317,6 +320,7 @@ fun LibraryScreen(
                 },
                 onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                 onAddToPlaylist = onAddToPlaylist,
+                onOpenArtist = onOpenArtist,
                 onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
             2 -> {
@@ -362,6 +366,7 @@ fun LibraryScreen(
                             },
                             onToggleLike = { viewModel.toggleLikeWithSmartSync(it) },
                             onAddToPlaylist = onAddToPlaylist,
+                            onOpenArtist = onOpenArtist,
                             onDelete = { viewModel.libraryStore.removeTrackFromPlaylist(openPl.id, it.id) }
                         )
                     }
@@ -582,6 +587,7 @@ private fun TrackCollectionView(
     onShuffleAll: () -> Unit,
     onToggleLike: (LibraryTrack) -> Unit,
     onAddToPlaylist: (LibraryTrack) -> Unit,
+    onOpenArtist: (String) -> Unit = {},
     onDelete: (LibraryTrack) -> Unit
 ) {
     val pal = LocalVeloxPalette.current
@@ -731,6 +737,16 @@ private fun TrackCollectionView(
                         onDismissRequest = { menuExpanded = false },
                         containerColor = pal.bgSurfaceElevated
                     ) {
+                        if (!track.isVideo && cleanArtist.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(cleanArtist, color = pal.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Rounded.Person, null, tint = pal.accentBg, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenArtist(cleanArtist)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(strings.addToPlaylist, color = pal.textPrimary, fontSize = 13.sp) },
                             leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = pal.textSecondary, modifier = Modifier.size(18.dp)) },

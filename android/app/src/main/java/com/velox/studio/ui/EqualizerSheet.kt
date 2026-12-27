@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.velox.studio.data.AudioMoodPreset
 import com.velox.studio.data.EqPresetId
 import com.velox.studio.player.VeloxAudioEffects
 import kotlin.math.roundToInt
@@ -47,6 +48,7 @@ fun EqualizerSheet(
     val pal = LocalVeloxPalette.current
     val view = LocalView.current
     val settings by viewModel.libraryStore.settings.collectAsState()
+    val playback by viewModel.playerController.state.collectAsState()
     val fxState by VeloxAudioEffects.state.collectAsState()
     val isEnglish = settings.language == "en"
 
@@ -219,6 +221,74 @@ fun EqualizerSheet(
                     inactiveTrackColor = pal.border
                 )
             )
+        }
+
+        // Loudness Normalization + Night / Slowed Pitch-Speed Moods
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(pal.bgSurfaceElevated)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isEnglish) "Normalize Volume" else "Ses Dengele",
+                        color = pal.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = if (isEnglish) "Smooth loudness leveling across tracks" else "Şarkılar arası ses seviyesi farkını dengeler",
+                        color = pal.textMuted,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = settings.loudnessNormalizationEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setLoudnessNormalization(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isEnglish) "Atmosphere · Pitch & Tempo" else "Atmosfer · Ton & Hız",
+                    color = pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AudioMoodPreset.entries) { mood ->
+                        val active = playback.audioMoodPreset == mood
+                        Text(
+                            text = if (isEnglish) mood.labelEn else mood.labelTr,
+                            color = if (active) pal.accentFg else pal.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurface)
+                                .clickable {
+                                    VeloxHaptics.tick(view)
+                                    viewModel.setAudioMoodPreset(mood)
+                                }
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))

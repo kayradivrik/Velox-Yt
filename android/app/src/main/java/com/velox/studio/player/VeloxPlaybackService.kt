@@ -129,7 +129,8 @@ class VeloxPlaybackService : MediaLibraryService() {
                 enabled = s.eqEnabled,
                 preset = s.eqPreset,
                 bandLevelsMb = s.eqBandLevelsMb,
-                bassStrength = s.bassBoostStrength
+                bassStrength = s.bassBoostStrength,
+                loudnessEnabled = s.loudnessNormalizationEnabled
             )
         }
 

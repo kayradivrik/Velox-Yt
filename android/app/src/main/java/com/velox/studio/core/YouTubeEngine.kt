@@ -47,6 +47,26 @@ class YouTubeEngine(
         val isHls: Boolean = false
     )
 
+    data class ArtistReleaseItem(
+        val playlistId: String,
+        val title: String,
+        val subtitle: String,
+        val thumbnailUrl: String
+    )
+
+    data class RelatedArtistItem(
+        val name: String,
+        val thumbnailUrl: String
+    )
+
+    data class ArtistProfileData(
+        val artistName: String,
+        val heroImageUrl: String,
+        val topTracks: List<SearchItem>,
+        val releases: List<ArtistReleaseItem>,
+        val similarArtists: List<RelatedArtistItem>
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
@@ -519,6 +539,32 @@ class YouTubeEngine(
         }
 
         /**
+         * Pure helper that derives clean, deduplicated "Fans Also Like" related artists
+         * from YouTube Radio recommendations while excluding the active artist themselves.
+         */
+        fun extractRelatedArtistsFromTracks(
+            selfArtist: String,
+            relatedTracks: List<SearchItem>,
+            maxCount: Int = 8
+        ): List<RelatedArtistItem> {
+            val selfNorm = LyricsEngine.cleanArtistName(selfArtist).lowercase()
+            val seen = mutableSetOf<String>()
+            if (selfNorm.isNotBlank()) seen.add(selfNorm)
+            val out = mutableListOf<RelatedArtistItem>()
+            for (t in relatedTracks) {
+                val clean = LyricsEngine.cleanArtistName(t.artist)
+                val key = clean.lowercase()
+                if (clean.length < 2 || key == "youtube" || key == "music" || key == "various artists") continue
+                if (selfNorm.isNotBlank() && (key.contains(selfNorm) || selfNorm.contains(key))) continue
+                if (seen.add(key)) {
+                    out.add(RelatedArtistItem(name = clean, thumbnailUrl = t.thumbnailUrl))
+                    if (out.size >= maxCount) break
+                }
+            }
+            return out
+        }
+
+        /**
          * Selects the cleanest hardware-accelerated video playback stream pair (adaptive H.264 + AAC
          * for ExoPlayer MergingMediaSource, or progressive MP4 fallback) up to [preferredMaxHeight].
          */
@@ -871,6 +917,159 @@ class YouTubeEngine(
             )
             results
         }
+    }
+
+    /**
+     * Builds a rich Spotify / YouTube Music style Artist Profile:
+     * - Ranked, deduplicated Popular Tracks (strictly music-filtered)
+     * - Public Album / Playlist releases by this artist
+     * - Co-listened "Fans Also Like" similar artists derived from real YouTube Radio mix
+     */
+    suspend fun fetchArtistProfile(
+        rawArtistName: String,
+        lang: String = "tr"
+    ): Result<ArtistProfileData> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanArtist = LyricsEngine.cleanArtistName(rawArtistName).ifBlank { rawArtistName.trim() }
+            if (cleanArtist.isBlank()) error("Empty artist name")
+
+            // 1. Fetch artist's top songs (music-filtered & title-deduplicated)
+            val rawSongs = search("$cleanArtist songs", lang = lang).getOrDefault(emptyList())
+            val musicSongs = rawSongs.filter { isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+            val candidatePool = if (musicSongs.size >= 3) musicSongs else rawSongs
+
+            val artistLow = cleanArtist.lowercase()
+            val prioritized = candidatePool
+                .sortedByDescending { item ->
+                    val aMatch = LyricsEngine.cleanArtistName(item.artist).lowercase().contains(artistLow)
+                    val tMatch = item.title.lowercase().contains(artistLow)
+                    when {
+                        aMatch && tMatch -> 3
+                        aMatch -> 2
+                        tMatch -> 1
+                        else -> 0
+                    }
+                }
+                .distinctBy { item ->
+                    LyricsEngine.cleanDisplayMetadata(item.title, item.artist).first.lowercase()
+                }
+                .take(15)
+
+            if (prioritized.isEmpty()) error("No tracks found for $cleanArtist")
+
+            // 2. Fetch real Albums / Official Playlists via InnerTube `/search` playlistRenderer
+            val releases = runCatching {
+                searchPlaylistsForArtist("$cleanArtist album", lang)
+            }.getOrDefault(emptyList())
+
+            // 3. Derive real "Fans Also Like" artists from YouTube Radio on artist's #1 track
+            val topTrack = prioritized.first()
+            val relatedTracks = fetchRelatedTracks(topTrack.videoId, fallbackArtist = cleanArtist, musicOnly = true)
+                .getOrDefault(emptyList())
+            val similarArtists = extractRelatedArtistsFromTracks(cleanArtist, relatedTracks, maxCount = 8)
+
+            val heroUrl = topTrack.thumbnailUrl
+                .replace("mqdefault.jpg", "hqdefault.jpg")
+                .ifBlank { prioritized.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl.orEmpty() }
+
+            VeloxLog.info(
+                "YouTubeEngine",
+                "Loaded Artist Profile '$cleanArtist' (tracks=${prioritized.size}, releases=${releases.size}, similar=${similarArtists.size})",
+                "ARTIST_OK"
+            )
+            ArtistProfileData(
+                artistName = cleanArtist,
+                heroImageUrl = heroUrl,
+                topTracks = prioritized,
+                releases = releases,
+                similarArtists = similarArtists
+            )
+        }
+    }
+
+    private fun searchPlaylistsForArtist(query: String, lang: String): List<ArtistReleaseItem> {
+        val hl = if (lang == "en") "en" else "tr"
+        val gl = if (lang == "en") "US" else "TR"
+        val payload = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB")
+                    put("clientVersion", webBrowseVersion)
+                    put("hl", hl)
+                    put("gl", gl)
+                }
+            }
+            put("query", query)
+            put("params", "EgIQAw%3D%3D") // YouTube official filter: Playlists / Albums only
+        }.toString()
+
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", webBrowseVersion)
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<ArtistReleaseItem>()
+        val seen = mutableSetOf<String>()
+
+        fun walk(el: JsonElement) {
+            if (out.size >= 8) return
+            when (el) {
+                is JsonObject -> {
+                    val pr = el["playlistRenderer"] as? JsonObject
+                    if (pr != null) {
+                        val pid = pr["playlistId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val title = extractTextField(pr["title"]).trim()
+                        val count = pr["videoCount"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val thumb = (pr["thumbnails"] as? JsonArray)?.firstOrNull()?.jsonObject
+                            ?.get("thumbnails")?.jsonArray?.lastOrNull()?.jsonObject
+                            ?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (pid.length >= 10 && title.isNotBlank() && seen.add(pid)) {
+                            val sub = if (count.isNotBlank()) {
+                                if (lang == "en") "$count tracks" else "$count parça"
+                            } else ""
+                            out.add(ArtistReleaseItem(pid, title, sub, thumb))
+                        }
+                    }
+                    // Newer InnerTube lockupViewModel playlist cards
+                    val lvm = el["lockupViewModel"] as? JsonObject
+                    if (lvm != null) {
+                        val pid = lvm["contentId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val ctype = lvm["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (pid.length >= 10 && ctype.contains("PLAYLIST", ignoreCase = true) && seen.add(pid)) {
+                            val title = lvm["metadata"]?.jsonObject
+                                ?.get("lockupMetadataViewModel")?.jsonObject
+                                ?.get("title")?.jsonObject
+                                ?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val thumb = lvm["contentImage"]?.jsonObject
+                                ?.get("collectionThumbnailViewModel")?.jsonObject
+                                ?.get("primaryThumbnail")?.jsonObject
+                                ?.get("thumbnailViewModel")?.jsonObject
+                                ?.get("image")?.jsonObject
+                                ?.get("sources")?.jsonArray?.lastOrNull()?.jsonObject
+                                ?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+                            if (title.isNotBlank()) {
+                                out.add(ArtistReleaseItem(pid, title, if (lang == "en") "Album / Mix" else "Albüm / Liste", thumb))
+                            }
+                        }
+                    }
+                    for (v in el.values) walk(v)
+                }
+                is JsonArray -> for (child in el) walk(child)
+                else -> {}
+            }
+        }
+        walk(root)
+        return out
     }
 
     /**

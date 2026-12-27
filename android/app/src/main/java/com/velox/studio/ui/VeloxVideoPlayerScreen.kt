@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
@@ -66,6 +67,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -110,6 +112,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.velox.studio.MainActivity
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
@@ -163,6 +166,7 @@ fun VeloxVideoPlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isInPipMode by viewModel.isInPipMode.collectAsState()
 
     val activeUaRef = remember { AtomicReference("") }
     val activeRefererRef = remember { AtomicReference("") }
@@ -240,6 +244,10 @@ fun VeloxVideoPlayerScreen(
     var autoRefreshedVideoId by remember { mutableStateOf("") }
     var resumeOverrideMs by remember { mutableLongStateOf(-1L) }
     val isTr = remember { viewModel.libraryStore.settings.value.language != "en" }
+
+    LaunchedEffect(isPlaying) {
+        viewModel.setVideoPipEligible(isPlaying)
+    }
 
     LaunchedEffect(isLandscape) {
         if (!isLandscape) {
@@ -328,6 +336,7 @@ fun VeloxVideoPlayerScreen(
         exoPlayer.addListener(listener)
 
         onDispose {
+            viewModel.setVideoPipEligible(false)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -349,6 +358,10 @@ fun VeloxVideoPlayerScreen(
     }
 
     // Immersive system bars in landscape fullscreen
+    LaunchedEffect(isPlaying) {
+        viewModel.setVideoPipEligible(isPlaying)
+    }
+
     LaunchedEffect(isLandscape) {
         val win = activity?.window ?: return@LaunchedEffect
         val ctrl = WindowCompat.getInsetsController(win, win.decorView)
@@ -471,7 +484,7 @@ fun VeloxVideoPlayerScreen(
         }
     }
 
-    val videoSurfaceModifier = if (isLandscape) {
+    val videoSurfaceModifier = if (isLandscape || isInPipMode) {
         Modifier.fillMaxSize()
     } else {
         Modifier
@@ -482,8 +495,8 @@ fun VeloxVideoPlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isLandscape) Color.Black else pal.bgCanvas)
-            .then(if (!isLandscape) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
+            .background(if (isLandscape || isInPipMode) Color.Black else pal.bgCanvas)
+            .then(if (!isLandscape && !isInPipMode) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
     ) {
         // 1. Hardware-Accelerated Video Surface + Bespoke VELOX Cinema Overlay
         Box(
@@ -666,9 +679,9 @@ fun VeloxVideoPlayerScreen(
                 }
             }
 
-            // Sleek Cinema Controls Overlay
+            // Sleek Cinema Controls Overlay (hidden cleanly in floating PiP window!)
             androidx.compose.animation.AnimatedVisibility(
-                visible = !isTouchLocked && controlsVisible && errorMsg.isBlank(),
+                visible = !isInPipMode && !isTouchLocked && controlsVisible && errorMsg.isBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -857,6 +870,15 @@ fun VeloxVideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     VeloxHaptics.tick(view)
+                                    (activity as? MainActivity)?.enterVideoPipMode()
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    VeloxHaptics.tick(view)
                                     setFullscreenLandscape(!isLandscape)
                                 },
                                 modifier = Modifier.size(34.dp)
@@ -875,7 +897,7 @@ fun VeloxVideoPlayerScreen(
         }
 
         // 2. Portrait Mode Sleek Info + Actions + Up Next Videos Panel
-        if (!isLandscape) {
+        if (!isLandscape && !isInPipMode) {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)

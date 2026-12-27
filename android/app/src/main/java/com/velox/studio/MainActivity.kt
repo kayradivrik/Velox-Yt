@@ -1,19 +1,24 @@
 package com.velox.studio
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.ui.VeloxRootScreen
 import com.velox.studio.ui.VeloxViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -34,11 +39,57 @@ class MainActivity : ComponentActivity() {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        // Seamless system auto-enter PiP on Android 12+ when swiping Home while video plays
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            lifecycleScope.launch {
+                viewModel.pipEligible.collect { eligible ->
+                    runCatching {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .setAutoEnterEnabled(eligible)
+                            .build()
+                        setPictureInPictureParams(params)
+                    }
+                }
+            }
+        }
+
         handleShareIntent(intent)
 
         setContent {
             VeloxRootScreen(viewModel = viewModel)
         }
+    }
+
+    /** Manually enters floating Picture-in-Picture video window on demand. */
+    fun enterVideoPipMode() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(true)
+            }
+            enterPictureInPictureMode(builder.build())
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 8–11 automatic PiP trigger when user presses Home during video playback
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            viewModel.pipEligible.value &&
+            !isInPictureInPictureMode
+        ) {
+            enterVideoPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        viewModel.setInPipMode(isInPictureInPictureMode)
     }
 
     override fun onNewIntent(intent: Intent) {
