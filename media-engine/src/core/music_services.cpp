@@ -3,7 +3,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -458,11 +460,42 @@ int active_lyric_index(const std::vector<LyricLine>& lines, std::uint64_t pos_ms
     return active;
 }
 
+namespace {
+// 10-year evergreen circuit-breaker for optional external APIs (LRCLIB, SponsorBlock):
+// If a third-party host ever goes offline permanently, stop blocking playback after 3 failures for 15 minutes.
+struct ApiCircuitBreaker {
+    std::atomic<int> failures{0};
+    std::atomic<std::int64_t> muted_until_sec{0};
+
+    bool is_open() const noexcept {
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        return now < muted_until_sec.load();
+    }
+    void record_success() noexcept {
+        failures.store(0);
+        muted_until_sec.store(0);
+    }
+    void record_failure() noexcept {
+        if (++failures >= 3) {
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            muted_until_sec.store(now + 900); // 15 min backoff
+            failures.store(0);
+        }
+    }
+};
+
+ApiCircuitBreaker& lrclib_cb() { static ApiCircuitBreaker cb; return cb; }
+ApiCircuitBreaker& sponsor_cb() { static ApiCircuitBreaker cb; return cb; }
+} // namespace
+
 Result<LyricsData> fetch_synced_lyrics(const HttpClient& http,
                                        std::string_view raw_title,
                                        std::string_view raw_artist,
                                        std::uint64_t duration_seconds,
                                        std::stop_token stop) {
+    if (lrclib_cb().is_open()) return LyricsData{};
     auto [title, artist] = clean_display_metadata(raw_title, raw_artist);
     std::string url = "https://lrclib.net/api/get?track_name=" + HttpClient::url_encode(title) +
                       "&artist_name=" + HttpClient::url_encode(artist);
@@ -483,8 +516,14 @@ Result<LyricsData> fetch_synced_lyrics(const HttpClient& http,
     HttpRequest req;
     req.url = url;
     req.timeout_ms = 6000;
-    req.headers["User-Agent"] = "VELOX-Studio-Desktop/5.0";
-    if (auto resp = http.request(req, stop); resp && resp->status_code == 200) {
+    req.headers["User-Agent"] = "VELOX-Studio-Desktop/5.3";
+    auto resp = http.request(req, stop);
+    if (!resp) {
+        lrclib_cb().record_failure();
+        return LyricsData{};
+    }
+    lrclib_cb().record_success();
+    if (resp->status_code == 200) {
         auto j = nlohmann::json::parse(resp->body, nullptr, false);
         if (j.is_object()) {
             auto d = parse_obj(j);
@@ -496,7 +535,7 @@ Result<LyricsData> fetch_synced_lyrics(const HttpClient& http,
     HttpRequest sreq;
     sreq.url = "https://lrclib.net/api/search?q=" + HttpClient::url_encode(artist + " " + title);
     sreq.timeout_ms = 6000;
-    sreq.headers["User-Agent"] = "VELOX-Studio-Desktop/5.0";
+    sreq.headers["User-Agent"] = "VELOX-Studio-Desktop/5.3";
     if (auto sresp = http.request(sreq, stop); sresp && sresp->status_code == 200) {
         auto arr = nlohmann::json::parse(sresp->body, nullptr, false);
         if (arr.is_array() && !arr.empty() && arr[0].is_object()) {
@@ -531,14 +570,19 @@ std::vector<SponsorSegment> parse_sponsor_segments_json(std::string_view json_te
 std::vector<SponsorSegment> fetch_sponsor_segments(const HttpClient& http,
                                                    std::string_view video_id,
                                                    std::stop_token stop) {
-    if (video_id.size() != 11) return {};
+    if (video_id.size() != 11 || sponsor_cb().is_open()) return {};
     HttpRequest req;
     req.url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + std::string(video_id) +
               "&categories=%5B%22sponsor%22,%22selfpromo%22,%22intro%22,%22outro%22%5D";
     req.timeout_ms = 3000;
-    req.headers["User-Agent"] = "VELOX-Studio-Desktop/5.0";
+    req.headers["User-Agent"] = "VELOX-Studio-Desktop/5.3";
     auto resp = http.request(req, stop);
-    if (!resp || resp->status_code != 200) return {};
+    if (!resp) {
+        sponsor_cb().record_failure();
+        return {};
+    }
+    sponsor_cb().record_success();
+    if (resp->status_code != 200) return {};
     return parse_sponsor_segments_json(resp->body);
 }
 

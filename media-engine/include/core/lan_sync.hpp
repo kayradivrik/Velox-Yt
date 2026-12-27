@@ -72,12 +72,20 @@ public:
     [[nodiscard]] static std::string sanitize_upload_filename(std::string_view raw);
     [[nodiscard]] static std::string compute_file_sha256(const std::filesystem::path& path);
     [[nodiscard]] static std::string compute_bytes_sha256(std::string_view data);
+    [[nodiscard]] static bool constant_time_equals(std::string_view a, std::string_view b) noexcept;
+    [[nodiscard]] static bool is_private_lan_ipv4(std::string_view ip) noexcept;
 
 private:
+    struct AuthThrottle {
+        int failed_attempts{0};
+        std::int64_t locked_until_sec{0};
+    };
+
     MusicLibrary& library_;
     std::filesystem::path download_dir_;
     std::filesystem::path transfer_dir_;
     mutable std::mutex mutex_;
+    std::map<std::string, AuthThrottle> auth_throttle_;
     LanSyncStatus status_;
 
     std::atomic<bool> running_{false};
@@ -89,7 +97,7 @@ private:
 
     void http_accept_loop();
     void udp_discovery_loop();
-    void handle_http_client(std::intptr_t client_sock);
+    void handle_http_client(std::intptr_t client_sock, std::string peer_ip);
 };
 
 } // namespace media::core

@@ -72,6 +72,7 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> pick_image_file() const;
     [[nodiscard]] std::optional<std::filesystem::path> pick_any_file() const;
     static void open_file(const std::filesystem::path& path);
+    static void launch_verified_installer(const std::filesystem::path& installer_path);
     static void open_folder(const std::filesystem::path& dir);
     static void reveal_in_explorer(const std::filesystem::path& path);
     static void play_completion_sound();

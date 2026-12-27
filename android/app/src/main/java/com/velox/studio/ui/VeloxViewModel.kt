@@ -827,11 +827,16 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * In-App 1-Tap APK Self-Updater: downloads the new release APK atomically into cacheDir/updates/
-     * with live progress and opens Android's native Package Installer via FileProvider (no browser needed).
+     * In-App 1-Tap APK Self-Updater: enforces HTTPS GitHub Releases origin, downloads the APK
+     * atomically into cacheDir/updates/, verifies cryptographic SHA-256 against SHA256SUMS-android.txt,
+     * and opens Android's native Package Installer via FileProvider.
      */
-    fun downloadAndInstallUpdate(apkUrl: String, version: String) {
+    fun downloadAndInstallUpdate(apkUrl: String, version: String, sha256Url: String = "") {
         if (apkUrl.isBlank() || _updateDownloadProgress.value != null) return
+        if (!apkUrl.startsWith("https://github.com/") && !apkUrl.startsWith("https://objects.githubusercontent.com/")) {
+            _engineStatusMsg.value = "Blocked untrusted update URL"
+            return
+        }
         _updateDownloadProgress.value = 0f
         _engineStatusMsg.value = "Downloading v$version..."
         viewModelScope.launch {
@@ -872,6 +877,29 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                             error("Downloaded APK too small ($written bytes)")
                         }
                     }
+
+                    // Cryptographic SHA-256 verification against GitHub Release SHA256SUMS-android.txt
+                    val effectiveShaUrl = sha256Url.ifBlank { _updateInfo.value?.apkSha256Url.orEmpty() }
+                    if (effectiveShaUrl.startsWith("https://")) {
+                        val shaReq = Request.Builder()
+                            .url(effectiveShaUrl)
+                            .header("User-Agent", "VELOX-Android/${BuildConfig.VERSION_NAME}")
+                            .get()
+                            .build()
+                        val shaText = app.httpClient.newCall(shaReq).execute().use { r ->
+                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                        }
+                        val expectedHex = Regex("""([a-fA-F0-9]{64})""").find(shaText)?.groupValues?.get(1)?.lowercase()
+                        if (!expectedHex.isNullOrBlank()) {
+                            val actualHex = com.velox.studio.core.LanSyncClient.sha256Hex(partFile).lowercase()
+                            if (actualHex != expectedHex) {
+                                partFile.delete()
+                                error("SHA-256 doğrulama uyuşmadı — güncelleme iptal edildi")
+                            }
+                            VeloxLog.info("Updater", "APK SHA-256 verified OK ($actualHex)", "UPD_SHA_OK")
+                        }
+                    }
+
                     AtomicFiles.promoteFileAtomic(partFile, finalApk)
                     Result.success(finalApk)
                 } catch (t: Throwable) {

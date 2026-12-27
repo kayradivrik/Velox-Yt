@@ -117,8 +117,32 @@ object LanSyncClient {
         return cleaned to fallbackPort
     }
 
+    /**
+     * Strict RFC 1918 Private-LAN & Loopback guard:
+     * Prevents PINs, .kdbx vaults, photos or documents from EVER being transmitted
+     * over cleartext HTTP to a public Internet IP address.
+     */
+    fun isPrivateLanHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h == "localhost") return true
+        val parts = h.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val a = octets[0]
+        val b = octets[1]
+        return a == 127 ||
+            a == 10 ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) ||
+            (a == 169 && b == 254)
+    }
+
     private fun buildBaseUrl(rawIp: String, fallbackPort: Int): String {
         val (host, port) = parseHostAndPort(rawIp, fallbackPort)
+        require(isPrivateLanHost(host)) {
+            "Güvenlik: Yerel transfer yalnızca özel Wi-Fi (LAN) IP adresleriyle çalışır ($host reddedildi)"
+        }
         return "http://$host:$port"
     }
 

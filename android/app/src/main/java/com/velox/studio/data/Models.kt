@@ -273,5 +273,6 @@ data class UpdateInfo(
     val latestVersion: String,
     val updateAvailable: Boolean,
     val apkDownloadUrl: String,
-    val releaseUrl: String
+    val releaseUrl: String,
+    val apkSha256Url: String = ""
 )

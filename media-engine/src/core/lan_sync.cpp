@@ -315,6 +315,32 @@ std::string LanSyncServer::compute_bytes_sha256(std::string_view data) {
     return h.final_hex();
 }
 
+bool LanSyncServer::constant_time_equals(std::string_view a, std::string_view b) noexcept {
+    const std::size_t max_len = std::max(a.size(), b.size());
+    volatile unsigned char diff = (a.size() != b.size()) ? 1u : 0u;
+    for (std::size_t i = 0; i < max_len; ++i) {
+        const unsigned char ca = (i < a.size()) ? static_cast<unsigned char>(a[i]) : 0u;
+        const unsigned char cb = (i < b.size()) ? static_cast<unsigned char>(b[i]) : 0u;
+        diff = static_cast<unsigned char>(diff | (ca ^ cb));
+    }
+    return diff == 0u;
+}
+
+bool LanSyncServer::is_private_lan_ipv4(std::string_view ip) noexcept {
+    in_addr addr{};
+    std::string s(ip);
+    if (inet_pton(AF_INET, s.c_str(), &addr) != 1) return false;
+    const std::uint32_t host_ip = ntohl(addr.s_addr);
+    const std::uint8_t a = static_cast<std::uint8_t>((host_ip >> 24) & 0xFF);
+    const std::uint8_t b = static_cast<std::uint8_t>((host_ip >> 16) & 0xFF);
+    if (a == 127) return true;                       // 127.0.0.0/8 Loopback
+    if (a == 10) return true;                        // 10.0.0.0/8 RFC 1918
+    if (a == 192 && b == 168) return true;           // 192.168.0.0/16 RFC 1918
+    if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC 1918
+    if (a == 169 && b == 254) return true;           // 169.254.0.0/16 Link-local
+    return false;
+}
+
 std::string LanSyncServer::compute_file_sha256(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return {};
@@ -341,7 +367,7 @@ std::vector<SharedTransferFile> LanSyncServer::list_transfer_files() const {
     if (tdir.empty() || !std::filesystem::exists(tdir, ec)) return out;
 
     for (const auto& entry : std::filesystem::directory_iterator(tdir, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
+        if (entry.is_symlink(ec) || !entry.is_regular_file(ec)) continue;
         const std::string name = path_to_utf8(entry.path().filename());
         if (name.empty() || name.starts_with('.') || name.ends_with(".part")) continue;
 
@@ -516,6 +542,9 @@ void LanSyncServer::udp_discovery_loop() {
             continue;
         }
         buf[n] = '\0';
+        char peer_buf[INET_ADDRSTRLEN]{};
+        std::string peer_ip = inet_ntop(AF_INET, &peer.sin_addr, peer_buf, sizeof(peer_buf)) ? peer_buf : "";
+        if (!is_private_lan_ipv4(peer_ip)) continue;
         if (std::string_view(buf, static_cast<std::size_t>(n)).find("VELOX_SYNC_DISCOVER") != std::string_view::npos) {
             LanSyncStatus st = status();
             nlohmann::json reply;
@@ -543,15 +572,24 @@ void LanSyncServer::http_accept_loop() {
             if (!running_.load()) break;
             continue;
         }
-        std::thread([this, cs]() {
-            handle_http_client(static_cast<std::intptr_t>(cs));
+        char peer_buf[INET_ADDRSTRLEN]{};
+        std::string peer_ip = inet_ntop(AF_INET, &peer.sin_addr, peer_buf, sizeof(peer_buf)) ? peer_buf : "";
+        std::thread([this, cs, peer_ip = std::move(peer_ip)]() {
+            handle_http_client(static_cast<std::intptr_t>(cs), peer_ip);
         }).detach();
     }
 }
 
-void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
+void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_ip) {
     const auto cs = static_cast<NativeSocket>(sock_raw);
     auto guard = [&]() { close_native_socket(cs); };
+
+    // Security Gate 1: Reject any connection not coming from local RFC 1918 Wi-Fi / loopback!
+    if (!is_private_lan_ipv4(peer_ip)) {
+        send_json_response(cs, 403, "Forbidden", R"({"ok":false,"error":"LAN-only access"})");
+        guard();
+        return;
+    }
 
 #ifdef _WIN32
     DWORD tv = 30000;
@@ -600,13 +638,37 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         }
     }
 
-    // Verify 6-digit session PIN
+    // Security Gate 2: Per-IP PIN brute-force lockout (5 failures -> 120s lock) + constant-time comparison
+    const auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    {
+        std::scoped_lock lk(mutex_);
+        auto it = auth_throttle_.find(peer_ip);
+        if (it != auth_throttle_.end() && now_sec < it->second.locked_until_sec) {
+            send_json_response(cs, 429, "Too Many Requests",
+                               R"({"ok":false,"error":"Too many wrong PIN attempts. Locked 120s."})");
+            guard();
+            return;
+        }
+    }
+
     const std::string expected_pin = status().pin;
     const auto pin_it = headers.find("x-velox-pin");
-    if (pin_it == headers.end() || pin_it->second != expected_pin) {
+    if (pin_it == headers.end() || !constant_time_equals(pin_it->second, expected_pin)) {
+        std::scoped_lock lk(mutex_);
+        auto& rec = auth_throttle_[peer_ip];
+        rec.failed_attempts++;
+        if (rec.failed_attempts >= 5) {
+            rec.locked_until_sec = now_sec + 120;
+            rec.failed_attempts = 0;
+            status_.last_event = std::format("Guvenlik: {} 120sn kilitlendi (yanlis PIN)", peer_ip);
+        }
         send_json_response(cs, 401, "Unauthorized", R"({"ok":false,"error":"Invalid PIN"})");
         guard();
         return;
+    } else {
+        std::scoped_lock lk(mutex_);
+        auth_throttle_.erase(peer_ip);
     }
 
     // 1. GET /api/ping
@@ -886,7 +948,12 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
             }
             const auto fpath = tdir / utf8_to_path(safe_name);
             std::error_code ec;
-            if (!std::filesystem::exists(fpath, ec) || !std::filesystem::is_regular_file(fpath, ec)) {
+            const auto canon_root = std::filesystem::weakly_canonical(tdir, ec);
+            const auto canon_file = std::filesystem::weakly_canonical(fpath, ec);
+            if (ec || std::filesystem::is_symlink(fpath, ec) ||
+                !std::filesystem::exists(fpath, ec) ||
+                !std::filesystem::is_regular_file(fpath, ec) ||
+                canon_file.parent_path() != canon_root) {
                 send_json_response(cs, 404, "Not Found", R"({"ok":false,"error":"File not found"})");
                 guard();
                 return;

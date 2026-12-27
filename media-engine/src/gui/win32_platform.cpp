@@ -637,7 +637,25 @@ std::optional<std::filesystem::path> Win32Platform::pick_image_file() const {
 }
 
 void Win32Platform::open_file(const std::filesystem::path& path) {
+    // Security guard: block opening potentially dangerous executable/script files via ShellExecuteW
+    std::wstring ext = path.extension().wstring();
+    for (wchar_t& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
+    static constexpr const wchar_t* kBlocked[] = {
+        L".exe", L".bat", L".cmd", L".ps1", L".vbs", L".vbe", L".js", L".jse",
+        L".msi", L".msp", L".scr", L".com", L".pif", L".lnk", L".hta", L".reg", L".dll"
+    };
+    for (const wchar_t* b : kBlocked) {
+        if (ext == b) {
+            reveal_in_explorer(path);
+            return;
+        }
+    }
     ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void Win32Platform::launch_verified_installer(const std::filesystem::path& installer_path) {
+    // Only called after UpdateChecker verified cryptographic SHA-256 against GitHub Release SHA256SUMS.txt
+    ShellExecuteW(nullptr, L"open", installer_path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void Win32Platform::open_folder(const std::filesystem::path& dir) {

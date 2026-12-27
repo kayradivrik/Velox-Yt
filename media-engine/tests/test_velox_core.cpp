@@ -890,6 +890,25 @@ TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loop
     REQUIRE(dl->body == vault_v2);
     REQUIRE(dl->header("x-velox-sha256").value_or("") == sha_v2);
 
+    // Security checks: constant-time compare, RFC 1918 IPv4 guard, and 5-attempt brute-force lockout (429)
+    REQUIRE(LanSyncServer::constant_time_equals("482910", "482910"));
+    REQUIRE_FALSE(LanSyncServer::constant_time_equals("482910", "482911"));
+    REQUIRE(LanSyncServer::is_private_lan_ipv4("192.168.1.42"));
+    REQUIRE(LanSyncServer::is_private_lan_ipv4("10.0.0.5"));
+    REQUIRE(LanSyncServer::is_private_lan_ipv4("172.16.25.1"));
+    REQUIRE(LanSyncServer::is_private_lan_ipv4("127.0.0.1"));
+    REQUIRE_FALSE(LanSyncServer::is_private_lan_ipv4("8.8.8.8"));
+    REQUIRE_FALSE(LanSyncServer::is_private_lan_ipv4("172.32.0.1"));
+
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        auto r = hc.get("http://127.0.0.1:48739/api/ping", {{"X-Velox-Pin", "999999"}});
+        REQUIRE(r.has_value());
+        REQUIRE(r->status_code == 401);
+    }
+    auto locked = hc.get("http://127.0.0.1:48739/api/ping", {{"X-Velox-Pin", st.pin}});
+    REQUIRE(locked.has_value());
+    REQUIRE(locked->status_code == 429);
+
     srv.stop();
     REQUIRE_FALSE(srv.is_running());
 }

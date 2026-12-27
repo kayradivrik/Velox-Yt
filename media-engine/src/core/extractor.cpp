@@ -1239,11 +1239,29 @@ std::vector<YouTubeClientProfile> YouTubeExtractor::active_client_profiles(
         std::scoped_lock lock(st.mutex);
         if (!st.initialized) {
             st.profiles = builtin_client_profiles();
-            // 1. Check 24-hour local disk cache first (zero network latency!)
-            const auto cache_path = default_profiles_cache_path();
+            // 0. Check permanent user-editable local override (%APPDATA%\VELOX\clients_override.json)
+            //    so VELOX remains 100% operational 10+ years from now even with zero remote repo!
+            const auto override_path = default_profiles_cache_path().parent_path() / "clients_override.json";
             std::error_code ec;
             bool cache_fresh = false;
-            if (std::filesystem::exists(cache_path, ec)) {
+            if (std::filesystem::exists(override_path, ec)) {
+                std::ifstream in(override_path, std::ios::binary);
+                if (in) {
+                    std::string body((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>());
+                    auto parsed = parse_client_profiles_json(body);
+                    if (!parsed.empty()) {
+                        st.profiles = std::move(parsed);
+                        if (auto wv = parse_web_browse_version_from_json(body); !wv.empty()) {
+                            st.web_browse_version = std::move(wv);
+                        }
+                        cache_fresh = true;
+                    }
+                }
+            }
+            // 1. Check 24-hour local disk cache first (zero network latency!)
+            const auto cache_path = default_profiles_cache_path();
+            if (!cache_fresh && std::filesystem::exists(cache_path, ec)) {
                 const auto mtime = std::filesystem::last_write_time(cache_path, ec);
                 if (!ec) {
                     const auto age = std::filesystem::file_time_type::clock::now() - mtime;
@@ -1279,22 +1297,31 @@ std::vector<YouTubeClientProfile> YouTubeExtractor::active_client_profiles(
             std::scoped_lock lock(st.mutex);
             st.last_remote_attempt = now;
         }
-        HttpRequest req;
-        req.url = std::string(kRemoteClientsManifestUrl);
-        req.method = "GET";
-        req.timeout_ms = 3000; // Fast 3s timeout so offline use never stalls
-        req.send_cookies = false;
-        req.send_cookie_file = false;
-        if (auto res = http_.request(req, stop); res && res->status_code == 200 && !res->body.empty()) {
-            auto parsed = parse_client_profiles_json(res->body);
-            if (!parsed.empty()) {
-                Logger::instance().info("YouTube", "Loaded {} self-healing client profiles from remote clients.json",
-                                        parsed.size());
-                write_cache_file_atomic(default_profiles_cache_path(), res->body);
-                std::scoped_lock lock(st.mutex);
-                st.profiles = std::move(parsed);
-                if (auto wv = parse_web_browse_version_from_json(res->body); !wv.empty()) {
-                    st.web_browse_version = std::move(wv);
+        // Multi-mirror evergreen manifest fetch (Primary GitHub Raw -> Backup jsDelivr CDN)
+        static constexpr const char* kMirrors[] = {
+            "https://raw.githubusercontent.com/kayradivrik/Velox-Yt/main/clients.json",
+            "https://cdn.jsdelivr.net/gh/kayradivrik/Velox-Yt@main/clients.json"
+        };
+        for (const char* mirror_url : kMirrors) {
+            if (stop.stop_requested()) break;
+            HttpRequest req;
+            req.url = mirror_url;
+            req.method = "GET";
+            req.timeout_ms = 3500; // Fast timeout so offline use never stalls
+            req.send_cookies = false;
+            req.send_cookie_file = false;
+            if (auto res = http_.request(req, stop); res && res->status_code == 200 && !res->body.empty()) {
+                auto parsed = parse_client_profiles_json(res->body);
+                if (!parsed.empty()) {
+                    Logger::instance().info("YouTube", "Loaded {} self-healing client profiles from {}",
+                                            parsed.size(), mirror_url);
+                    write_cache_file_atomic(default_profiles_cache_path(), res->body);
+                    std::scoped_lock lock(st.mutex);
+                    st.profiles = std::move(parsed);
+                    if (auto wv = parse_web_browse_version_from_json(res->body); !wv.empty()) {
+                        st.web_browse_version = std::move(wv);
+                    }
+                    break;
                 }
             }
         }

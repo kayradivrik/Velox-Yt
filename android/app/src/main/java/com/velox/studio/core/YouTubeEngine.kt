@@ -121,6 +121,8 @@ class YouTubeEngine(
     companion object {
         const val REMOTE_CLIENTS_URL =
             "https://raw.githubusercontent.com/kayradivrik/Velox-Yt/main/clients.json"
+        const val REMOTE_CLIENTS_MIRROR_URL =
+            "https://cdn.jsdelivr.net/gh/kayradivrik/Velox-Yt@main/clients.json"
         const val GITHUB_RELEASES_API =
             "https://api.github.com/repos/kayradivrik/Velox-Yt/releases/latest"
         private const val WEB_USER_AGENT =
@@ -783,30 +785,46 @@ class YouTubeEngine(
                 if (!cacheFresh) needRemote = true
             }
 
+            // 0. Check permanent local user override (filesDir/clients_override.json)
+            //    so VELOX Android stays operational 10+ years from now even with zero remote repo!
+            val overrideFile = clientsCacheFile?.parentFile?.let { File(it, "clients_override.json") }
+            if (overrideFile != null && overrideFile.exists() && overrideFile.length() > 16L) {
+                runCatching {
+                    val (parsed, wv) = parseProfilesJson(overrideFile.readText(Charsets.UTF_8))
+                    if (parsed.isNotEmpty()) {
+                        cachedProfiles = parsed
+                        if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                        needRemote = false
+                    }
+                }
+            }
+
             if (needRemote && (forceRefresh || now - lastRemoteFetchMs > TimeUnit.MINUTES.toMillis(10))) {
                 lastRemoteFetchMs = now
-                try {
-                    val shortClient = httpClient.newBuilder()
-                        .connectTimeout(4, TimeUnit.SECONDS)
-                        .readTimeout(4, TimeUnit.SECONDS)
-                        .build()
-                    val req = Request.Builder().url(REMOTE_CLIENTS_URL).get().build()
-                    shortClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string().orEmpty()
-                            val (parsed, wv) = parseProfilesJson(body)
-                            if (parsed.isNotEmpty()) {
-                                cachedProfiles = parsed
-                                if (!wv.isNullOrBlank()) webBrowseVersion = wv
-                                clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
-                                VeloxLog.info("YouTubeEngine", "Updated clients.json (${parsed.size} profiles)", "CLIENTS_SYNC")
+                val shortClient = httpClient.newBuilder()
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(4, TimeUnit.SECONDS)
+                    .build()
+                for (manifestUrl in listOf(REMOTE_CLIENTS_URL, REMOTE_CLIENTS_MIRROR_URL)) {
+                    try {
+                        val req = Request.Builder().url(manifestUrl).get().build()
+                        shortClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                val body = resp.body?.string().orEmpty()
+                                val (parsed, wv) = parseProfilesJson(body)
+                                if (parsed.isNotEmpty()) {
+                                    cachedProfiles = parsed
+                                    if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                                    clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
+                                    VeloxLog.info("YouTubeEngine", "Updated clients.json (${parsed.size} profiles)", "CLIENTS_SYNC")
+                                    return@use
+                                }
                             }
-                        } else {
-                            VeloxLog.warn("YouTubeEngine", "Remote clients.json returned HTTP ${resp.code}", "CLIENTS_HTTP")
                         }
+                        if (cachedProfiles.isNotEmpty()) break
+                    } catch (t: Throwable) {
+                        VeloxLog.warn("YouTubeEngine", "Manifest mirror failed ($manifestUrl)", "CLIENTS_NET", t)
                     }
-                } catch (t: Throwable) {
-                    VeloxLog.warn("YouTubeEngine", "Remote clients.json fetch failed (using cached/builtin profiles)", "CLIENTS_NET", t)
                 }
             }
 
@@ -824,19 +842,64 @@ class YouTubeEngine(
 
     suspend fun forceRefreshProfiles(): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder().url(REMOTE_CLIENTS_URL).get().build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val body = resp.body?.string().orEmpty()
-                val (parsed, wv) = parseProfilesJson(body)
-                if (parsed.isEmpty()) error("No valid profiles in clients.json")
-                cachedProfiles = parsed
-                if (!wv.isNullOrBlank()) webBrowseVersion = wv
-                lastRemoteFetchMs = System.currentTimeMillis()
-                clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
-                VeloxLog.info("YouTubeEngine", "Force-refreshed clients.json (${parsed.size} profiles)", "CLIENTS_REFRESH")
-                parsed.size
+            var lastErr: Throwable? = null
+            for (manifestUrl in listOf(REMOTE_CLIENTS_URL, REMOTE_CLIENTS_MIRROR_URL)) {
+                try {
+                    val req = Request.Builder().url(manifestUrl).get().build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body?.string().orEmpty()
+                        val (parsed, wv) = parseProfilesJson(body)
+                        if (parsed.isEmpty()) error("No valid profiles in clients.json")
+                        cachedProfiles = parsed
+                        if (!wv.isNullOrBlank()) webBrowseVersion = wv
+                        lastRemoteFetchMs = System.currentTimeMillis()
+                        clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
+                        VeloxLog.info("YouTubeEngine", "Force-refreshed clients.json (${parsed.size} profiles)", "CLIENTS_REFRESH")
+                        return@runCatching parsed.size
+                    }
+                } catch (t: Throwable) {
+                    lastErr = t
+                }
             }
+            // Live ytcfg fallback if both remote mirrors are unreachable years from now
+            discoverLiveYoutubeConfig()
+            throw lastErr ?: IllegalStateException("Mirror refresh failed")
+        }
+    }
+
+    /**
+     * 10-Year Longevity Self-Healer: scrapes live INNERTUBE_CLIENT_VERSION & VISITOR_DATA
+     * directly from youtube.com ytcfg.set(...) so search/browse keep working even if
+     * bundled client versions expire years from now without any app update.
+     */
+    fun discoverLiveYoutubeConfig() {
+        try {
+            val shortClient = httpClient.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("https://www.youtube.com/")
+                .header("User-Agent", WEB_USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .get()
+                .build()
+            shortClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val html = resp.body?.string().orEmpty()
+                Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.[0-9.]+)"""").find(html)
+                    ?.groupValues?.getOrNull(1)?.let { ver ->
+                        webBrowseVersion = ver
+                        VeloxLog.info("YouTubeEngine", "Live-discovered WEB clientVersion=$ver", "YTCFG_HEAL")
+                    }
+                Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""").find(html)
+                    ?.groupValues?.getOrNull(1)?.let { vd ->
+                        if (vd.length > 8) cachedVisitorData = vd
+                    }
+            }
+        } catch (_: Throwable) {
+            // Non-fatal; keep existing version
         }
     }
 
@@ -1627,14 +1690,17 @@ class YouTubeEngine(
                 val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v")
                 val htmlUrl = root["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 var apkUrl = ""
+                var shaUrl = ""
                 val assets = root["assets"] as? JsonArray
                 if (assets != null) {
                     for (a in assets) {
                         val ao = a as? JsonObject ?: continue
                         val name = ao["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val dl = ao["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = ao["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            break
+                            apkUrl = dl
+                        } else if (name.equals("SHA256SUMS-android.txt", ignoreCase = true)) {
+                            shaUrl = dl
                         }
                     }
                 }
@@ -1643,7 +1709,8 @@ class YouTubeEngine(
                     latestVersion = tag.ifBlank { currentVersion },
                     updateAvailable = isNewerVersion(tag, currentVersion),
                     apkDownloadUrl = apkUrl,
-                    releaseUrl = htmlUrl
+                    releaseUrl = htmlUrl,
+                    apkSha256Url = shaUrl
                 )
             }
         }

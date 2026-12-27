@@ -293,6 +293,23 @@ Result<HttpResponse> HttpClient::stream(const HttpRequest& req,
 
     curl_easy_setopt(curl.get(), CURLOPT_SSL_VERIFYPEER, impl_->config.verify_tls ? 1L : 0L);
     curl_easy_setopt(curl.get(), CURLOPT_SSL_VERIFYHOST, impl_->config.verify_tls ? 2L : 0L);
+#ifdef _WIN32
+    // Windows Schannel: keep full certificate chain & hostname verification ON,
+    // while tolerating unreachable/ISP-blocked OCSP/CRL revocation servers (prevents false
+    // "SSL peer certificate or SSH remote key was not OK" errors on Windows!).
+    long ssl_opts = 0L;
+#ifdef CURLSSLOPT_BEST_EFFORT_REVOCATION
+    ssl_opts |= CURLSSLOPT_BEST_EFFORT_REVOCATION;
+#elif defined(CURLSSLOPT_NO_REVOKE)
+    ssl_opts |= CURLSSLOPT_NO_REVOKE;
+#endif
+#ifdef CURLSSLOPT_NATIVE_CA
+    ssl_opts |= CURLSSLOPT_NATIVE_CA;
+#endif
+    if (ssl_opts != 0L) {
+        curl_easy_setopt(curl.get(), CURLOPT_SSL_OPTIONS, ssl_opts);
+    }
+#endif
 
     const std::string& ua = req.user_agent_override.has_value()
                                 ? *req.user_agent_override

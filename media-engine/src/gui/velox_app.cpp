@@ -1169,7 +1169,7 @@ void VeloxApp::render() {
             }
         }
         if (!to_launch.empty()) {
-            Win32Platform::open_file(to_launch);
+            Win32Platform::launch_verified_installer(to_launch);
         }
     }
 

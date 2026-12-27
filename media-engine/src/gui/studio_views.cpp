@@ -609,6 +609,11 @@ void VeloxApp::start_async_discover(int mood_idx) {
                     ? (lang == "tr" ? "türkçe şarkılar official audio" : "official audio song music 2025")
                     : query;
                 auto res = core::search_youtube(h, q, lang);
+                if (!res) {
+                    // Automatic 1-time transient retry (TLS renegotiation / brief network blip)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+                    res = core::search_youtube(h, q, lang);
+                }
                 if (res) {
                     for (auto& item : *res) {
                         if (core::is_likely_music_track(item.title, item.artist, item.duration_seconds)) {
@@ -913,9 +918,20 @@ void VeloxApp::render_discover_view(float width, float height) {
         ImGui::TextUnformatted(tr ? "Sana özel müzik akışı hazırlanıyor..." : "Loading personalized music feed...");
         ImGui::PopStyleColor();
     } else if (!err.empty() && tracks.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, pal_.danger_fg);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::TextWrapped("%s", tr
+            ? "Akış geçici olarak yüklenemedi. İnternet bağlantını veya VPN/antivirüs ayarını kontrol edip tekrar deneyebilirsin."
+            : "Could not load the feed right now. Check your connection and try again.");
+        ImGui::PopStyleColor();
+        ImGui::PushFont(fonts_.mono);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
         ImGui::TextWrapped("%s", err.c_str());
         ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        if (draw_primary_button(tr ? "Tekrar Dene" : "Retry", ImVec2(124.0f, 34.0f))) {
+            start_async_discover(discover_mood_idx_);
+        }
     } else if (!tracks.empty()) {
         // Seamless Editorial Hero Spotlight (borderless, calm hierarchy)
         const auto& hero = tracks[0];

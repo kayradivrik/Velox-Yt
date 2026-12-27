@@ -748,7 +748,7 @@ fun SettingsScreen(
                                 .height(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(pal.accentBg)
-                                .clickable { viewModel.downloadAndInstallUpdate(up.apkDownloadUrl, up.latestVersion) },
+                                .clickable { viewModel.downloadAndInstallUpdate(up.apkDownloadUrl, up.latestVersion, up.apkSha256Url) },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
