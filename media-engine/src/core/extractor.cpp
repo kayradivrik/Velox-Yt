@@ -1154,24 +1154,24 @@ std::filesystem::path YouTubeExtractor::default_profiles_cache_path() {
 std::vector<YouTubeClientProfile> YouTubeExtractor::builtin_client_profiles() {
     return {
         YouTubeClientProfile{
+            "IOS_PRODUCER", "0.147.945", "92",
+            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0
+        },
+        YouTubeClientProfile{
             "VISIONOS", "1.02", "101",
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
             "Apple", "RealityDevice17,1", "visionOS", "26.5.23O471", 0
         },
         YouTubeClientProfile{
-            "IOS_PRODUCER", "0.147.945", "92",
-            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "IOS", "20.10.4", "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0
         },
         YouTubeClientProfile{
             "TVHTML5", "7.20250923.13.00", "7",
             "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
             "", "", "", "", 0
-        },
-        YouTubeClientProfile{
-            "IOS", "21.26.4", "5",
-            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0
         },
         YouTubeClientProfile{
             "ANDROID", "21.26.364", "3",

@@ -43,19 +43,48 @@ object StreamHeaderRegistry {
             return size > MAX_ENTRIES
         }
     }
+    private val sigLru = object : LinkedHashMap<String, String>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+    @Volatile
+    private var lastYouTubeUa: String? = null
+
+    private val EI_REGEX = Regex("""[?&]ei=([^&]+)""")
+    private val ITAG_REGEX = Regex("""[?&]itag=(\d+)""")
+
+    private fun streamSignature(url: String): String? {
+        if (!url.contains("googlevideo.com", ignoreCase = true)) return null
+        val ei = EI_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
+        val itag = ITAG_REGEX.find(url)?.groupValues?.getOrNull(1).orEmpty()
+        return "$ei:$itag"
+    }
 
     fun register(url: String, userAgent: String) {
         if (url.isBlank() || userAgent.isBlank()) return
         synchronized(lock) {
             lru[url] = userAgent
+            streamSignature(url)?.let { sigLru[it] = userAgent }
+            if (url.contains("googlevideo.com", ignoreCase = true)) {
+                lastYouTubeUa = userAgent
+            }
         }
     }
 
-    fun lookup(url: String): String? = synchronized(lock) { lru[url] }
+    fun lookup(url: String): String? = synchronized(lock) {
+        lru[url]
+            ?: streamSignature(url)?.let { sigLru[it] }
+            ?: if (url.contains("googlevideo.com", ignoreCase = true)) lastYouTubeUa else null
+    }
 
     fun size(): Int = synchronized(lock) { lru.size }
 
-    fun clear() = synchronized(lock) { lru.clear() }
+    fun clear() = synchronized(lock) {
+        lru.clear()
+        sigLru.clear()
+        lastYouTubeUa = null
+    }
 }
 
 /**
@@ -76,20 +105,22 @@ class VeloxPlaybackService : MediaLibraryService() {
 
         val baseBuilder = (application as? VeloxApp)?.youtubeEngine?.httpClient?.newBuilder()
             ?: OkHttpClient.Builder()
+        val uaInterceptor = okhttp3.Interceptor { chain ->
+            val orig = chain.request()
+            val customUa = StreamHeaderRegistry.lookup(orig.url.toString())
+            val next = if (!customUa.isNullOrBlank()) {
+                orig.newBuilder().header("User-Agent", customUa).build()
+            } else {
+                orig
+            }
+            chain.proceed(next)
+        }
         val streamHttpClient = baseBuilder
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
-            .addInterceptor { chain ->
-                val orig = chain.request()
-                val customUa = StreamHeaderRegistry.lookup(orig.url.toString())
-                val next = if (!customUa.isNullOrBlank()) {
-                    orig.newBuilder().header("User-Agent", customUa).build()
-                } else {
-                    orig
-                }
-                chain.proceed(next)
-            }
+            .addInterceptor(uaInterceptor)
+            .addNetworkInterceptor(uaInterceptor)
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(streamHttpClient)

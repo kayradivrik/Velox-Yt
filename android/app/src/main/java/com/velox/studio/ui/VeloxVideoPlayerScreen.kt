@@ -350,6 +350,7 @@ fun VeloxVideoPlayerScreen(
                     autoRefreshedVideoId = request.videoId
                     resumeOverrideMs = maxOf(positionMs, exoPlayer.currentPosition).coerceAtLeast(0L)
                     VeloxLog.warn("VideoPlayer", "Auto-refreshing expired video stream for ${request.videoId} @ ${resumeOverrideMs}ms", "VID_AUTO_REFRESH")
+                    viewModel.youtubeEngine.deprioritizePreferredClient()
                     viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
                     extractedMedia = null
                     errorMsg = ""
@@ -649,7 +650,8 @@ fun VeloxVideoPlayerScreen(
                                 .background(pal.accentBg)
                                 .clickable {
                                     resumeOverrideMs = maxOf(positionMs, exoPlayer.currentPosition).coerceAtLeast(0L)
-                                    viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
+                                    viewModel.youtubeEngine.deprioritizePreferredClient()
+                    viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
                                     extractedMedia = null
                                     errorMsg = ""
                                     retryNonce++

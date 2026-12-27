@@ -279,5 +279,13 @@ class PipelineResilienceTest {
         }
         assertEquals("ActiveUA", StreamHeaderRegistry.lookup("https://active.stream/0"))
         assertTrue(StreamHeaderRegistry.size() <= 64)
+
+        // Redirected googlevideo.com CDN hop with same ei & itag keeps exact User-Agent
+        StreamHeaderRegistry.clear()
+        val origUrl = "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=999&ei=TEST_EI_123&itag=140&mime=audio%2Fmp4"
+        val redirectedUrl = "https://rr4---sn-xyz.googlevideo.com/videoplayback?expire=999&ei=TEST_EI_123&itag=140&mime=audio/mp4"
+        StreamHeaderRegistry.register(origUrl, "IOSProducerUA/1.0")
+        assertEquals("IOSProducerUA/1.0", StreamHeaderRegistry.lookup(redirectedUrl))
+        assertEquals("IOS_PRODUCER", YouTubeEngine.builtinProfiles().first().clientName)
     }
 }

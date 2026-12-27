@@ -1,18 +1,8 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-12",
+  "updated": "2026-12-27",
   "web_browse_version": "2.20250925.01.00",
   "clients": [
-    {
-      "clientName": "VISIONOS",
-      "clientVersion": "1.02",
-      "clientId": "101",
-      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-      "deviceMake": "Apple",
-      "deviceModel": "RealityDevice17,1",
-      "osName": "visionOS",
-      "osVersion": "26.5.23O471"
-    },
     {
       "clientName": "IOS_PRODUCER",
       "clientVersion": "0.147.945",
@@ -24,20 +14,30 @@
       "osVersion": "18.3.2.22D82"
     },
     {
-      "clientName": "TVHTML5",
-      "clientVersion": "7.20250923.13.00",
-      "clientId": "7",
-      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+      "clientName": "VISIONOS",
+      "clientVersion": "1.02",
+      "clientId": "101",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "deviceMake": "Apple",
+      "deviceModel": "RealityDevice17,1",
+      "osName": "visionOS",
+      "osVersion": "26.5.23O471"
     },
     {
       "clientName": "IOS",
-      "clientVersion": "21.26.4",
+      "clientVersion": "20.10.4",
       "clientId": "5",
-      "userAgent": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      "userAgent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
       "deviceMake": "Apple",
       "deviceModel": "iPhone16,2",
       "osName": "iPhone",
       "osVersion": "18.3.2.22D82"
+    },
+    {
+      "clientName": "TVHTML5",
+      "clientVersion": "7.20250923.13.00",
+      "clientId": "7",
+      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
     },
     {
       "clientName": "ANDROID",

@@ -277,17 +277,18 @@ class PlayerController(
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
             ) {
-                // Self-healing: YouTube stream URL expired (HTTP 403/410) or transient CDN drop.
-                // Invalidate cache, re-extract fresh URL, and seamlessly resume at exact timestamp!
+                // Self-healing: YouTube stream URL expired / 403 gated or transient CDN drop.
+                // Deprioritize failing client, force-refresh a CDN-verified URL, and resume seamlessly!
                 streamRefreshRetryTrackId = cur.videoId
                 val resumeAt = _state.value.positionMs.coerceAtLeast(0L)
                 VeloxLog.warn(
                     "Player",
-                    "Stream error ($codeName) for '${cur.title}'; auto-refreshing URL at ${resumeAt}ms",
+                    "Stream error ($codeName) for '${cur.title}'; rotating client & auto-refreshing URL at ${resumeAt}ms",
                     "STREAM_AUTO_REFRESH"
                 )
+                ytEngine.deprioritizePreferredClient()
                 ytEngine.invalidateCachedMedia(cur.videoId)
-                loadAndPlayIndex(_state.value.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
+                loadAndPlayIndex(_state.value.currentIndex, skipDepth = 0, initialSeekMs = resumeAt, forceFreshExtract = true)
                 return
             }
 
@@ -297,12 +298,16 @@ class PlayerController(
                 playbackError = msg
             )
 
+            // Guard against infinite skip loops on HTTP/network outages:
+            // Local missing files can skip through the queue, while online HTTP errors cap at 2 skips max!
             val q = _state.value.queue
             consecutiveFailures++
-            if (q.size > 1 && consecutiveFailures < q.size) {
+            val isLocalTrack = cur != null && cur.localMediaPath.isNotBlank()
+            val maxSkips = if (isLocalTrack) q.size else minOf(2, q.size)
+            if (q.size > 1 && consecutiveFailures < maxSkips) {
                 val nextIdx = findNextPlayableIndex(q, _state.value.currentIndex) { !it.isMissing }
                 if (nextIdx >= 0 && nextIdx != _state.value.currentIndex) {
-                    VeloxLog.warn("Player", "Auto-skipping broken track -> index $nextIdx", "AUTO_SKIP")
+                    VeloxLog.warn("Player", "Auto-skipping broken track -> index $nextIdx (attempt $consecutiveFailures/$maxSkips)", "AUTO_SKIP")
                     loadAndPlayIndex(nextIdx, skipDepth = consecutiveFailures)
                 }
             }
@@ -534,7 +539,12 @@ class PlayerController(
         persistSessionAsync(immediate = true)
     }
 
-    private fun loadAndPlayIndex(index: Int, skipDepth: Int = 0, initialSeekMs: Long = 0L) {
+    private fun loadAndPlayIndex(
+        index: Int,
+        skipDepth: Int = 0,
+        initialSeekMs: Long = 0L,
+        forceFreshExtract: Boolean = false
+    ) {
         val q = _state.value.queue
         if (index !in q.indices) return
         val requested = q[index]
@@ -595,7 +605,7 @@ class PlayerController(
                 if (localFile != null && localFile.exists() && localFile.length() > 0L) {
                     Result.success(Uri.fromFile(localFile) to null)
                 } else {
-                    ytEngine.extract(activeTrack.videoId).mapCatching { extracted ->
+                    ytEngine.extract(activeTrack.videoId, forceFresh = forceFreshExtract).mapCatching { extracted ->
                         val bestAudio = extracted.bestAudio
                             ?: error("No playable audio stream for ${activeTrack.videoId}")
                         Uri.parse(bestAudio.url) to bestAudio.userAgent

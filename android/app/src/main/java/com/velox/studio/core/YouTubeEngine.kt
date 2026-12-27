@@ -168,16 +168,6 @@ class YouTubeEngine(
 
         fun builtinProfiles(): List<YouTubeClientProfile> = listOf(
             YouTubeClientProfile(
-                clientName = "VISIONOS",
-                clientVersion = "1.02",
-                clientId = "101",
-                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-                deviceMake = "Apple",
-                deviceModel = "RealityDevice17,1",
-                osName = "visionOS",
-                osVersion = "26.5.23O471"
-            ),
-            YouTubeClientProfile(
                 clientName = "IOS_PRODUCER",
                 clientVersion = "0.147.945",
                 clientId = "92",
@@ -188,20 +178,30 @@ class YouTubeEngine(
                 osVersion = "18.3.2.22D82"
             ),
             YouTubeClientProfile(
-                clientName = "TVHTML5",
-                clientVersion = "7.20250923.13.00",
-                clientId = "7",
-                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                clientName = "VISIONOS",
+                clientVersion = "1.02",
+                clientId = "101",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice17,1",
+                osName = "visionOS",
+                osVersion = "26.5.23O471"
             ),
             YouTubeClientProfile(
                 clientName = "IOS",
-                clientVersion = "21.26.4",
+                clientVersion = "20.10.4",
                 clientId = "5",
-                userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 deviceMake = "Apple",
                 deviceModel = "iPhone16,2",
                 osName = "iPhone",
                 osVersion = "18.3.2.22D82"
+            ),
+            YouTubeClientProfile(
+                clientName = "TVHTML5",
+                clientVersion = "7.20250923.13.00",
+                clientId = "7",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
             ),
             YouTubeClientProfile(
                 clientName = "ANDROID",
@@ -1415,6 +1415,73 @@ class YouTubeEngine(
         return cachedVisitorData
     }
 
+    fun deprioritizePreferredClient() {
+        val bad = preferredClientName
+        if (bad.isNotBlank()) {
+            VeloxLog.warn("YouTubeEngine", "Deprioritizing failing client '$bad' after CDN error", "CLIENT_DEPRIO")
+            preferredClientName = ""
+        }
+    }
+
+    /**
+     * Ultra-fast 1-byte CDN probe past YouTube's ~1 MiB PO-Token gate.
+     * Prevents ExoPlayer from EVER receiving a HTTP 403 / 410 stream URL: if a client like
+     * VISIONOS or IOS returns 403 past byte 1.5 MB, extract() silently skips to IOS_PRODUCER!
+     */
+    private fun probeStreamPlayable(fmt: StreamFormat): Boolean {
+        val url = fmt.url
+        if (url.isBlank()) return false
+        val probeOffset = if (fmt.contentLength > 1_600_000L) 1_500_000L else 0L
+        return try {
+            val probeClient = httpClient.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", fmt.userAgent.ifBlank { WEB_USER_AGENT })
+                .header("Range", "bytes=$probeOffset-$probeOffset")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                val ok = resp.code in 200..299
+                if (!ok) {
+                    VeloxLog.warn("YouTubeEngine", "CDN probe rejected itag=${fmt.itag} with HTTP ${resp.code}", "CDN_PROBE_FAIL")
+                }
+                ok
+            }
+        } catch (t: Throwable) {
+            // Transient network blip during probe — don't falsely reject if unreachable
+            VeloxLog.warn("YouTubeEngine", "CDN probe skipped (network): ${t.message}", "CDN_PROBE_NET")
+            true
+        }
+    }
+
+    /**
+     * Verifies and selects a genuinely playable (non-403) bestAudio format from extracted media.
+     * Returns null if every audio stream returned by this profile is PO-token / 403 gated.
+     */
+    private fun verifyPlayableMedia(media: ExtractedMedia): ExtractedMedia? {
+        val audioCandidates = buildList {
+            media.bestAudio?.let { add(it) }
+            media.formats
+                .filter { it.hasAudio && !it.hasVideo && it.url != media.bestAudio?.url }
+                .sortedByDescending { it.bitrate }
+                .forEach { add(it) }
+            media.formats
+                .filter { it.hasAudio && it.hasVideo && it.url != media.bestAudio?.url }
+                .sortedByDescending { it.bitrate }
+                .forEach { add(it) }
+        }
+        if (audioCandidates.isEmpty()) return media
+        for (cand in audioCandidates.take(3)) {
+            if (probeStreamPlayable(cand)) {
+                return if (cand == media.bestAudio) media else media.copy(bestAudio = cand)
+            }
+        }
+        return null
+    }
+
     suspend fun extract(urlOrId: String, forceFresh: Boolean = false): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(urlOrId)
             ?: return@withContext Result.failure(IllegalArgumentException("Invalid YouTube link or video ID"))
@@ -1426,17 +1493,24 @@ class YouTubeEngine(
             }
         }
 
-        val visitor = fetchVisitorData()
+        val visitor = fetchVisitorData(forceFresh = forceFresh)
         val initialProfiles = getActiveProfiles(false)
         var lastError = "Extraction failed"
 
         for (profile in initialProfiles) {
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
-                preferredClientName = profile.clientName
-                res.getOrNull()?.let { putCachedMedia(videoId, it) }
-                VeloxLog.info("YouTubeEngine", "Extracted $videoId via ${profile.clientName}", "EXTRACT_OK")
-                return@withContext res
+                val rawMedia = res.getOrThrow()
+                val verified = verifyPlayableMedia(rawMedia)
+                if (verified != null) {
+                    preferredClientName = profile.clientName
+                    putCachedMedia(videoId, verified)
+                    VeloxLog.info("YouTubeEngine", "Extracted & CDN-verified $videoId via ${profile.clientName}", "EXTRACT_OK")
+                    return@withContext Result.success(verified)
+                }
+                lastError = "Client ${profile.clientName} returned HTTP 403 gated stream"
+                VeloxLog.warn("YouTubeEngine", "$lastError for $videoId; trying next client", "CDN_403_SKIP")
+                continue
             }
             val msg = res.exceptionOrNull()?.message.orEmpty()
             VeloxLog.warn("YouTubeEngine", "Client ${profile.clientName} failed for $videoId: $msg", "CLIENT_FAIL")
@@ -1453,10 +1527,16 @@ class YouTubeEngine(
             }
             val res = tryProfile(videoId, profile, visitor)
             if (res.isSuccess) {
-                preferredClientName = profile.clientName
-                res.getOrNull()?.let { putCachedMedia(videoId, it) }
-                VeloxLog.info("YouTubeEngine", "Self-healed $videoId via ${profile.clientName}", "HEAL_OK")
-                return@withContext res
+                val rawMedia = res.getOrThrow()
+                val verified = verifyPlayableMedia(rawMedia)
+                if (verified != null) {
+                    preferredClientName = profile.clientName
+                    putCachedMedia(videoId, verified)
+                    VeloxLog.info("YouTubeEngine", "Self-healed & verified $videoId via ${profile.clientName}", "HEAL_OK")
+                    return@withContext Result.success(verified)
+                }
+                lastError = "Refreshed client ${profile.clientName} returned HTTP 403 gated stream"
+                continue
             }
             lastError = res.exceptionOrNull()?.message ?: lastError
             VeloxLog.warn("YouTubeEngine", "Refreshed client ${profile.clientName} failed for $videoId: $lastError", "HEAL_FAIL")
