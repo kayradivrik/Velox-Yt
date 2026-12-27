@@ -73,6 +73,7 @@ struct DownloadJobSnapshot {
     std::string codec_summary;
     std::string container;
     bool is_audio_only{false};
+    std::string thumbnail_url;
 
     JobState state{JobState::Queued};
     float progress{0.0f};
@@ -111,8 +112,9 @@ public:
     [[nodiscard]] std::filesystem::path cookie_file() const;
     [[nodiscard]] bool has_active_work() const;
 
-    // Persistent queue save/restore (%APPDATA%\VELOX\queue.json)
+    // Persistent queue save/restore (%APPDATA%\VELOX\queue.json) & disk thumbnail cache
     [[nodiscard]] static std::filesystem::path default_queue_path();
+    [[nodiscard]] static std::filesystem::path default_thumb_cache_dir();
     void load_queue(const std::filesystem::path& path = {});
     void save_queue(const std::filesystem::path& path = {}) const;
 
@@ -193,6 +195,7 @@ private:
     std::array<float, 120> speed_history_{};
     double peak_mbps_{0.0};
     std::jthread telemetry_thread_;
+    std::jthread thumb_hydrator_thread_;
 
     mutable std::mutex slot_mutex_;
     std::condition_variable slot_cv_;
@@ -206,6 +209,11 @@ private:
 
     void run_job(std::shared_ptr<JobInternal> job);
     std::vector<std::uint8_t> fetch_thumbnail(std::string_view url, std::stop_token stop) const;
+    [[nodiscard]] static std::string thumbnail_cache_key(std::string_view source_url, std::string_view video_id);
+    [[nodiscard]] static std::string derive_thumbnail_url(std::string_view source_url, std::string_view existing_url);
+    void save_cached_thumbnail(std::string_view key, const std::vector<std::uint8_t>& bytes) const;
+    [[nodiscard]] std::vector<std::uint8_t> load_cached_thumbnail(std::string_view key) const;
+    void hydrate_missing_thumbnails_async();
     void push_notification(std::string title, std::string body, bool is_error = false);
 };
 

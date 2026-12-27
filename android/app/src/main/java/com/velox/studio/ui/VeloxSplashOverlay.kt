@@ -127,21 +127,18 @@ fun VeloxSplashOverlay(
                 drawPath(leftPath, color = bladeColor, style = stroke)
                 drawPath(rightPath, color = bladeColor, style = stroke)
 
-                // Inner Leica Crimson Precision Diamond Apex
+                // Signature Crimson Velocity Play-Chevron sweeping in from left
                 val a = apexScale.value
                 if (a > 0.01f) {
-                    val cx = w * 0.50f
-                    val cy = h * 0.44f
-                    val rx = w * 0.115f * a
-                    val ry = h * 0.155f * a
-                    val diamond = Path().apply {
-                        moveTo(cx, cy - ry)
-                        lineTo(cx + rx, cy)
-                        lineTo(cx, cy + ry)
-                        lineTo(cx - rx, cy)
+                    val shift = (1f - a) * (-w * 0.14f)
+                    val chevron = Path().apply {
+                        moveTo(w * 0.50f + shift, h * 0.34f)
+                        lineTo(w * 0.82f + shift, h * 0.52f)
+                        lineTo(w * 0.50f + shift, h * 0.70f)
+                        lineTo(w * 0.64f + shift, h * 0.52f)
                         close()
                     }
-                    drawPath(diamond, color = crimsonAccent)
+                    drawPath(chevron, color = Color(0xFFE11D48).copy(alpha = a))
                 }
             }
 

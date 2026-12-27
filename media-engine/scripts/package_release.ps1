@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     VELOX Media Engine — Production Release Packager (Portable ZIP + SHA256 + Inno Setup + Optional Signing)
 .EXAMPLE
@@ -33,6 +33,25 @@ New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "assets") | Out-N
 Copy-Item (Join-Path $BuildDir "velox.exe") $StageDir
 Copy-Item (Join-Path $BuildDir "velox_gui.exe") $StageDir
 Get-ChildItem (Join-Path $BuildDir "*.dll") -ErrorAction SilentlyContinue | Copy-Item -Destination $StageDir
+# Bundle libwinpthread-1.dll (MIT) if MinGW toolchain dynamically referenced it, so clean Windows PCs work out-of-the-box
+if (-not (Test-Path (Join-Path $StageDir "libwinpthread-1.dll"))) {
+    foreach ($candidate in @(
+        "C:\msys64\ucrt64\bin\libwinpthread-1.dll",
+        "C:\msys64\mingw64\bin\libwinpthread-1.dll"
+    )) {
+        if (Test-Path $candidate) {
+            Copy-Item $candidate $StageDir
+            break
+        }
+    }
+    if (-not (Test-Path (Join-Path $StageDir "libwinpthread-1.dll"))) {
+        $gxx = Get-Command g++.exe -ErrorAction SilentlyContinue
+        if ($gxx -and $gxx.Source) {
+            $p = Join-Path (Split-Path -Parent $gxx.Source) "libwinpthread-1.dll"
+            if (Test-Path $p) { Copy-Item $p $StageDir }
+        }
+    }
+}
 Copy-Item (Join-Path $Root "assets\velox.ico") (Join-Path $StageDir "assets")
 foreach ($doc in @(
     (Join-Path $RepoRoot "README.md"),

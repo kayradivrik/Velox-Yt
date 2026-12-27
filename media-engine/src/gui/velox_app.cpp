@@ -721,28 +721,44 @@ void VeloxApp::rebuild_inspector_options() {
 // ============================================================================
 
 void VeloxApp::draw_velox_mark(ImDrawList* dl, ImVec2 pos, float size) const {
-    const ImU32 fg = to_u32(pal_.accent_bg);
-    const ImU32 bg = to_u32(pal_.accent_fg);
+    // Flagship VELOX Obsidian Squircle + Bold White V + Crimson Play-Chevron
+    const ImU32 badge_bg = IM_COL32(11, 11, 15, 255);
+    const ImU32 rim_col = IM_COL32(255, 255, 255, 34);
+    const ImU32 white_blade = IM_COL32(248, 250, 252, 255);
+    const ImU32 crimson_wing = IM_COL32(225, 29, 72, 255);
 
-    // Rounded architectural badge + razor-sharp geometric V-prism
-    dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), fg, size * 0.24f);
+    const float r = size * 0.24f;
+    dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), badge_bg, r);
+    dl->AddRect(pos, ImVec2(pos.x + size, pos.y + size), rim_col, r, 0, 1.0f);
 
-    const float pad = size * 0.23f;
-    const float x0 = pos.x + pad;
-    const float x1 = pos.x + size - pad;
-    const float xm = pos.x + size * 0.5f;
-    const float y0 = pos.y + pad * 1.05f;
-    const float y1 = pos.y + size - pad * 0.92f;
-    const float stroke = std::max(2.0f, size * 0.13f);
+    auto pt = [&](float nx, float ny) {
+        return ImVec2(pos.x + size * nx, pos.y + size * ny);
+    };
 
-    dl->AddLine(ImVec2(x0, y0), ImVec2(xm, y1), bg, stroke);
-    dl->AddLine(ImVec2(x1, y0), ImVec2(xm, y1), bg, stroke);
-    // Inner prism apex tick
-    dl->AddTriangleFilled(
-        ImVec2(xm - size * 0.10f, y0 + size * 0.04f),
-        ImVec2(xm + size * 0.10f, y0 + size * 0.04f),
-        ImVec2(xm, y0 + size * 0.22f),
-        bg);
+    // Bold left blade of the V
+    const ImVec2 left_quad[4] = {
+        pt(0.22f, 0.25f),
+        pt(0.35f, 0.25f),
+        pt(0.55f, 0.72f),
+        pt(0.49f, 0.79f)
+    };
+    dl->AddConvexPolyFilled(left_quad, 4, white_blade);
+
+    // Upper-right blade of the V (cleanly sliced for the crimson wing)
+    const ImVec2 right_top[4] = {
+        pt(0.65f, 0.25f),
+        pt(0.78f, 0.25f),
+        pt(0.68f, 0.46f),
+        pt(0.57f, 0.40f)
+    };
+    dl->AddConvexPolyFilled(right_top, 4, white_blade);
+
+    // Lower-right apex tip of the V
+    dl->AddTriangleFilled(pt(0.49f, 0.79f), pt(0.54f, 0.62f), pt(0.61f, 0.59f), white_blade);
+
+    // Signature Crimson Play-Chevron Wing cutting through right stroke
+    dl->AddTriangleFilled(pt(0.50f, 0.37f), pt(0.77f, 0.51f), pt(0.62f, 0.51f), crimson_wing);
+    dl->AddTriangleFilled(pt(0.62f, 0.51f), pt(0.77f, 0.51f), pt(0.50f, 0.65f), crimson_wing);
 }
 
 void VeloxApp::draw_rail_icon(ImDrawList* dl, ImVec2 c, int kind, ImU32 col) const {
@@ -2043,6 +2059,7 @@ void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width)
     if (auto it = job_textures_.find(job.id); it != job_textures_.end() && it->second.srv) {
         dl->AddImageRounded(reinterpret_cast<ImTextureID>(it->second.srv),
                             t0, t1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 7.0f);
+        dl->AddRect(t0, t1, to_u32(pal_.border), 7.0f, 0, 1.0f);
     } else {
         dl->AddRectFilled(t0, t1, to_u32(pal_.bg_input), 7.0f);
         dl->AddRect(t0, t1, to_u32(pal_.border), 7.0f);

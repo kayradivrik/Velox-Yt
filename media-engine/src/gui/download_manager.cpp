@@ -44,6 +44,7 @@ DownloadManager::DownloadManager(core::HttpConfig http_cfg)
 
 DownloadManager::~DownloadManager() {
     telemetry_thread_.request_stop();
+    thumb_hydrator_thread_.request_stop();
     {
         std::scoped_lock slock(slot_mutex_);
         shutting_down_ = true;
@@ -159,6 +160,150 @@ std::filesystem::path DownloadManager::default_queue_path() {
     return std::filesystem::current_path() / "velox_queue.json";
 }
 
+std::filesystem::path DownloadManager::default_thumb_cache_dir() {
+#ifdef _WIN32
+    if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata) {
+        return std::filesystem::path(appdata) / "VELOX" / "thumbs";
+    }
+#else
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".config" / "velox" / "thumbs";
+    }
+#endif
+    return std::filesystem::current_path() / "velox_thumbs";
+}
+
+std::string DownloadManager::thumbnail_cache_key(std::string_view source_url,
+                                                 std::string_view video_id) {
+    auto is_safe_id = [](std::string_view s) {
+        if (s.empty() || s.size() > 32) return false;
+        for (char c : s) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (is_safe_id(video_id)) {
+        return std::format("id_{}", video_id);
+    }
+    if (auto yt = core::YouTubeExtractor::extract_video_id(source_url); yt && is_safe_id(*yt)) {
+        return std::format("yt_{}", *yt);
+    }
+    // 64-bit FNV-1a hash for non-YouTube URLs
+    std::uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : source_url) {
+        h ^= static_cast<std::uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    return std::format("url_{:016x}", h);
+}
+
+std::string DownloadManager::derive_thumbnail_url(std::string_view source_url,
+                                                  std::string_view existing_url) {
+    if (!existing_url.empty()) {
+        return std::string(existing_url);
+    }
+    if (auto yt = core::YouTubeExtractor::extract_video_id(source_url); yt && !yt->empty()) {
+        return std::format("https://i.ytimg.com/vi/{}/hqdefault.jpg", *yt);
+    }
+    return {};
+}
+
+void DownloadManager::save_cached_thumbnail(std::string_view key,
+                                            const std::vector<std::uint8_t>& bytes) const {
+    if (key.empty() || bytes.size() < 64 || bytes.size() > 8 * 1024 * 1024) return;
+    std::error_code ec;
+    const auto dir = default_thumb_cache_dir();
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return;
+
+    const auto target = dir / std::format("{}.img", key);
+    auto tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        out.flush();
+    }
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+        std::filesystem::remove(target, ec);
+        ec.clear();
+        std::filesystem::rename(tmp, target, ec);
+    }
+}
+
+std::vector<std::uint8_t> DownloadManager::load_cached_thumbnail(std::string_view key) const {
+    if (key.empty()) return {};
+    std::error_code ec;
+    const auto target = default_thumb_cache_dir() / std::format("{}.img", key);
+    if (!std::filesystem::exists(target, ec)) return {};
+    const auto sz = std::filesystem::file_size(target, ec);
+    if (ec || sz < 64 || sz > 8 * 1024 * 1024) return {};
+
+    std::ifstream in(target, std::ios::binary);
+    if (!in) return {};
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(sz));
+    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz));
+    if (!in) return {};
+    return bytes;
+}
+
+void DownloadManager::hydrate_missing_thumbnails_async() {
+    thumb_hydrator_thread_.request_stop();
+    if (thumb_hydrator_thread_.joinable()) {
+        thumb_hydrator_thread_.join();
+    }
+
+    thumb_hydrator_thread_ = std::jthread([this](std::stop_token stop) {
+        struct PendingThumb {
+            std::shared_ptr<JobInternal> job;
+            std::string url;
+            std::string key;
+        };
+        std::vector<PendingThumb> todo;
+        {
+            std::scoped_lock lock(mutex_);
+            for (const auto& j : jobs_) {
+                if (j->snap.has_thumbnail || !j->thumbnail_bytes.empty()) continue;
+                const std::string turl = derive_thumbnail_url(j->snap.source_url, j->snap.thumbnail_url);
+                if (turl.empty()) continue;
+                todo.push_back(PendingThumb{
+                    j,
+                    turl,
+                    thumbnail_cache_key(j->snap.source_url, j->video_id)
+                });
+            }
+        }
+
+        for (const auto& item : todo) {
+            if (stop.stop_requested()) return;
+            auto bytes = load_cached_thumbnail(item.key);
+            if (bytes.empty()) {
+                bytes = fetch_thumbnail(item.url, stop);
+                if (bytes.empty() && item.url.find("/hqdefault.jpg") != std::string::npos) {
+                    std::string fallback = item.url;
+                    fallback.replace(fallback.find("/hqdefault.jpg"), 14, "/mqdefault.jpg");
+                    bytes = fetch_thumbnail(fallback, stop);
+                }
+                if (!bytes.empty()) {
+                    save_cached_thumbnail(item.key, bytes);
+                }
+            }
+            if (!bytes.empty() && !stop.stop_requested()) {
+                std::scoped_lock lock(mutex_);
+                item.job->snap.thumbnail_url = item.url;
+                item.job->thumbnail_bytes = std::move(bytes);
+                item.job->thumbnail_taken = false;
+                item.job->snap.has_thumbnail = true;
+            }
+        }
+    });
+}
+
 void DownloadManager::save_queue(const std::filesystem::path& path) const {
     const auto target = path.empty() ? (queue_path_.empty() ? default_queue_path() : queue_path_) : path;
     std::error_code ec;
@@ -186,6 +331,7 @@ void DownloadManager::save_queue(const std::filesystem::path& path) const {
                 {"codec_summary", j->snap.codec_summary},
                 {"container", j->snap.container},
                 {"is_audio_only", j->snap.is_audio_only},
+                {"thumbnail_url", j->snap.thumbnail_url},
                 {"state", static_cast<int>(st)},
                 {"progress", j->snap.progress},
                 {"downloaded_bytes", j->snap.downloaded_bytes},
@@ -254,6 +400,18 @@ void DownloadManager::load_queue(const std::filesystem::path& path) {
         job->snap.codec_summary = item.value("codec_summary", "");
         job->snap.container = item.value("container", "mp4");
         job->snap.is_audio_only = item.value("is_audio_only", false);
+        job->snap.thumbnail_url = derive_thumbnail_url(
+            job->snap.source_url, item.value("thumbnail_url", ""));
+        if (auto yt = core::YouTubeExtractor::extract_video_id(job->snap.source_url)) {
+            job->video_id = *yt;
+        }
+        // Instant 0ms offline load from persistent disk thumbnail cache
+        if (auto cached = load_cached_thumbnail(
+                thumbnail_cache_key(job->snap.source_url, job->video_id));
+            !cached.empty()) {
+            job->thumbnail_bytes = std::move(cached);
+            job->snap.has_thumbnail = true;
+        }
 
         const int raw_st = item.value("state", static_cast<int>(JobState::Paused));
         auto st = static_cast<JobState>(std::clamp(raw_st, 0, static_cast<int>(JobState::Cancelled)));
@@ -283,6 +441,8 @@ void DownloadManager::load_queue(const std::filesystem::path& path) {
             jobs_.push_back(std::move(job));
         }
     }
+    // Fetch any uncached thumbnails in the background (so existing downloaded items show real cover art!)
+    hydrate_missing_thumbnails_async();
 }
 
 std::vector<std::uint8_t> DownloadManager::fetch_thumbnail(std::string_view url,
@@ -446,6 +606,10 @@ std::uint64_t DownloadManager::enqueue(const core::MediaInfo& info,
     }
 
     job->snap.total_bytes = option.estimated_bytes;
+    job->snap.thumbnail_url = derive_thumbnail_url(info.source_url, info.thumbnail_url);
+    if (!thumbnail_bytes.empty()) {
+        save_cached_thumbnail(thumbnail_cache_key(info.source_url, info.id), thumbnail_bytes);
+    }
     job->snap.has_thumbnail = !thumbnail_bytes.empty();
     job->thumbnail_bytes = thumbnail_bytes;
     job->streams = option.streams;
@@ -602,8 +766,13 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
                     ? core::audio_format_extension(job->opts.audio_format)
                     : (sel->audio ? sel->audio->audio_codec : "Audio");
             }
+            job->snap.thumbnail_url = derive_thumbnail_url(
+                job->snap.source_url, extracted->thumbnail_url);
             if (!thumb.empty()) {
+                save_cached_thumbnail(
+                    thumbnail_cache_key(job->snap.source_url, extracted->id), thumb);
                 job->thumbnail_bytes = thumb;
+                job->thumbnail_taken = false;
                 job->snap.has_thumbnail = true;
             }
             job->metadata.title = extracted->title;

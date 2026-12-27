@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(media_engine VERSION 5.3.0 LANGUAGES C CXX)
+project(media_engine VERSION 5.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,7 +51,13 @@ endif()
 # ------------------------------------------------------------------------------
 # 3. nghttp2 (Native HTTP/2 Multiplexing) + libcurl (HTTP/2 & TLS client)
 # ------------------------------------------------------------------------------
-find_package(CURL QUIET)
+# On Windows, ALWAYS build our self-contained static Schannel + nghttp2 libcurl
+# (never link MSYS2's dynamic OpenSSL libcurl-4.dll which requires /ucrt64 ca-bundle.crt!).
+if(NOT WIN32)
+    find_package(CURL QUIET)
+else()
+    set(CURL_FOUND FALSE)
+endif()
 if(NOT CURL_FOUND)
     message(STATUS "Fetching nghttp2 for native HTTP/2 multiplexing...")
     FetchContent_Declare(
@@ -224,7 +230,8 @@ endif()
 set_target_properties(media_engine PROPERTIES OUTPUT_NAME "velox")
 target_link_libraries(media_engine PRIVATE media_engine_core)
 if(MINGW)
-    target_link_options(media_engine PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    target_link_options(media_engine PRIVATE -static-libgcc -static-libstdc++)
+    target_link_libraries(media_engine PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
 endif()
 
 # Copy FFmpeg runtime DLLs next to executable on Windows
@@ -308,7 +315,8 @@ if(WIN32)
         target_compile_options(velox_gui PRIVATE -Wall -Wextra -municode)
         target_link_options(velox_gui PRIVATE -municode)
         if(MINGW)
-            target_link_options(velox_gui PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+            target_link_options(velox_gui PRIVATE -static-libgcc -static-libstdc++)
+            target_link_libraries(velox_gui PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
         endif()
     endif()
 endif()
@@ -331,7 +339,8 @@ if(VELOX_BUILD_TESTS)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(velox_tests PRIVATE -Wall -Wextra)
         if(MINGW)
-            target_link_options(velox_tests PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+            target_link_options(velox_tests PRIVATE -static-libgcc -static-libstdc++)
+            target_link_libraries(velox_tests PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
         endif()
     endif()
 
