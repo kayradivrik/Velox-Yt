@@ -105,11 +105,21 @@ public:
                     wchar_t wpath[MAX_PATH]{};
                     if (DragQueryFileW(hdrop, i, wpath, MAX_PATH) > 0) {
                         std::filesystem::path p(wpath);
+                        std::string ext = p.extension().string();
+                        std::transform(ext.begin(), ext.end(), ext.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (ext != ".txt" && ext != ".url" && ext != ".m3u" && ext != ".m3u8" &&
+                            ext != ".csv" && ext != ".json") {
+                            continue;
+                        }
+                        std::error_code ec;
+                        const auto fsz = std::filesystem::file_size(p, ec);
+                        if (ec || fsz == 0 || fsz > 2ULL * 1024ULL * 1024ULL) continue;
                         std::ifstream in(p, std::ios::binary);
                         if (in) {
-                            std::ostringstream oss;
-                            oss << in.rdbuf();
-                            auto urls = Win32Platform::extract_all_urls(oss.str());
+                            std::string buf(static_cast<std::size_t>(fsz), '\0');
+                            in.read(buf.data(), static_cast<std::streamsize>(fsz));
+                            auto urls = Win32Platform::extract_all_urls(buf);
                             for (auto& u : urls) found.push_back(std::move(u));
                         }
                     }

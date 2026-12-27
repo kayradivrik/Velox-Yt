@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -170,6 +171,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var showEqSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showTogetherSheet by remember { mutableStateOf(false) }
+    var showConnectSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var activeVideoRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var artistStack by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -393,6 +395,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         onOpenSearch = { selectedTab = 1 },
                         onOpenLibrary = { selectedTab = 2 },
                         onOpenTogether = { showTogetherSheet = true },
+                        onOpenConnect = { showConnectSheet = true },
                         onOpenProfile = { showProfileSheet = true }
                     )
                     1 -> SearchScreen(
@@ -576,6 +579,10 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onSetSleepEndOfTrack = {
                         VeloxHaptics.tick(rootView)
                         viewModel.playerController.setSleepAtEndOfTrack(true)
+                    },
+                    onOpenConnect = {
+                        showNowPlaying = false
+                        showConnectSheet = true
                     }
                 )
             }
@@ -637,6 +644,15 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             ) {
                 TogetherSheet(viewModel = viewModel, strings = strings)
             }
+        }
+
+        // VELOX Connect (PC Remote Control, 1-Tap Handoff & Local File Transfer)
+        if (showConnectSheet) {
+            LanSyncSheet(
+                viewModel = viewModel,
+                isTr = !isEnglish,
+                onDismiss = { showConnectSheet = false }
+            )
         }
 
         // Local Profile Edit Sheet (100% On-Device)
@@ -1117,7 +1133,8 @@ private fun NowPlayingSheet(
     onDownloadOffline: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onSetSleepMinutes: (Int) -> Unit,
-    onSetSleepEndOfTrack: () -> Unit
+    onSetSleepEndOfTrack: () -> Unit,
+    onOpenConnect: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
     val track = playback.currentTrack ?: return
@@ -1580,6 +1597,17 @@ private fun NowPlayingSheet(
                         .clickable { onOpenSimilar() }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+                IconButton(
+                    onClick = onOpenConnect,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Devices,
+                        contentDescription = "VELOX Connect",
+                        tint = Color.White.copy(alpha = 0.84f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

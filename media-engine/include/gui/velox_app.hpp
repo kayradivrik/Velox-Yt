@@ -47,9 +47,11 @@ struct Texture2D {
 };
 
 struct UiFonts {
+    ImFont* small{nullptr};
     ImFont* regular{nullptr};
     ImFont* semibold{nullptr};
     ImFont* title{nullptr};
+    ImFont* display{nullptr};
     ImFont* mono{nullptr};
 };
 
@@ -80,6 +82,8 @@ public:
 
     // Called every frame inside ImGui::NewFrame()..ImGui::Render()
     void render();
+    // GPU-free background tick (runs even when minimized to tray/taskbar so audio auto-advance & Connect stay alive)
+    void tick_background();
 
 private:
     enum class QueueFilter : std::uint8_t {
@@ -167,7 +171,7 @@ private:
     std::string adaptive_accent_video_id_;
 
     // Discover & Moods
-    int discover_mood_idx_{0};
+    std::atomic<int> discover_mood_idx_{0};
     mutable std::mutex studio_async_mutex_;
     bool discover_loading_{false};
     std::string discover_error_;
@@ -221,6 +225,13 @@ private:
 
     bool show_profile_modal_{false};
     bool show_lan_sync_modal_{false};
+    int connect_modal_tab_{0}; // 0=VELOX Connect, 1=File Transfer (.kdbx/Media)
+    std::string connect_pin_;
+    bool connect_auto_start_{true};
+    std::vector<core::TransferFileInfo> cached_transfer_files_;
+    double last_transfer_list_refresh_{-10.0};
+    std::string lyrics_track_id_;
+    std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
     double last_shell_sync_time_{0.0};
     std::string last_shell_caption_key_;
     char profile_name_buf_[128]{};
@@ -347,6 +358,8 @@ private:
     void load_profile_avatar_texture(const std::string& path);
     void commit_pending_undo_delete_if_expired();
     void export_lyrics_share_card(const StudioPlaybackSnapshot& snap);
+    void wire_connect_server();
+    void refresh_transfer_file_cache();
 
     void render_discover_view(float width, float height);
     void render_search_view(float width, float height);

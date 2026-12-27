@@ -27,7 +27,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
@@ -80,6 +82,7 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenTogether: () -> Unit = {},
+    onOpenConnect: () -> Unit = {},
     onOpenProfile: () -> Unit = {}
 ) {
     val pal = LocalVeloxPalette.current
@@ -139,6 +142,24 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // 1-Tap VELOX Connect (PC Remote & Continuity Handoff)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (settings.lastConnectPcIp.isNotBlank()) Color(0x2222C55E) else pal.bgSurfaceElevated
+                            )
+                            .clickable { onOpenConnect() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Devices,
+                            contentDescription = "VELOX Connect",
+                            tint = if (settings.lastConnectPcIp.isNotBlank()) Color(0xFF4ADE80) else pal.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                     if (together.isInRoom) {
                         Row(
                             modifier = Modifier

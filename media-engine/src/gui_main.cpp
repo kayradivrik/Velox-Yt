@@ -217,7 +217,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         CW_USEDEFAULT, CW_USEDEFAULT, init_w, init_h,
         nullptr, nullptr, hInstance, nullptr);
 
-    if (!CreateDeviceD3D(hwnd)) {
+    if (!hwnd || !CreateDeviceD3D(hwnd)) {
         CleanupDeviceD3D();
         UnregisterClassW(wc.lpszClassName, hInstance);
         OleUninitialize();
@@ -272,8 +272,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
             last_input_ms = GetTickCount64();
         }
 
-        // Zero GPU burn while hidden in system tray or minimized
+        // Zero GPU burn while hidden in system tray or minimized,
+        // while keeping audio auto-advance, sleep timer, Connect & notifications alive!
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+            try {
+                app->tick_background();
+            } catch (const std::exception& ex) {
+                media::core::Logger::instance().error("MainLoop", "tick_background exception: {}", ex.what());
+            } catch (...) {}
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT);
             continue;
         }
@@ -286,11 +292,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
             CreateRenderTarget();
         }
 
+        if (!g_mainRenderTargetView) {
+            CreateRenderTarget();
+            if (!g_mainRenderTargetView) {
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 85, QS_ALLINPUT);
+                continue;
+            }
+        }
+
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        app->render();
+        try {
+            app->render();
+        } catch (const std::exception& ex) {
+            media::core::Logger::instance().error("MainLoop", "render exception: {}", ex.what());
+        } catch (...) {
+            media::core::Logger::instance().error("MainLoop", "render unknown exception");
+        }
 
         ImGui::Render();
         const auto pal = media::gui::get_palette(app->current_theme());

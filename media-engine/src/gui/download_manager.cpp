@@ -336,8 +336,8 @@ void DownloadManager::save_queue(const std::filesystem::path& path) const {
                 {"progress", j->snap.progress},
                 {"downloaded_bytes", j->snap.downloaded_bytes},
                 {"total_bytes", j->snap.total_bytes},
-                {"output_path", j->snap.output_path.string()},
-                {"output_dir", j->opts.output_dir.string()},
+                {"output_path", [&](){ auto u8 = j->snap.output_path.u8string(); return std::string(reinterpret_cast<const char*>(u8.data()), u8.size()); }()},
+                {"output_dir", [&](){ auto u8 = j->opts.output_dir.u8string(); return std::string(reinterpret_cast<const char*>(u8.data()), u8.size()); }()},
                 {"custom_filename", j->opts.custom_filename},
                 {"filename_template", j->opts.filename_template},
                 {"preferred_codec", j->opts.preferred_codec},
@@ -358,7 +358,7 @@ void DownloadManager::save_queue(const std::filesystem::path& path) const {
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) return;
-        const std::string dump = root.dump(2);
+        const std::string dump = root.dump(2, ' ', false, json::error_handler_t::replace);
         out.write(dump.data(), static_cast<std::streamsize>(dump.size()));
         out.flush();
     }
@@ -1333,7 +1333,8 @@ void DownloadManager::remove_job(std::uint64_t job_id) {
             const std::string prefix = std::format(".velox_{}_", target->snap.id);
             if (!dir.empty() && std::filesystem::exists(dir, ec)) {
                 for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                    const std::string fname = entry.path().filename().string();
+                    const auto u8 = entry.path().filename().u8string();
+                    const std::string fname(reinterpret_cast<const char*>(u8.data()), u8.size());
                     if (fname.starts_with(prefix)) {
                         std::filesystem::remove(entry.path(), ec);
                     }
@@ -1376,7 +1377,8 @@ void DownloadManager::clear_completed() {
             const std::string prefix = std::format(".velox_{}_", j->snap.id);
             if (!dir.empty() && std::filesystem::exists(dir, ec)) {
                 for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                    const std::string fname = entry.path().filename().string();
+                    const auto u8 = entry.path().filename().u8string();
+                    const std::string fname(reinterpret_cast<const char*>(u8.data()), u8.size());
                     if (fname.starts_with(prefix)) {
                         std::filesystem::remove(entry.path(), ec);
                     }

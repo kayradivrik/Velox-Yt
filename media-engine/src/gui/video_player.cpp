@@ -387,9 +387,12 @@ void StudioVideoPlayer::decode_loop(std::uint64_t my_gen, std::filesystem::path 
                         }
                     }
 
-                    uint8_t* dst_planes[4] = {rgba_buf.data(), nullptr, nullptr, nullptr};
-                    int dst_lines[4] = {out_w * 4, 0, 0, 0};
-                    sws_scale(sws, frm->data, frm->linesize, 0, v_ctx->height, dst_planes, dst_lines);
+                    if (sws && frm->width == v_ctx->width && frm->height == v_ctx->height &&
+                        frm->format == v_ctx->pix_fmt) {
+                        uint8_t* dst_planes[4] = {rgba_buf.data(), nullptr, nullptr, nullptr};
+                        int dst_lines[4] = {out_w * 4, 0, 0, 0};
+                        sws_scale(sws, frm->data, frm->linesize, 0, v_ctx->height, dst_planes, dst_lines);
+                    }
 
                     {
                         std::scoped_lock lk(frame_mutex_);
@@ -408,7 +411,16 @@ void StudioVideoPlayer::decode_loop(std::uint64_t my_gen, std::filesystem::path 
         } else if (pkt->stream_index == a_idx && a_ctx && swr && hwo) {
             if (avcodec_send_packet(a_ctx, pkt) >= 0) {
                 while (avcodec_receive_frame(a_ctx, frm) >= 0) {
-                    const int max_out = swr_get_out_samples(swr, frm->nb_samples) + 32;
+                    if (stop_flag_.load() || pending_seek_ms_.load() >= 0) {
+                        av_frame_unref(frm);
+                        break;
+                    }
+                    const int est_out = swr_get_out_samples(swr, frm->nb_samples);
+                    if (est_out <= 0 || frm->nb_samples <= 0 || !frm->extended_data) {
+                        av_frame_unref(frm);
+                        continue;
+                    }
+                    const int max_out = est_out + 32;
                     audio_flt.resize(static_cast<std::size_t>(max_out) * kVidAudioCh);
                     uint8_t* out_ptr[1] = {reinterpret_cast<uint8_t*>(audio_flt.data())};
                     const int got = swr_convert(swr, out_ptr, max_out,
@@ -417,6 +429,10 @@ void StudioVideoPlayer::decode_loop(std::uint64_t my_gen, std::filesystem::path 
                         auto& wh = whdrs[static_cast<std::size_t>(next_abuf)];
                         while ((wh.dwFlags & WHDR_INQUEUE) && !stop_flag_.load() && pending_seek_ms_.load() < 0) {
                             std::this_thread::sleep_for(std::chrono::milliseconds(4));
+                        }
+                        if (stop_flag_.load() || pending_seek_ms_.load() >= 0) {
+                            av_frame_unref(frm);
+                            break;
                         }
                         if (wh.dwFlags & WHDR_PREPARED) {
                             waveOutUnprepareHeader(hwo, &wh, sizeof(WAVEHDR));
@@ -431,9 +447,14 @@ void StudioVideoPlayer::decode_loop(std::uint64_t my_gen, std::filesystem::path 
                         wh = {};
                         wh.lpData = reinterpret_cast<LPSTR>(pcm.data());
                         wh.dwBufferLength = static_cast<DWORD>(pcm.size() * sizeof(std::int16_t));
-                        waveOutPrepareHeader(hwo, &wh, sizeof(WAVEHDR));
-                        waveOutWrite(hwo, &wh, sizeof(WAVEHDR));
-                        next_abuf = (next_abuf + 1) % kVidWaveBufs;
+                        if (waveOutPrepareHeader(hwo, &wh, sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
+                            if (waveOutWrite(hwo, &wh, sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                                waveOutUnprepareHeader(hwo, &wh, sizeof(WAVEHDR));
+                                wh = {};
+                            } else {
+                                next_abuf = (next_abuf + 1) % kVidWaveBufs;
+                            }
+                        }
                     }
                     av_frame_unref(frm);
                 }

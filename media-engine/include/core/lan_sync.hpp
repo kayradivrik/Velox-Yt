@@ -5,6 +5,8 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -14,6 +16,25 @@
 
 namespace media::core {
 
+struct ConnectPlaybackState {
+    bool has_track{false};
+    bool is_playing{false};
+    bool is_buffering{false};
+    bool shuffle{false};
+    int repeat{0}; // 0=Off, 1=All, 2=One
+    float volume{0.90f};
+    std::uint64_t position_ms{0};
+    std::uint64_t duration_ms{0};
+    int queue_size{0};
+    int current_index{-1};
+    std::string track_id;
+    std::string video_id;
+    std::string title;
+    std::string artist;
+    std::string thumbnail_url;
+    bool is_video{false};
+};
+
 struct SharedTransferFile {
     std::string name;
     std::string extension;
@@ -21,6 +42,7 @@ struct SharedTransferFile {
     std::int64_t modified_ms{0};
     std::string sha256;
 };
+using TransferFileInfo = SharedTransferFile;
 
 struct LanSyncStatus {
     bool running{false};
@@ -60,6 +82,13 @@ public:
     void set_download_dir(std::filesystem::path dir);
     void set_transfer_dir(std::filesystem::path dir);
     void set_file_transfer_enabled(bool enabled);
+    void set_custom_pin(std::string pin);
+    std::string rotate_pin();
+
+    // VELOX Connect (Spotify Connect / Apple Continuity style local remote + handoff callbacks)
+    using ConnectStateProvider = std::function<ConnectPlaybackState()>;
+    using ConnectCommandHandler = std::function<bool(const std::string& action, std::int64_t arg_i64, double arg_f64, const std::string& arg_str)>;
+    void set_connect_callbacks(ConnectStateProvider get_state, ConnectCommandHandler on_command);
 
     [[nodiscard]] bool is_running() const noexcept { return running_.load(); }
     [[nodiscard]] bool is_file_transfer_enabled() const noexcept { return file_transfer_enabled_.load(); }
@@ -85,8 +114,12 @@ private:
     std::filesystem::path download_dir_;
     std::filesystem::path transfer_dir_;
     mutable std::mutex mutex_;
+    mutable std::mutex connect_cb_mutex_;
     std::map<std::string, AuthThrottle> auth_throttle_;
     LanSyncStatus status_;
+    std::string custom_pin_;
+    ConnectStateProvider connect_state_provider_;
+    ConnectCommandHandler connect_command_handler_;
 
     std::atomic<bool> running_{false};
     std::atomic<bool> file_transfer_enabled_{false};

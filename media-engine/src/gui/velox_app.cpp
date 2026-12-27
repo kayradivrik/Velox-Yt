@@ -115,6 +115,7 @@ VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
     audio_player_ = std::make_unique<StudioAudioPlayer>(music_library_, studio_http_);
     video_player_ = std::make_unique<StudioVideoPlayer>(device_);
     lan_sync_ = std::make_unique<core::LanSyncServer>(music_library_, output_dir_);
+    wire_connect_server();
     const auto prof = music_library_.profile();
     if (!prof.avatar_path.empty()) {
         load_profile_avatar_texture(prof.avatar_path);
@@ -124,11 +125,15 @@ VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
 }
 
 VeloxApp::~VeloxApp() {
+    alive_->store(false);
     if (pending_undo_delete_.has_value()) {
         music_library_.finalize_delete_file(pending_undo_delete_->track);
         pending_undo_delete_.reset();
     }
-    if (lan_sync_) lan_sync_->stop();
+    if (lan_sync_) {
+        lan_sync_->set_connect_callbacks({}, {});
+        lan_sync_->stop();
+    }
     lan_sync_.reset();
     if (video_player_) video_player_->close();
     video_player_.reset();
@@ -340,12 +345,14 @@ void VeloxApp::load_persistent_config() {
         manager_.set_proxy_url(c.proxy_url);
     }
 
-    if (!c.cookie_file.empty() && std::filesystem::exists(c.cookie_file)) {
-        cookie_file_ = c.cookie_file;
+    if (!c.cookie_file.empty() && std::filesystem::exists(core::utf8_to_path(c.cookie_file))) {
+        cookie_file_ = core::utf8_to_path(c.cookie_file);
         loaded_cookie_count_ = core::HttpClient::count_netscape_cookies(c.cookie_file);
         manager_.set_cookie_file(cookie_file_);
     }
     if (!c.github_repo.empty()) github_repo_ = c.github_repo;
+    connect_pin_ = c.connect_pin;
+    connect_auto_start_ = c.connect_auto_start;
 }
 
 void VeloxApp::save_persistent_config() const {
@@ -396,8 +403,10 @@ void VeloxApp::save_persistent_config() const {
     c.post_queue_action = static_cast<core::PostQueueAction>(std::clamp(post_queue_action_idx_, 0, 3));
     c.total_downloads_completed = total_downloads_completed_;
     c.total_bytes_downloaded = total_bytes_downloaded_;
-    c.cookie_file = cookie_file_.string();
+    c.cookie_file = core::path_to_utf8(cookie_file_);
     c.github_repo = github_repo_;
+    c.connect_pin = connect_pin_;
+    c.connect_auto_start = connect_auto_start_;
     (void)c.save();
 }
 
@@ -426,28 +435,39 @@ void VeloxApp::load_fonts(float dpi_scale) {
     const auto consola = win_fonts / "consola.ttf";
 
     if (std::filesystem::exists(segoe)) {
+        fonts_.small = io.Fonts->AddFontFromFileTTF(
+            segoe.string().c_str(), std::round(13.5f * scale), &cfg, kRanges);
         fonts_.regular = io.Fonts->AddFontFromFileTTF(
-            segoe.string().c_str(), std::round(16.5f * scale), &cfg, kRanges);
+            segoe.string().c_str(), std::round(16.0f * scale), &cfg, kRanges);
     }
     if (std::filesystem::exists(segoe_sb)) {
         fonts_.semibold = io.Fonts->AddFontFromFileTTF(
             segoe_sb.string().c_str(), std::round(17.5f * scale), &cfg, kRanges);
         fonts_.title = io.Fonts->AddFontFromFileTTF(
-            segoe_sb.string().c_str(), std::round(22.0f * scale), &cfg, kRanges);
+            segoe_sb.string().c_str(), std::round(22.5f * scale), &cfg, kRanges);
     } else if (std::filesystem::exists(segoe_b)) {
         fonts_.semibold = io.Fonts->AddFontFromFileTTF(
             segoe_b.string().c_str(), std::round(17.5f * scale), &cfg, kRanges);
         fonts_.title = io.Fonts->AddFontFromFileTTF(
-            segoe_b.string().c_str(), std::round(22.0f * scale), &cfg, kRanges);
+            segoe_b.string().c_str(), std::round(22.5f * scale), &cfg, kRanges);
+    }
+    if (std::filesystem::exists(segoe_b)) {
+        fonts_.display = io.Fonts->AddFontFromFileTTF(
+            segoe_b.string().c_str(), std::round(29.0f * scale), &cfg, kRanges);
+    } else if (std::filesystem::exists(segoe_sb)) {
+        fonts_.display = io.Fonts->AddFontFromFileTTF(
+            segoe_sb.string().c_str(), std::round(29.0f * scale), &cfg, kRanges);
     }
     if (std::filesystem::exists(consola)) {
         fonts_.mono = io.Fonts->AddFontFromFileTTF(
-            consola.string().c_str(), std::round(14.5f * scale), &cfg, kRanges);
+            consola.string().c_str(), std::round(14.0f * scale), &cfg, kRanges);
     }
 
     if (!fonts_.regular) fonts_.regular = io.Fonts->AddFontDefault();
+    if (!fonts_.small) fonts_.small = fonts_.regular;
     if (!fonts_.semibold) fonts_.semibold = fonts_.regular;
     if (!fonts_.title) fonts_.title = fonts_.semibold;
+    if (!fonts_.display) fonts_.display = fonts_.title;
     if (!fonts_.mono) fonts_.mono = fonts_.regular;
 
     io.FontDefault = fonts_.regular;
@@ -1068,7 +1088,25 @@ void VeloxApp::draw_sparkline(ImDrawList* dl,
 // Main Frame Render
 // ============================================================================
 
-void VeloxApp::render() {
+void VeloxApp::tick_background() {
+    if (audio_player_) {
+        audio_player_->tick_ui();
+        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double now_s = static_cast<double>(now_ms) / 1000.0;
+        if (now_s - last_shell_sync_time_ >= 0.45) {
+            last_shell_sync_time_ = now_s;
+            const auto snap = audio_player_->snapshot();
+            platform_.update_now_playing_shell(
+                snap.has_track,
+                snap.is_playing,
+                snap.current_track.title,
+                snap.current_track.artist,
+                snap.position_ms,
+                snap.duration_ms);
+        }
+    }
+
     // Poll Windows Tray notifications from worker threads
     for (const auto& ev : manager_.poll_notifications()) {
         if (notify_on_complete_ || ev.is_error) {
@@ -1094,6 +1132,10 @@ void VeloxApp::render() {
         }
         had_active_jobs_ = active_now;
     }
+}
+
+void VeloxApp::render() {
+    tick_background();
 
     // Poll async inspection result for Format Inspector Modal
     if (show_inspector_modal_ && active_inspection_id_ != 0 && !inspection_ready_) {
@@ -1210,10 +1252,10 @@ void VeloxApp::render() {
 
     const float W = vp->Size.x;
     const float H = vp->Size.y;
-    const float rail_w = 64.0f;
+    const float rail_w = (W >= 920.0f) ? 216.0f : 68.0f;
     const float main_w = std::max(320.0f, W - rail_w);
 
-    // 1. Left Studio Architectural Icon Rail
+    // 1. Left VELOX Studio Sidebar (216px labeled navigation + live Connect card)
     render_side_rail(rail_w, H, jobs);
 
     // 2. Main Studio Column (exact height sum == H to 0.0px precision)
@@ -1224,10 +1266,13 @@ void VeloxApp::render() {
     ImGui::BeginChild("##studio_main", ImVec2(main_w, H), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    const float top_h = 64.0f;
-    const float dock_h = 52.0f;
+    const float top_h = 66.0f;
+    const bool show_telemetry = (active_page_ == StudioPage::Queue ||
+                                 active_page_ == StudioPage::Stats ||
+                                 manager_.has_active_work());
+    const float dock_h = show_telemetry ? 48.0f : 0.0f;
     const bool has_player = audio_player_ && audio_player_->snapshot().has_track;
-    const float player_h = has_player ? 84.0f : 0.0f;
+    const float player_h = has_player ? 90.0f : 0.0f;
     const float undo_h = pending_undo_delete_.has_value() ? 40.0f : 0.0f;
     const float bottom_total_h = dock_h + player_h + undo_h;
 
@@ -1266,7 +1311,9 @@ void VeloxApp::render() {
     if (has_player) {
         render_player_dock(main_w);
     }
-    render_telemetry_dock(main_w);
+    if (show_telemetry) {
+        render_telemetry_dock(main_w);
+    }
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -1319,13 +1366,16 @@ void VeloxApp::render() {
 }
 
 // ============================================================================
-// Left Architectural Icon Rail (VELOX Studio v2.0)
+// Left Studio Navigation Sidebar (216px wide / 68px compact responsive)
 // ============================================================================
 
 void VeloxApp::render_side_rail(float width,
                                 float height,
                                 const std::vector<DownloadJobSnapshot>& jobs) {
+    const bool expanded = (width >= 160.0f);
+    const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
     const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
+
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
                           ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
@@ -1336,11 +1386,24 @@ void VeloxApp::render_side_rail(float width,
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
 
-    // Top VELOX geometric prism mark
-    draw_velox_mark(dl, ImVec2(wp.x + 15.0f, wp.y + 15.0f), 34.0f);
+    // Brand Header (Logo + VELOX Wordmark + version pill)
+    draw_velox_mark(dl, ImVec2(wp.x + (expanded ? 18.0f : 17.0f), wp.y + 16.0f), 34.0f);
+    if (expanded) {
+        ImGui::SetCursorPos(ImVec2(62.0f, 15.0f));
+        ImGui::PushFont(fonts_.title);
+        ImGui::TextUnformatted("VELOX");
+        ImGui::PopFont();
 
-    // Subtle hairline separator under brand mark
-    dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + 63.0f), ImVec2(wp.x + width - 14.0f, wp.y + 63.0f),
+        ImGui::SetCursorPos(ImVec2(62.0f, 38.0f));
+        ImGui::PushFont(fonts_.small);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+        const std::string sub = std::format("Studio · v{}", core::kVeloxVersion);
+        ImGui::TextUnformatted(sub.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
+
+    dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + 65.0f), ImVec2(wp.x + width - 14.0f, wp.y + 65.0f),
                 to_u32(pal_.border), 1.0f);
 
     std::size_t active_jobs = 0;
@@ -1352,20 +1415,21 @@ void VeloxApp::render_side_rail(float width,
         }
     }
 
-    auto rail_item = [&](const char* id, int icon_kind, const char* tooltip,
-                         float y, bool active, std::size_t badge_count = 0) -> bool {
-        const float btn_s = 44.0f;
-        const float bx = (width - btn_s) * 0.5f;
-        ImGui::SetCursorPos(ImVec2(bx, y));
-        ImGui::InvisibleButton(id, ImVec2(btn_s, btn_s));
+    auto nav_row = [&](const char* id, int icon_kind, const char* label,
+                       float y, bool active, std::size_t badge_count = 0) -> bool {
+        const float row_h = 42.0f;
+        const float px = expanded ? 12.0f : (width - 44.0f) * 0.5f;
+        const float rw = expanded ? (width - 24.0f) : 44.0f;
+        ImGui::SetCursorPos(ImVec2(px, y));
+        ImGui::InvisibleButton(id, ImVec2(rw, row_h));
         const bool hovered = ImGui::IsItemHovered();
         const bool clicked = ImGui::IsItemClicked();
 
-        const ImVec2 p0(wp.x + bx, wp.y + y);
-        const ImVec2 p1(p0.x + btn_s, p0.y + btn_s);
+        const ImVec2 p0(wp.x + px, wp.y + y);
+        const ImVec2 p1(p0.x + rw, p0.y + row_h);
         if (active) {
             dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface_hover), 10.0f);
-            dl->AddRectFilled(ImVec2(wp.x, p0.y + 10.0f), ImVec2(wp.x + 3.0f, p1.y - 10.0f),
+            dl->AddRectFilled(ImVec2(p0.x, p0.y + 9.0f), ImVec2(p0.x + 3.5f, p1.y - 9.0f),
                               to_u32(pal_.accent_bg), 2.0f);
         } else if (hovered) {
             dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 10.0f);
@@ -1374,59 +1438,150 @@ void VeloxApp::render_side_rail(float width,
         const ImU32 icon_col = active
             ? to_u32(pal_.accent_bg)
             : to_u32(hovered ? pal_.text_primary : pal_.text_muted);
-        draw_rail_icon(dl, ImVec2(p0.x + btn_s * 0.5f, p0.y + btn_s * 0.5f), icon_kind, icon_col);
+        const float icon_cx = expanded ? (p0.x + 22.0f) : (p0.x + rw * 0.5f);
+        draw_rail_icon(dl, ImVec2(icon_cx, p0.y + row_h * 0.5f), icon_kind, icon_col);
+
+        if (expanded) {
+            ImGui::PushFont(active ? fonts_.semibold : fonts_.regular);
+            const ImVec2 tsz = ImGui::CalcTextSize(label);
+            const ImU32 tcol = to_u32(active ? pal_.text_primary : (hovered ? pal_.text_primary : pal_.text_secondary));
+            dl->AddText(ImVec2(p0.x + 42.0f, p0.y + (row_h - tsz.y) * 0.5f), tcol, label);
+            ImGui::PopFont();
+        } else if (hovered && label) {
+            ImGui::SetTooltip("%s", label);
+        }
 
         if (badge_count > 0) {
             const std::string btxt = badge_count > 9 ? "9+" : std::to_string(badge_count);
             ImGui::PushFont(fonts_.mono);
             const ImVec2 bsz = ImGui::CalcTextSize(btxt.c_str());
-            const ImVec2 c(p1.x - 6.0f, p0.y + 7.0f);
-            dl->AddCircleFilled(c, 8.5f, to_u32(pal_.accent_bg), 16);
+            const ImVec2 c = expanded
+                ? ImVec2(p1.x - 16.0f, p0.y + row_h * 0.5f)
+                : ImVec2(p1.x - 6.0f, p0.y + 7.0f);
+            dl->AddCircleFilled(c, 9.5f, to_u32(pal_.accent_bg), 16);
             dl->AddText(ImVec2(c.x - bsz.x * 0.5f, c.y - bsz.y * 0.5f),
                         to_u32(pal_.accent_fg), btxt.c_str());
             ImGui::PopFont();
         }
-
-        if (hovered && tooltip) {
-            ImGui::SetTooltip("%s", tooltip);
-        }
         return clicked;
     };
 
-    const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
-    if (rail_item("##rail_discover", 4, is_tr ? "Keşfet" : "Discover", 76.0f,
-                  active_page_ == StudioPage::Discover || active_page_ == StudioPage::Artist)) {
-        active_page_ = StudioPage::Discover;
-    }
-    if (rail_item("##rail_search", 5, is_tr ? "Ara & Evrensel Çözücü" : "Search & Universal", 128.0f,
-                  active_page_ == StudioPage::Search)) {
-        active_page_ = StudioPage::Search;
-    }
-    if (rail_item("##rail_library", 6, is_tr ? "Kitaplık & Listeler" : "Library & Playlists", 180.0f,
-                  active_page_ == StudioPage::Library)) {
-        active_page_ = StudioPage::Library;
-    }
-    if (rail_item("##rail_queue", 0, core::tr(core::StrKey::NavQueue), 232.0f,
-                  active_page_ == StudioPage::Queue, active_jobs)) {
-        active_page_ = StudioPage::Queue;
-    }
-    if (rail_item("##rail_batch", 1, core::tr(core::StrKey::BatchTitle), 284.0f,
-                  show_batch_modal_)) {
-        open_batch_modal();
-    }
-    if (rail_item("##rail_stats", 2, is_tr ? "Wrapped & İstatistik" : "Wrapped & Stats", 336.0f,
-                  active_page_ == StudioPage::Stats)) {
-        active_page_ = StudioPage::Stats;
-    }
-    if (rail_item("##rail_lan_sync", 7, is_tr ? "Uygulama & Dosya Transferi (Wi-Fi)" : "Device & File Transfer (Wi-Fi)",
-                  388.0f, show_lan_sync_modal_ || (lan_sync_ && lan_sync_->is_running()))) {
-        if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
-        show_lan_sync_modal_ = true;
+    float ny = 78.0f;
+    if (expanded) {
+        ImGui::SetCursorPos(ImVec2(20.0f, ny));
+        ImGui::PushFont(fonts_.small);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+        ImGui::TextUnformatted(is_tr ? "MÜZİK" : "MUSIC");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ny += 22.0f;
     }
 
-    // Bottom cluster: Theme Swatch Cycler (all 8 themes!) + Settings
-    const float theme_y = std::max(448.0f, height - 118.0f);
-    {
+    if (nav_row("##rail_discover", 4, is_tr ? "Keşfet" : "Discover", ny,
+                active_page_ == StudioPage::Discover || active_page_ == StudioPage::Artist)) {
+        active_page_ = StudioPage::Discover;
+    }
+    ny += 46.0f;
+    if (nav_row("##rail_search", 5, is_tr ? "Ara" : "Search", ny,
+                active_page_ == StudioPage::Search)) {
+        active_page_ = StudioPage::Search;
+    }
+    ny += 46.0f;
+    if (nav_row("##rail_library", 6, is_tr ? "Kitaplık" : "Library", ny,
+                active_page_ == StudioPage::Library)) {
+        active_page_ = StudioPage::Library;
+    }
+    ny += 46.0f;
+    if (nav_row("##rail_stats", 2, is_tr ? "Wrapped" : "Wrapped", ny,
+                active_page_ == StudioPage::Stats)) {
+        active_page_ = StudioPage::Stats;
+    }
+    ny += 54.0f;
+
+    if (expanded) {
+        ImGui::SetCursorPos(ImVec2(20.0f, ny));
+        ImGui::PushFont(fonts_.small);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+        ImGui::TextUnformatted(is_tr ? "ARAÇLAR" : "TOOLS");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ny += 22.0f;
+    }
+
+    if (nav_row("##rail_queue", 0, is_tr ? "İndirmeler" : "Downloads", ny,
+                active_page_ == StudioPage::Queue, active_jobs)) {
+        active_page_ = StudioPage::Queue;
+    }
+    ny += 46.0f;
+    if (nav_row("##rail_batch", 1, is_tr ? "Toplu Link" : "Batch Links", ny,
+                show_batch_modal_)) {
+        open_batch_modal();
+    }
+    ny += 48.0f;
+
+    // Bottom Cluster: Live VELOX Connect Card + Theme & Settings
+    const float connect_h = expanded ? 72.0f : 44.0f;
+    const float footer_h = expanded ? 48.0f : 96.0f;
+    const float connect_y = std::max(ny + 8.0f, height - footer_h - connect_h - 16.0f);
+    const auto lan_st = lan_sync_ ? lan_sync_->status() : core::LanSyncStatus{};
+
+    if (expanded) {
+        const ImVec2 cp0(wp.x + 12.0f, wp.y + connect_y);
+        const ImVec2 cp1(wp.x + width - 12.0f, cp0.y + connect_h);
+        ImGui::SetCursorPos(ImVec2(12.0f, connect_y));
+        ImGui::InvisibleButton("##rail_connect_card", ImVec2(width - 24.0f, connect_h));
+        const bool chov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+            refresh_transfer_file_cache();
+            show_lan_sync_modal_ = true;
+        }
+        dl->AddRectFilled(cp0, cp1, to_u32(chov ? pal_.bg_surface_hover : pal_.bg_surface), 12.0f);
+        dl->AddRect(cp0, cp1, to_u32(lan_st.running ? pal_.border_strong : pal_.border), 12.0f, 0, 1.0f);
+
+        // Status pulse dot
+        const ImU32 dot_col = lan_st.running ? IM_COL32(34, 197, 94, 255) : to_u32(pal_.text_muted);
+        dl->AddCircleFilled(ImVec2(cp0.x + 16.0f, cp0.y + 22.0f), 4.5f, dot_col, 14);
+        ImGui::PushFont(fonts_.semibold);
+        dl->AddText(ImVec2(cp0.x + 28.0f, cp0.y + 13.0f), to_u32(pal_.text_primary), "VELOX Connect");
+        ImGui::PopFont();
+
+        ImGui::PushFont(fonts_.mono);
+        const std::string sub = lan_st.running
+            ? std::format("PIN: {}  ·  Wi-Fi", lan_st.pin)
+            : (is_tr ? "Kapalı · Başlat" : "Off · Click to enable");
+        dl->AddText(ImVec2(cp0.x + 14.0f, cp0.y + 42.0f),
+                    lan_st.running ? to_u32(pal_.accent_bg) : to_u32(pal_.text_muted),
+                    sub.c_str());
+        ImGui::PopFont();
+    } else {
+        if (nav_row("##rail_lan_sync", 7, "VELOX Connect", connect_y,
+                    show_lan_sync_modal_ || lan_st.running)) {
+            if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+            refresh_transfer_file_cache();
+            show_lan_sync_modal_ = true;
+        }
+    }
+
+    // Bottom Settings & Theme Controls (Guaranteed non-overlapping)
+    const float bottom_y = std::max(connect_y + connect_h + 10.0f, height - footer_h - 6.0f);
+    if (expanded) {
+        const float half_w = (width - 30.0f) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(12.0f, bottom_y));
+        if (draw_ghost_button(pal_.name, ImVec2(half_w, 36.0f))) {
+            const int next = (static_cast<int>(theme_) + 1) % 8;
+            set_theme(static_cast<ThemeId>(next));
+            save_persistent_config();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (draw_ghost_button(is_tr ? "Ayarlar" : "Settings", ImVec2(half_w, 36.0f))) {
+            show_settings_modal_ = true;
+        }
+    } else {
+        const float theme_y = bottom_y;
         const float btn_s = 40.0f;
         const float bx = (width - btn_s) * 0.5f;
         ImGui::SetCursorPos(ImVec2(bx, theme_y));
@@ -1443,14 +1598,12 @@ void VeloxApp::render_side_rail(float width,
         const ImVec2 cc(p0.x + btn_s * 0.5f, p0.y + btn_s * 0.5f);
         dl->AddCircleFilled(cc, 7.5f, to_u32(pal_.accent_bg), 20);
         dl->AddCircle(cc, 10.5f, to_u32(hovered ? pal_.text_primary : pal_.border_strong), 24, 1.2f);
-        if (hovered) {
-            ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
-        }
-    }
+        if (hovered) ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
 
-    if (rail_item("##rail_settings", 3, core::tr(core::StrKey::NavSettings),
-                  std::max(308.0f, height - 66.0f), show_settings_modal_)) {
-        show_settings_modal_ = true;
+        if (nav_row("##rail_settings", 3, core::tr(core::StrKey::NavSettings),
+                    theme_y + 46.0f, show_settings_modal_)) {
+            show_settings_modal_ = true;
+        }
     }
 
     // Right architectural hairline divider
@@ -1463,40 +1616,27 @@ void VeloxApp::render_side_rail(float width,
 }
 
 // ============================================================================
-// Top Studio Omnibar (64px)
+// Top Studio Omnibar (66px — Universal Search + Smart Link Paste)
 // ============================================================================
 
 void VeloxApp::render_top_bar(float width) {
+    const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
     const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
                           ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::BeginChild("##top_bar", ImVec2(width, 64.0f), false,
+    ImGui::BeginChild("##top_bar", ImVec2(width, 66.0f), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
 
-    // Studio Wordmark + version chip
-    ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
-    ImGui::PushFont(fonts_.title);
-    ImGui::TextUnformatted("VELOX");
-    ImGui::PopFont();
-
-    ImGui::PushFont(fonts_.mono);
-    const std::string ver_tag = std::format("v{}", core::kVeloxVersion);
-    const ImVec2 vsz = ImGui::CalcTextSize(ver_tag.c_str());
-    const ImVec2 vp0(wp.x + 92.0f, wp.y + 22.0f);
-    const ImVec2 vp1(vp0.x + vsz.x + 12.0f, vp0.y + 20.0f);
-    dl->AddRectFilled(vp0, vp1, to_u32(pal_.badge_bg), 5.0f);
-    dl->AddText(ImVec2(vp0.x + 6.0f, vp0.y + 3.0f), to_u32(pal_.badge_fg), ver_tag.c_str());
-    ImGui::PopFont();
-
-    // Primary Paste Link CTA
-    const float paste_x = 158.0f;
+    // Primary Paste Link CTA (clean pill button)
+    const float paste_x = 24.0f;
+    const float paste_w = 136.0f;
     ImGui::SetCursorPos(ImVec2(paste_x, 14.0f));
-    if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(128.0f, 36.0f))) {
+    if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(paste_w, 38.0f))) {
         if (std::strlen(quick_url_buf_) > 0) {
             auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
             if (urls.size() >= 2) {
@@ -1504,6 +1644,12 @@ void VeloxApp::render_top_bar(float width) {
                 quick_url_buf_[0] = '\0';
             } else if (urls.size() == 1) {
                 open_inspector_for_url(std::move(urls[0]));
+                quick_url_buf_[0] = '\0';
+            } else {
+                std::strncpy(music_search_buf_, quick_url_buf_, sizeof(music_search_buf_) - 1);
+                music_search_buf_[sizeof(music_search_buf_) - 1] = '\0';
+                active_page_ = StudioPage::Search;
+                start_async_music_search(quick_url_buf_);
                 quick_url_buf_[0] = '\0';
             }
         } else if (auto clip = Win32Platform::read_clipboard_text()) {
@@ -1516,15 +1662,18 @@ void VeloxApp::render_top_bar(float width) {
         }
     }
 
-    // Wide Inline URL Omnibar
-    const float right_cluster_w = 216.0f;
-    const float input_x = paste_x + 138.0f;
-    const float input_w = std::max(140.0f, width - input_x - right_cluster_w);
+    // Wide Universal Omnibar (Search songs/artists OR paste any video/music URL + Enter)
+    const float right_cluster_w = 220.0f;
+    const float input_x = paste_x + paste_w + 12.0f;
+    const float input_w = std::max(180.0f, width - input_x - right_cluster_w);
 
     ImGui::SetCursorPos(ImVec2(input_x, 14.0f));
     ImGui::SetNextItemWidth(input_w);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 9.0f));
-    if (ImGui::InputTextWithHint("##quick_url", core::tr(core::StrKey::QuickUrlHint),
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 10.0f));
+    const char* omni_hint = is_tr
+        ? "Şarkı veya sanatçı ara, ya da YouTube / SoundCloud / X / TikTok linki yapıştır..."
+        : "Search songs & artists, or paste any YouTube / SoundCloud / X / TikTok URL...";
+    if (ImGui::InputTextWithHint("##quick_url", omni_hint,
                                  quick_url_buf_, sizeof(quick_url_buf_),
                                  ImGuiInputTextFlags_EnterReturnsTrue)) {
         auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
@@ -1534,26 +1683,34 @@ void VeloxApp::render_top_bar(float width) {
         } else if (urls.size() == 1) {
             open_inspector_for_url(std::move(urls[0]));
             quick_url_buf_[0] = '\0';
+        } else if (std::strlen(quick_url_buf_) > 0) {
+            std::strncpy(music_search_buf_, quick_url_buf_, sizeof(music_search_buf_) - 1);
+            music_search_buf_[sizeof(music_search_buf_) - 1] = '\0';
+            active_page_ = StudioPage::Search;
+            start_async_music_search(quick_url_buf_);
+            quick_url_buf_[0] = '\0';
         }
     }
     ImGui::PopStyleVar();
 
-    // Right cluster: Clipboard Watch toggle + Ctrl+K pill
-    const float rx = width - right_cluster_w + 14.0f;
-    ImGui::SetCursorPos(ImVec2(rx, 21.0f));
+    // Right cluster: Clipboard Watch toggle + Ctrl+K Command Palette
+    const float rx = width - right_cluster_w + 16.0f;
+    ImGui::SetCursorPos(ImVec2(rx, 22.0f));
     draw_pill_toggle("##clip_watch", &clipboard_watch_);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", core::tr(core::StrKey::WatchTooltip));
     }
 
-    ImGui::SetCursorPos(ImVec2(rx + 46.0f, 23.0f));
+    ImGui::SetCursorPos(ImVec2(rx + 46.0f, 24.0f));
+    ImGui::PushFont(fonts_.small);
     ImGui::PushStyleColor(ImGuiCol_Text, clipboard_watch_ ? pal_.text_primary : pal_.text_muted);
     ImGui::TextUnformatted(core::tr(core::StrKey::WatchLabel));
     ImGui::PopStyleColor();
+    ImGui::PopFont();
 
     ImGui::SetCursorPos(ImVec2(width - 96.0f, 16.0f));
     ImGui::PushFont(fonts_.mono);
-    if (draw_ghost_button("Ctrl+K", ImVec2(76.0f, 32.0f))) {
+    if (draw_ghost_button("Ctrl+K", ImVec2(76.0f, 34.0f))) {
         show_cmd_palette_ = true;
         cmd_palette_just_opened_ = true;
         cmd_search_buf_[0] = '\0';
@@ -1565,7 +1722,7 @@ void VeloxApp::render_top_bar(float width) {
     }
 
     // Bottom hairline rule
-    dl->AddLine(ImVec2(wp.x, wp.y + 63.0f), ImVec2(wp.x + width, wp.y + 63.0f),
+    dl->AddLine(ImVec2(wp.x, wp.y + 65.0f), ImVec2(wp.x + width, wp.y + 65.0f),
                 to_u32(pal_.border), 1.0f);
 
     ImGui::EndChild();

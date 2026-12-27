@@ -291,7 +291,7 @@ void LanSyncServer::set_file_transfer_enabled(bool enabled) {
 
 std::string LanSyncServer::generate_pin() {
     std::random_device rd;
-    std::uniform_int_distribution<int> dist(100000, 999999);
+    std::uniform_int_distribution<int> dist(1000, 9999);
     return std::to_string(dist(rd));
 }
 
@@ -457,11 +457,12 @@ bool LanSyncServer::start(std::uint16_t port) {
         status_.file_transfer_enabled = file_transfer_enabled_.load();
         status_.port = port;
         status_.local_ip = detect_local_ipv4();
-        status_.pin = generate_pin();
+        status_.pin = (custom_pin_.size() == 4) ? custom_pin_ : generate_pin();
+        if (custom_pin_.empty()) custom_pin_ = status_.pin;
         status_.host_name = detect_host_name();
         status_.transfer_dir = transfer_dir_;
         status_.error.clear();
-        status_.last_event = std::format("Yerel Transfer aktif ({}:{})", status_.local_ip, port);
+        status_.last_event = std::format("VELOX Connect aktif ({}:{})", status_.local_ip, port);
     }
 
     http_thread_ = std::make_unique<std::thread>(&LanSyncServer::http_accept_loop, this);
@@ -499,6 +500,34 @@ void LanSyncServer::stop() {
 
     std::scoped_lock lk(mutex_);
     status_.running = false;
+}
+
+void LanSyncServer::set_custom_pin(std::string pin) {
+    if (pin.size() != 4) return;
+    for (char c : pin) {
+        if (c < '0' || c > '9') return;
+    }
+    std::scoped_lock lk(mutex_);
+    custom_pin_ = pin;
+    if (status_.running) {
+        status_.pin = pin;
+    }
+}
+
+std::string LanSyncServer::rotate_pin() {
+    const std::string np = generate_pin();
+    std::scoped_lock lk(mutex_);
+    custom_pin_ = np;
+    status_.pin = np;
+    status_.last_event = "Yeni 4 haneli Connect PIN uretildi";
+    return np;
+}
+
+void LanSyncServer::set_connect_callbacks(ConnectStateProvider state_provider,
+                                          ConnectCommandHandler command_handler) {
+    std::scoped_lock lk(connect_cb_mutex_);
+    connect_state_provider_ = std::move(state_provider);
+    connect_command_handler_ = std::move(command_handler);
 }
 
 LanSyncStatus LanSyncServer::status() const {
@@ -554,6 +583,7 @@ void LanSyncServer::udp_discovery_loop() {
             reply["version"] = std::string(kVeloxVersion);
             reply["tracks"] = library_.tracks().size();
             reply["file_transfer"] = file_transfer_enabled_.load();
+            reply["connect"] = true;
             const std::string payload = reply.dump();
             sendto(us, payload.data(), static_cast<int>(payload.size()), 0,
                    reinterpret_cast<sockaddr*>(&peer), peer_len);
@@ -575,7 +605,11 @@ void LanSyncServer::http_accept_loop() {
         char peer_buf[INET_ADDRSTRLEN]{};
         std::string peer_ip = inet_ntop(AF_INET, &peer.sin_addr, peer_buf, sizeof(peer_buf)) ? peer_buf : "";
         std::thread([this, cs, peer_ip = std::move(peer_ip)]() {
-            handle_http_client(static_cast<std::intptr_t>(cs), peer_ip);
+            try {
+                handle_http_client(static_cast<std::intptr_t>(cs), peer_ip);
+            } catch (...) {
+                close_native_socket(cs);
+            }
         }).detach();
     }
 }
@@ -681,7 +715,155 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
         j["tracks"] = library_.tracks().size();
         j["playlists"] = library_.playlists().size();
         j["file_transfer_enabled"] = file_transfer_enabled_.load();
+        j["connect_supported"] = true;
         send_json_response(cs, 200, "OK", j.dump());
+        guard();
+        return;
+    }
+
+    // Helper: serialize ConnectPlaybackState to JSON
+    auto build_connect_state_json = [&]() -> nlohmann::json {
+        ConnectPlaybackState pst;
+        ConnectStateProvider provider;
+        {
+            std::scoped_lock lk(connect_cb_mutex_);
+            provider = connect_state_provider_;
+        }
+        if (provider) {
+            try { pst = provider(); } catch (...) {}
+        }
+        const auto st = status();
+        nlohmann::json j;
+        j["ok"] = true;
+        j["host"] = st.host_name;
+        j["version"] = std::string(kVeloxVersion);
+        j["has_track"] = pst.has_track;
+        j["is_playing"] = pst.is_playing;
+        j["is_buffering"] = pst.is_buffering;
+        j["position_ms"] = pst.position_ms;
+        j["duration_ms"] = pst.duration_ms;
+        j["volume"] = pst.volume;
+        j["shuffle"] = pst.shuffle;
+        j["repeat"] = pst.repeat;
+        j["track_id"] = pst.track_id;
+        j["video_id"] = pst.video_id;
+        j["title"] = pst.title;
+        j["artist"] = pst.artist;
+        j["thumbnail_url"] = pst.thumbnail_url;
+        j["is_video"] = pst.is_video;
+        j["queue_size"] = pst.queue_size;
+        return j;
+    };
+
+    // Helper: read small JSON body (<= 64 KB)
+    auto read_small_body = [&]() -> std::optional<std::string> {
+        std::uint64_t content_len = 0;
+        if (auto it = headers.find("content-length"); it != headers.end()) {
+            try { content_len = std::stoull(it->second); } catch (...) {}
+        }
+        if (content_len > 65536ULL) return std::nullopt;
+        std::string payload = body_prefix;
+        std::vector<char> io_buf(4096);
+        while (payload.size() < content_len && running_.load()) {
+            const auto to_read = static_cast<int>(std::min<std::uint64_t>(io_buf.size(), content_len - payload.size()));
+            const int n = recv(cs, io_buf.data(), to_read, 0);
+            if (n <= 0) break;
+            payload.append(io_buf.data(), static_cast<std::size_t>(n));
+        }
+        if (payload.size() > content_len) payload.resize(static_cast<std::size_t>(content_len));
+        return payload;
+    };
+
+    // 1b. GET /api/connect/state (VELOX Connect live PC playback telemetry)
+    if (method == "GET" && target == "/api/connect/state") {
+        send_json_response(cs, 200, "OK", build_connect_state_json().dump());
+        guard();
+        return;
+    }
+
+    // 1c. POST /api/connect/command (VELOX Connect remote control: play/pause/next/prev/seek/volume/shuffle/repeat)
+    if (method == "POST" && target == "/api/connect/command") {
+        const auto body_opt = read_small_body();
+        if (!body_opt) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid body"})");
+            guard();
+            return;
+        }
+        nlohmann::json jreq;
+        try {
+            jreq = nlohmann::json::parse(*body_opt);
+        } catch (...) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid JSON"})");
+            guard();
+            return;
+        }
+        const std::string action = jreq.value("action", "");
+        const std::int64_t arg_i64 = jreq.value("position_ms", jreq.value("arg_i64", static_cast<std::int64_t>(0)));
+        const double arg_f64 = jreq.value("volume", jreq.value("arg_f64", 0.0));
+        const std::string arg_str = jreq.contains("track") ? jreq["track"].dump() : jreq.value("arg_str", "");
+
+        ConnectCommandHandler handler;
+        {
+            std::scoped_lock lk(connect_cb_mutex_);
+            handler = connect_command_handler_;
+        }
+        bool handled = false;
+        if (handler && !action.empty()) {
+            try {
+                handled = handler(action, arg_i64, arg_f64, arg_str);
+            } catch (...) {
+                handled = false;
+            }
+        }
+        {
+            std::scoped_lock lk(mutex_);
+            status_.last_event = std::format("Connect: {}", action.empty() ? "cmd" : action);
+        }
+        auto resp = build_connect_state_json();
+        resp["ok"] = handled;
+        send_json_response(cs, handled ? 200 : 400, handled ? "OK" : "Bad Request", resp.dump());
+        guard();
+        return;
+    }
+
+    // 1d. POST /api/connect/handoff-to-pc (Phone -> PC seamless millisecond handoff)
+    if (method == "POST" && target == "/api/connect/handoff-to-pc") {
+        const auto body_opt = read_small_body();
+        if (!body_opt) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid body"})");
+            guard();
+            return;
+        }
+        nlohmann::json jreq;
+        try {
+            jreq = nlohmann::json::parse(*body_opt);
+        } catch (...) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid JSON"})");
+            guard();
+            return;
+        }
+        const std::int64_t pos_ms = jreq.value("position_ms", static_cast<std::int64_t>(0));
+        const double auto_play = jreq.value("auto_play", true) ? 1.0 : 0.0;
+        ConnectCommandHandler handler;
+        {
+            std::scoped_lock lk(connect_cb_mutex_);
+            handler = connect_command_handler_;
+        }
+        bool handled = false;
+        if (handler) {
+            try {
+                handled = handler("handoff_to_pc", pos_ms, auto_play, jreq.dump());
+            } catch (...) {
+                handled = false;
+            }
+        }
+        {
+            std::scoped_lock lk(mutex_);
+            status_.last_event = std::format("Telefondan aktarildi: {}", jreq.value("title", "Sarki"));
+        }
+        auto resp = build_connect_state_json();
+        resp["ok"] = handled;
+        send_json_response(cs, handled ? 200 : 400, handled ? "OK" : "Bad Request", resp.dump());
         guard();
         return;
     }

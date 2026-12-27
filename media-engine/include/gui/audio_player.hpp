@@ -83,6 +83,7 @@ public:
     StudioAudioPlayer& operator=(const StudioAudioPlayer&) = delete;
 
     void play_track(const core::LibraryTrack& track, const std::vector<core::LibraryTrack>& queue_ctx);
+    void play_track_at(const core::LibraryTrack& track, std::uint64_t start_pos_ms, bool start_paused = false);
     void play_search_track(const core::SearchTrack& item, const std::vector<core::SearchTrack>& list_ctx);
     void play_queue_index(int index);
     void add_to_queue(const core::LibraryTrack& track);
@@ -90,6 +91,7 @@ public:
     void clear_upcoming_queue();
 
     void toggle_play_pause();
+    void set_paused(bool paused);
     void stop();
     void skip_next();
     void skip_previous();
@@ -149,12 +151,14 @@ private:
     double sleep_accum_sec_{0.0};
     double sponsor_toast_until_{0.0};
 
+    std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
+    std::mutex worker_lifecycle_mutex_;
     std::unique_ptr<std::thread> worker_thread_;
     std::unique_ptr<std::thread> sidecar_thread_;
 
-    void start_load_index(int index);
-    void stop_worker_locked();
-    void playback_worker(std::uint64_t gen, core::LibraryTrack track);
+    void start_load_index(int index, std::uint64_t initial_seek_ms = 0, bool start_paused = false);
+    void stop_worker_safe();
+    void playback_worker(std::uint64_t gen, core::LibraryTrack track, std::uint64_t initial_seek_ms, bool start_paused);
     void fetch_sidecar_async(std::uint64_t gen, core::LibraryTrack track);
     void on_track_ended();
 };

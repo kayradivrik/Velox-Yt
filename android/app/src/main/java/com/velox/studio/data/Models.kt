@@ -61,7 +61,11 @@ data class AppSettings(
     val profileName: String = "",
     val profileBio: String = "",
     val profileAvatarPath: String = "",
-    val profileCompleted: Boolean = false
+    val profileCompleted: Boolean = false,
+    val lastConnectPcIp: String = "",
+    val lastConnectPcPort: Int = 48721,
+    val lastConnectPcPin: String = "",
+    val lastConnectPcName: String = ""
 )
 
 @Serializable

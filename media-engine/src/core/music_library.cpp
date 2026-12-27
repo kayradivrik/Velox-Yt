@@ -143,12 +143,16 @@ void MusicLibrary::load_locked() {
             stats_.total_listened_seconds = st.value("total_listened_seconds", static_cast<std::uint64_t>(0));
             if (st.contains("artist_plays") && st["artist_plays"].is_object()) {
                 for (const auto& [k, v] : st["artist_plays"].items()) {
-                    stats_.artist_plays[k] = v.get<std::uint64_t>();
+                    if (v.is_number_unsigned() || v.is_number_integer()) {
+                        stats_.artist_plays[k] = static_cast<std::uint64_t>(std::max<std::int64_t>(0, v.get<std::int64_t>()));
+                    }
                 }
             }
             if (st.contains("artist_seconds") && st["artist_seconds"].is_object()) {
                 for (const auto& [k, v] : st["artist_seconds"].items()) {
-                    stats_.artist_seconds[k] = v.get<std::uint64_t>();
+                    if (v.is_number_unsigned() || v.is_number_integer()) {
+                        stats_.artist_seconds[k] = static_cast<std::uint64_t>(std::max<std::int64_t>(0, v.get<std::int64_t>()));
+                    }
                 }
             }
             if (st.contains("track_stats") && st["track_stats"].is_object()) {
@@ -214,7 +218,7 @@ void MusicLibrary::save_locked() const {
         {"avatar_path", profile_.avatar_path}
     };
 
-    write_atomic_file(path_, root.dump(2));
+    write_atomic_file(path_, root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 
 void MusicLibrary::upsert_track(const LibraryTrack& track) {
@@ -377,9 +381,15 @@ void MusicLibrary::add_listened_seconds(const LibraryTrack& track, std::uint64_t
 }
 
 void MusicLibrary::update_profile(std::string_view name, std::string_view bio, std::string_view avatar_path) {
+    auto safe_utf8_trim = [](std::string_view sv, std::size_t max_bytes) -> std::string {
+        if (sv.size() <= max_bytes) return std::string(sv);
+        std::size_t end = max_bytes;
+        while (end > 0 && (static_cast<unsigned char>(sv[end]) & 0xC0u) == 0x80u) --end;
+        return std::string(sv.substr(0, end));
+    };
     std::lock_guard lock(mutex_);
-    profile_.name = std::string(name).substr(0, 28);
-    profile_.bio = std::string(bio).substr(0, 64);
+    profile_.name = safe_utf8_trim(name, 48);
+    profile_.bio = safe_utf8_trim(bio, 128);
     profile_.avatar_path = std::string(avatar_path);
     save_locked();
 }

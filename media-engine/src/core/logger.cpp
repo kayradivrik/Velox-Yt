@@ -114,6 +114,23 @@ LONG WINAPI velox_unhandled_exception_filter(EXCEPTION_POINTERS* ep) {
 #endif
 
 void Logger::install_crash_handler() {
+    std::set_terminate([]() {
+        try {
+            if (auto ep = std::current_exception()) {
+                try {
+                    std::rethrow_exception(ep);
+                } catch (const std::exception& ex) {
+                    Logger::instance().error("Crash", "std::terminate with exception: {}", ex.what());
+                } catch (...) {
+                    Logger::instance().error("Crash", "std::terminate with unknown exception");
+                }
+            } else {
+                Logger::instance().error("Crash", "std::terminate called without active exception");
+            }
+            Logger::instance().flush();
+        } catch (...) {}
+        std::abort();
+    });
 #ifdef _WIN32
     SetUnhandledExceptionFilter(velox_unhandled_exception_filter);
 #endif

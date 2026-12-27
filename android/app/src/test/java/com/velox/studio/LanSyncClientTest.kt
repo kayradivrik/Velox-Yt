@@ -43,4 +43,39 @@ class LanSyncClientTest {
             LanSyncClient.sha256Hex("abc".toByteArray(Charsets.UTF_8))
         )
     }
+
+    @Test
+    fun parseConnectState_parsesPcPlaybackTelemetryCleanly() {
+        val raw = """
+            {
+              "ok": true,
+              "host": "KAYRA-PC",
+              "has_track": true,
+              "is_playing": true,
+              "position_ms": 134500,
+              "duration_ms": 218000,
+              "volume": 0.82,
+              "shuffle": true,
+              "repeat": 2,
+              "track_id": "yt_abc12345678",
+              "video_id": "abc12345678",
+              "title": "Mesela Yani",
+              "artist": "Kayra",
+              "queue_size": 12
+            }
+        """.trimIndent()
+        val st = LanSyncClient.parseConnectState(raw)
+        assertEquals("KAYRA-PC", st.hostName)
+        assertTrue(st.hasTrack)
+        assertTrue(st.isPlaying)
+        assertEquals(134500L, st.positionMs)
+        assertEquals(218000L, st.durationMs)
+        assertEquals(0.82f, st.volume, 0.001f)
+        assertTrue(st.shuffle)
+        assertEquals(2, st.repeat)
+        assertEquals("abc12345678", st.videoId)
+        assertEquals("Mesela Yani", st.title)
+        assertEquals("Kayra", st.artist)
+        assertEquals(12, st.queueSize)
+    }
 }

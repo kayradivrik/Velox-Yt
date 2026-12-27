@@ -424,6 +424,7 @@ class PlayerController(
     fun playSingleTrack(track: LibraryTrack, queueContext: List<LibraryTrack> = listOf(track)) {
         consecutiveFailures = 0
         restoredPendingSeekMs = 0L
+        pendingAutoPlayAfterLoad = true
         val q = if (queueContext.isEmpty()) listOf(track) else queueContext
         val idx = q.indexOfFirst { it.id == track.id || it.videoId == track.videoId }.coerceAtLeast(0)
         _state.value = _state.value.copy(
@@ -434,6 +435,30 @@ class PlayerController(
             playbackError = ""
         )
         loadAndPlayIndex(idx, skipDepth = 0)
+    }
+
+    /**
+     * Seamless VELOX Connect Handoff: starts playing a handed-off PC track at the exact millisecond!
+     */
+    fun playHandoffTrack(track: LibraryTrack, positionMs: Long, autoPlay: Boolean = true) {
+        consecutiveFailures = 0
+        restoredPendingSeekMs = 0L
+        pendingAutoPlayAfterLoad = autoPlay
+        val offline = libraryStore.findDownloadedAudio(track.videoId)
+        val resolved = offline ?: track
+        _state.value = _state.value.copy(
+            queue = listOf(resolved),
+            currentIndex = 0,
+            currentTrack = resolved,
+            isBuffering = true,
+            positionMs = positionMs.coerceAtLeast(0L),
+            playbackError = ""
+        )
+        loadAndPlayIndex(0, skipDepth = 0, initialSeekMs = positionMs.coerceAtLeast(0L))
+    }
+
+    fun pausePlayback() {
+        controller?.pause()
     }
 
     /**

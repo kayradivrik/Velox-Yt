@@ -797,9 +797,9 @@ TEST_CASE("MusicLibrary atomic persistence, soft-delete undo, playlists, stats a
     REQUIRE(lib2.playlists().size() == 1);
 }
 
-TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loopback ping", "[lansync]") {
+TEST_CASE("LanSyncServer PIN security, VELOX Connect remote/handoff, filename sanitization, and live HTTP loopback", "[lansync]") {
     const std::string pin = LanSyncServer::generate_pin();
-    REQUIRE(pin.size() == 6);
+    REQUIRE(pin.size() == 4);
     const std::string safe = LanSyncServer::sanitize_upload_filename("../../etc/passwd");
     REQUIRE(safe.find('/') == std::string::npos);
     REQUIRE(safe.find('\\') == std::string::npos);
@@ -809,10 +809,34 @@ TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loop
     ScopedTempDir tmp("lansync");
     MusicLibrary lib(tmp.path / "lib.json");
     LanSyncServer srv(lib, tmp.path / "dl");
+    srv.set_custom_pin("4829");
+    std::string last_action;
+    std::int64_t last_pos = -1;
+    double last_vol = -1.0;
+    srv.set_connect_callbacks(
+        [&]() {
+            ConnectPlaybackState s;
+            s.has_track = true;
+            s.is_playing = true;
+            s.position_ms = 84000;
+            s.duration_ms = 210000;
+            s.volume = 0.75f;
+            s.video_id = "dQw4w9WgXcQ";
+            s.title = "Never Gonna Give You Up";
+            s.artist = "Rick Astley";
+            return s;
+        },
+        [&](const std::string& action, std::int64_t arg_i64, double arg_f64, const std::string&) {
+            last_action = action;
+            last_pos = arg_i64;
+            last_vol = arg_f64;
+            return true;
+        });
+
     REQUIRE(srv.start(48739));
     const auto st = srv.status();
     REQUIRE(st.running);
-    REQUIRE(st.pin.size() == 6);
+    REQUIRE(st.pin == "4829");
 
     HttpClient hc;
     // Wrong PIN must be rejected with 401
@@ -825,6 +849,36 @@ TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loop
     REQUIRE(good.has_value());
     REQUIRE(good->status_code == 200);
     REQUIRE(good->body.find("\"ok\":true") != std::string::npos);
+    REQUIRE(good->body.find("\"connect_supported\":true") != std::string::npos);
+
+    // VELOX Connect: live playback telemetry + remote command + phone->PC millisecond handoff
+    auto cstate = hc.get("http://127.0.0.1:48739/api/connect/state", {{"X-Velox-Pin", st.pin}});
+    REQUIRE(cstate.has_value());
+    REQUIRE(cstate->status_code == 200);
+    REQUIRE(cstate->body.find("dQw4w9WgXcQ") != std::string::npos);
+
+    auto ccmd = hc.post_json(
+        "http://127.0.0.1:48739/api/connect/command",
+        R"({"action":"volume","volume":0.55})",
+        {{"X-Velox-Pin", st.pin}});
+    REQUIRE(ccmd.has_value());
+    REQUIRE(ccmd->status_code == 200);
+    REQUIRE(last_action == "volume");
+    REQUIRE(last_vol == Catch::Approx(0.55));
+
+    auto chandoff = hc.post_json(
+        "http://127.0.0.1:48739/api/connect/handoff-to-pc",
+        R"({"video_id":"abc12345678","title":"Mesela Yani","artist":"Kayra","position_ms":91500,"auto_play":true})",
+        {{"X-Velox-Pin", st.pin}});
+    REQUIRE(chandoff.has_value());
+    REQUIRE(chandoff->status_code == 200);
+    REQUIRE(last_action == "handoff_to_pc");
+    REQUIRE(last_pos == 91500);
+
+    // Rotate PIN dynamically
+    const std::string rotated = srv.rotate_pin();
+    REQUIRE(rotated.size() == 4);
+    srv.set_custom_pin(st.pin);
 
     // Bidirectional playlist/likes metadata sync via POST /api/sync-meta
     auto meta_resp = hc.post_json(

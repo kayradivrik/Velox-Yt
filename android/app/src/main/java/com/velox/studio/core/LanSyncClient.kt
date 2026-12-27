@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -79,6 +80,25 @@ data class RemotePcCatalog(
     val fileTransferEnabled: Boolean = false
 )
 
+data class PcConnectState(
+    val hostName: String = "",
+    val hasTrack: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Float = 0.9f,
+    val shuffle: Boolean = false,
+    val repeat: Int = 0,
+    val trackId: String = "",
+    val videoId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val thumbnailUrl: String = "",
+    val isVideo: Boolean = false,
+    val queueSize: Int = 0
+)
+
 /**
  * 100% Local Wi-Fi PC <-> Android Sync Client (Zero Cloud, Zero Mobile Data).
  * Talks directly to VELOX Studio Desktop's embedded LanSyncServer (TCP 48721 + UDP 48722).
@@ -94,6 +114,14 @@ object LanSyncClient {
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val connectClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
             .build()
     }
 
@@ -632,5 +660,126 @@ object LanSyncClient {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, "Bluetooth / Paylaş"))
+    }
+
+    // =========================================================================
+    // VELOX Connect (Spotify Connect / Apple Continuity over 100% Local Wi-Fi)
+    // =========================================================================
+
+    fun parseConnectState(body: String, fallbackHost: String = "VELOX-PC"): PcConnectState {
+        val o = json.parseToJsonElement(body).jsonObject
+        return PcConnectState(
+            hostName = o["host"]?.jsonPrimitive?.content ?: fallbackHost,
+            hasTrack = o["has_track"]?.jsonPrimitive?.booleanOrNull ?: false,
+            isPlaying = o["is_playing"]?.jsonPrimitive?.booleanOrNull ?: false,
+            isBuffering = o["is_buffering"]?.jsonPrimitive?.booleanOrNull ?: false,
+            positionMs = o["position_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
+            durationMs = o["duration_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
+            volume = (o["volume"]?.jsonPrimitive?.doubleOrNull ?: 0.9).toFloat().coerceIn(0f, 1f),
+            shuffle = o["shuffle"]?.jsonPrimitive?.booleanOrNull ?: false,
+            repeat = o["repeat"]?.jsonPrimitive?.intOrNull ?: 0,
+            trackId = o["track_id"]?.jsonPrimitive?.content ?: "",
+            videoId = o["video_id"]?.jsonPrimitive?.content ?: "",
+            title = o["title"]?.jsonPrimitive?.content ?: "",
+            artist = o["artist"]?.jsonPrimitive?.content ?: "",
+            thumbnailUrl = o["thumbnail_url"]?.jsonPrimitive?.content ?: "",
+            isVideo = o["is_video"]?.jsonPrimitive?.booleanOrNull ?: false,
+            queueSize = o["queue_size"]?.jsonPrimitive?.intOrNull ?: 0
+        )
+    }
+
+    suspend fun fetchConnectState(
+        ip: String,
+        port: Int,
+        pin: String
+    ): Result<PcConnectState> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = buildBaseUrl(ip, port)
+            val req = Request.Builder()
+                .url("$base/api/connect/state")
+                .header("X-Velox-Pin", pin.trim())
+                .get()
+                .build()
+            connectClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (resp.code == 429) error("Çok fazla yanlış PIN denemesi (120sn kilit)")
+                if (!resp.isSuccessful) error("PC erişilemiyor (HTTP ${resp.code})")
+                parseConnectState(resp.body?.string().orEmpty(), ip)
+            }
+        }
+    }
+
+    suspend fun sendConnectCommand(
+        ip: String,
+        port: Int,
+        pin: String,
+        action: String,
+        positionMs: Long = 0L,
+        volume: Float = 0f,
+        track: LibraryTrack? = null
+    ): Result<PcConnectState> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = buildBaseUrl(ip, port)
+            val payload = buildJsonObject {
+                put("action", action)
+                if (action == "seek" || action == "play_track") put("position_ms", positionMs)
+                if (action == "volume") put("volume", volume.toDouble())
+                if (track != null) {
+                    put("track", buildJsonObject {
+                        put("track_id", track.id)
+                        put("video_id", track.videoId)
+                        put("title", track.title)
+                        put("artist", track.artist)
+                        put("duration_seconds", track.durationSeconds)
+                        put("thumbnail_url", track.thumbnailUrl)
+                    })
+                }
+            }.toString()
+
+            val req = Request.Builder()
+                .url("$base/api/connect/command")
+                .header("X-Velox-Pin", pin.trim())
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            connectClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (!resp.isSuccessful) error("Komut iletilemedi (HTTP ${resp.code})")
+                parseConnectState(resp.body?.string().orEmpty(), ip)
+            }
+        }
+    }
+
+    suspend fun handoffToPc(
+        ip: String,
+        port: Int,
+        pin: String,
+        track: LibraryTrack,
+        positionMs: Long,
+        autoPlay: Boolean = true
+    ): Result<PcConnectState> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = buildBaseUrl(ip, port)
+            val payload = buildJsonObject {
+                put("track_id", track.id)
+                put("video_id", track.videoId)
+                put("title", track.title)
+                put("artist", track.artist)
+                put("duration_seconds", track.durationSeconds)
+                put("thumbnail_url", track.thumbnailUrl)
+                put("position_ms", positionMs.coerceAtLeast(0L))
+                put("auto_play", autoPlay)
+            }.toString()
+
+            val req = Request.Builder()
+                .url("$base/api/connect/handoff-to-pc")
+                .header("X-Velox-Pin", pin.trim())
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            connectClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (!resp.isSuccessful) error("PC'ye aktarılamadı (HTTP ${resp.code})")
+                parseConnectState(resp.body?.string().orEmpty(), ip)
+            }
+        }
     }
 }

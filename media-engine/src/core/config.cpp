@@ -103,10 +103,12 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     }
     cfg.ui_scale = std::clamp(j.value("ui_scale", cfg.ui_scale), 0.85f, 1.35f);
     if (const std::string od = j.value("output_dir", ""); !od.empty()) {
-        cfg.output_dir = std::filesystem::path(od);
+        std::u8string u8(reinterpret_cast<const char8_t*>(od.data()), od.size());
+        cfg.output_dir = std::filesystem::path(u8);
     }
     if (const std::string bg = j.value("bg_image_path", ""); !bg.empty()) {
-        cfg.bg_image_path = std::filesystem::path(bg);
+        std::u8string u8(reinterpret_cast<const char8_t*>(bg.data()), bg.size());
+        cfg.bg_image_path = std::filesystem::path(u8);
     }
     cfg.bg_image_opacity = std::clamp(j.value("bg_image_opacity", cfg.bg_image_opacity), 0.0f, 1.0f);
     cfg.surface_opacity = std::clamp(j.value("surface_opacity", cfg.surface_opacity), 0.45f, 1.0f);
@@ -138,6 +140,8 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     cfg.total_downloads_completed = j.value("total_downloads_completed", cfg.total_downloads_completed);
     cfg.total_bytes_downloaded = j.value("total_bytes_downloaded", cfg.total_bytes_downloaded);
     cfg.github_repo = j.value("github_repo", cfg.github_repo);
+    cfg.connect_pin = j.value("connect_pin", cfg.connect_pin);
+    cfg.connect_auto_start = j.value("connect_auto_start", cfg.connect_auto_start);
     return cfg;
 }
 
@@ -148,6 +152,10 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         std::filesystem::create_directories(target.parent_path(), ec);
     }
 
+    auto path_u8 = [](const std::filesystem::path& p) -> std::string {
+        const auto u8 = p.u8string();
+        return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+    };
     json j = {
         {"version", 1},
         {"language", language},
@@ -155,8 +163,8 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"use_custom_accent", use_custom_accent},
         {"custom_accent_hex", custom_accent_hex},
         {"ui_scale", ui_scale},
-        {"output_dir", output_dir.string()},
-        {"bg_image_path", bg_image_path.string()},
+        {"output_dir", path_u8(output_dir)},
+        {"bg_image_path", path_u8(bg_image_path)},
         {"bg_image_opacity", bg_image_opacity},
         {"surface_opacity", surface_opacity},
         {"window_opacity", window_opacity},
@@ -184,7 +192,9 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"start_minimized", start_minimized},
         {"total_downloads_completed", total_downloads_completed},
         {"total_bytes_downloaded", total_bytes_downloaded},
-        {"github_repo", github_repo}
+        {"github_repo", github_repo},
+        {"connect_pin", connect_pin},
+        {"connect_auto_start", connect_auto_start}
     };
 
     auto tmp = target;
@@ -195,7 +205,7 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
             return make_error(ErrorCode::IoError,
                               std::format("Cannot write config file: {}", tmp.string()));
         }
-        const std::string body = j.dump(2);
+        const std::string body = j.dump(2, ' ', false, json::error_handler_t::replace);
         out.write(body.data(), static_cast<std::streamsize>(body.size()));
         out.flush();
         if (!out) {
