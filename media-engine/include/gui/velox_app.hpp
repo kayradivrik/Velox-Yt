@@ -1,9 +1,13 @@
 #pragma once
 
 #include "core/config.hpp"
+#include "core/http_client.hpp"
 #include "core/i18n.hpp"
 #include "core/logger.hpp"
+#include "core/music_library.hpp"
+#include "core/music_services.hpp"
 #include "core/updater.hpp"
+#include "gui/audio_player.hpp"
 #include "gui/download_manager.hpp"
 #include "gui/theme.hpp"
 #include "gui/win32_platform.hpp"
@@ -17,6 +21,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -75,13 +81,20 @@ private:
     };
 
     enum class StudioPage : std::uint8_t {
-        Queue = 0,
-        Stats = 1
+        Discover = 0,
+        Search = 1,
+        Library = 2,
+        Queue = 3,
+        Stats = 4,
+        Artist = 5
     };
 
     ID3D11Device* device_{nullptr};
     Win32Platform& platform_;
     DownloadManager manager_;
+    core::HttpClient studio_http_;
+    core::MusicLibrary music_library_;
+    std::unique_ptr<StudioAudioPlayer> audio_player_;
     UiFonts fonts_;
 
     ThemeId theme_{ThemeId::Obsidian};
@@ -132,7 +145,85 @@ private:
     std::unique_ptr<std::jthread> update_thread_;
     std::string diag_status_text_;
     int settings_tab_{0}; // 0=Appearance, 1=Engine & Network, 2=Behavior & Updates
-    StudioPage active_page_{StudioPage::Queue};
+    StudioPage active_page_{StudioPage::Discover};
+    StudioPage prev_page_before_artist_{StudioPage::Discover};
+
+    // v5.0.0 Unified Desktop Music Studio State (100% parity with Android v4.2.0)
+    bool dynamic_cover_accent_{false};
+    bool has_adaptive_accent_{false};
+    float adaptive_accent_rgb_[3]{0.863f, 0.149f, 0.149f};
+    std::string adaptive_accent_video_id_;
+
+    // Discover & Moods
+    int discover_mood_idx_{0};
+    mutable std::mutex studio_async_mutex_;
+    bool discover_loading_{false};
+    std::string discover_error_;
+    std::vector<core::SearchTrack> discover_tracks_;
+    std::unique_ptr<std::thread> discover_thread_;
+
+    // YouTube Music / Universal Search
+    char music_search_buf_[512]{};
+    int search_filter_idx_{0}; // 0=All, 1=Songs, 2=Videos
+    bool search_loading_{false};
+    std::string search_error_;
+    std::vector<core::SearchTrack> search_results_;
+    std::unique_ptr<std::thread> search_thread_;
+
+    // Editorial Artist Profile (stack navigation)
+    std::vector<std::string> artist_stack_;
+    bool artist_loading_{false};
+    std::string artist_error_;
+    core::ArtistProfile artist_profile_;
+    std::unique_ptr<std::thread> artist_thread_;
+
+    // Library View & Playlist Management
+    int library_tab_idx_{0};  // 0=Music, 1=Liked, 2=Playlists, 3=Videos
+    int library_sort_idx_{0}; // 0=Newest, 1=A-Z, 2=Artist
+    char library_filter_buf_[256]{};
+    std::string active_playlist_id_;
+    char new_playlist_name_buf_[128]{};
+    std::string add_to_pl_track_id_;
+    std::string library_status_toast_;
+    double library_toast_until_{0.0};
+
+    // 5-Second Undoable Track Delete
+    std::optional<core::DetachedTrack> pending_undo_delete_;
+    double undo_delete_deadline_{0.0};
+
+    // Studio Modals (Lyrics, 5-Band EQ, Player Queue/Similar, Spotify/M3U Importer, Profile)
+    bool show_lyrics_modal_{false};
+    std::set<int> selected_lyric_lines_;
+    std::string lyrics_export_notice_;
+    bool show_eq_modal_{false};
+    bool show_player_queue_modal_{false};
+    bool show_bulk_playlist_modal_{false};
+    char bulk_playlist_name_buf_[128]{"Imported Playlist"};
+    char bulk_playlist_text_buf_[32768]{};
+    bool bulk_auto_download_{false};
+    std::atomic<bool> bulk_import_busy_{false};
+    std::atomic<int> bulk_import_done_{0};
+    std::atomic<int> bulk_import_total_{0};
+    std::string bulk_import_status_;
+    std::unique_ptr<std::thread> bulk_import_thread_;
+
+    bool show_profile_modal_{false};
+    char profile_name_buf_[128]{};
+    char profile_bio_buf_[256]{};
+    std::string profile_avatar_path_;
+    Texture2D profile_avatar_tex_;
+
+    // Async URL Thumbnail Cache for Discover / Search / Artist / Library / Player
+    std::map<std::string, Texture2D> url_thumb_textures_;
+    std::map<std::string, std::array<float, 3>> url_dominant_rgb_;
+    std::set<std::string> thumb_fetch_inflight_;
+    std::mutex thumb_pending_mutex_;
+    struct PendingThumb {
+        std::string url;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::vector<PendingThumb> pending_thumbs_;
+    std::set<std::uint64_t> indexed_completed_jobs_;
 
     Texture2D bg_wallpaper_tex_;
 
@@ -227,6 +318,33 @@ private:
     void render_batch_modal();
     void render_command_palette();
     void render_power_countdown_modal();
+
+    // v5.0.0 Unified Music Studio Views & Helpers (implemented in studio_views.cpp)
+    void poll_studio_background_work(const std::vector<DownloadJobSnapshot>& jobs);
+    void request_url_thumbnail(const std::string& url);
+    ID3D11ShaderResourceView* get_url_thumbnail(const std::string& url);
+    void start_async_discover(int mood_idx);
+    void start_async_music_search(std::string query);
+    void open_artist_profile(std::string artist_name);
+    void navigate_artist_back();
+    void enqueue_track_audio_download(const core::SearchTrack& t);
+    void start_async_bulk_playlist_import();
+    void load_profile_avatar_texture(const std::string& path);
+    void commit_pending_undo_delete_if_expired();
+    void export_lyrics_share_card(const StudioPlaybackSnapshot& snap);
+
+    void render_discover_view(float width, float height);
+    void render_search_view(float width, float height);
+    void render_artist_view(float width, float height);
+    void render_library_view(float width, float height);
+    void render_wrapped_section(float inner_w);
+    void render_player_dock(float width);
+    void render_undo_delete_banner(float width);
+    void render_lyrics_modal();
+    void render_eq_modal();
+    void render_player_queue_modal();
+    void render_bulk_playlist_modal();
+    void render_profile_modal();
 
     // Bespoke monochrome vector primitives
     void draw_velox_mark(ImDrawList* dl, ImVec2 pos, float size) const;

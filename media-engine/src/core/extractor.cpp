@@ -1,4 +1,5 @@
 #include "core/extractor.hpp"
+#include "core/social_extractors.hpp"
 #include "core/logger.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1914,6 +1915,7 @@ Result<MediaInfo> GenericWebExtractor::extract(std::string_view url, std::stop_t
 
 ExtractorRegistry::ExtractorRegistry(const HttpClient& http) {
     extractors_.push_back(std::make_unique<YouTubeExtractor>(http));
+    extractors_.push_back(std::make_unique<SocialMediaExtractor>(http));
     extractors_.push_back(std::make_unique<GenericWebExtractor>(http));
 }
 

@@ -8,7 +8,10 @@
 #include "core/http_client.hpp"
 #include "core/i18n.hpp"
 #include "core/logger.hpp"
+#include "core/music_library.hpp"
+#include "core/music_services.hpp"
 #include "core/muxer.hpp"
+#include "core/social_extractors.hpp"
 #include "core/stream_manifest.hpp"
 #include "core/updater.hpp"
 
@@ -602,4 +605,193 @@ TEST_CASE("MediaMuxer transcodes WAV to MP3 320k and FLAC with metadata", "[muxe
     REQUIRE_FALSE(hc.has_cookie_file());
     hc.set_cookie_file("cookies.txt");
     REQUIRE(hc.has_cookie_file());
+}
+
+TEST_CASE("SocialMediaExtractor detects platforms and parses Bandcamp/X/Reddit payloads", "[social]") {
+    REQUIRE(SocialMediaExtractor::detect_platform("https://soundcloud.com/artist/track") == SocialPlatform::SoundCloud);
+    REQUIRE(SocialMediaExtractor::detect_platform("https://artist.bandcamp.com/track/demo") == SocialPlatform::Bandcamp);
+    REQUIRE(SocialMediaExtractor::detect_platform("https://x.com/user/status/1234567890") == SocialPlatform::TwitterX);
+    REQUIRE(SocialMediaExtractor::detect_platform("https://www.reddit.com/r/videos/comments/abc/title/") == SocialPlatform::Reddit);
+    REQUIRE(SocialMediaExtractor::detect_platform("https://www.tiktok.com/@user/video/12345") == SocialPlatform::TikTok);
+    REQUIRE(SocialMediaExtractor::detect_platform("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == SocialPlatform::Unknown);
+
+    // Bandcamp HTML parser
+    const std::string bc_html =
+        R"(<html><meta property="og:image" content="https://f4.bcbits.com/img/a123_10.jpg"/>)"
+        R"(<script data-tralbum="{&quot;artist&quot;:&quot;Indie Band&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;Midnight Tape&quot;,&quot;duration&quot;:214.5,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t4.bcbits.com/stream/abc.mp3&quot;}}]}"></script></html>)";
+    auto bc = SocialMediaExtractor::parse_bandcamp_html(bc_html, "https://indie.bandcamp.com/track/midnight-tape");
+    REQUIRE(bc.has_value());
+    REQUIRE(bc->title == "Midnight Tape");
+    REQUIRE(bc->author == "Indie Band");
+    REQUIRE(bc->duration_seconds == 214);
+    REQUIRE(bc->formats.size() == 1);
+    REQUIRE(bc->formats[0].url == "https://t4.bcbits.com/stream/abc.mp3");
+
+    // X / Twitter FxTwitter JSON parser
+    const std::string tw_json = R"({
+        "tweet": {
+            "id": "1899999999999999",
+            "text": "Testing native video extraction",
+            "author": {"name": "VELOX Studio", "screen_name": "velox"},
+            "media": {
+                "videos": [{
+                    "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1280x720/clip.mp4",
+                    "width": 1280,
+                    "height": 720,
+                    "duration": 42,
+                    "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/1.jpg"
+                }]
+            }
+        }
+    })";
+    auto tw = SocialMediaExtractor::parse_twitter_fx_json(tw_json, "https://x.com/velox/status/1899999999999999");
+    REQUIRE(tw.has_value());
+    REQUIRE(tw->author == "VELOX Studio");
+    REQUIRE(tw->formats.size() == 1);
+    REQUIRE(tw->formats[0].height == 720);
+
+    // Reddit JSON parser (video + adaptive DASH audio)
+    const std::string rd_json = R"([{
+        "data": {
+            "children": [{
+                "data": {
+                    "id": "r123",
+                    "title": "Cool Demo Clip",
+                    "author": "kayra",
+                    "subreddit_name_prefixed": "r/programming",
+                    "secure_media": {
+                        "reddit_video": {
+                            "fallback_url": "https://v.redd.it/abc123/DASH_720.mp4?source=fallback",
+                            "width": 1280,
+                            "height": 720,
+                            "duration": 18,
+                            "has_audio": true
+                        }
+                    }
+                }
+            }]
+        }
+    }])";
+    auto rd = SocialMediaExtractor::parse_reddit_json(
+        rd_json,
+        "https://www.reddit.com/r/programming/comments/r123/demo/",
+        "https://v.redd.it/abc123/DASH_AUDIO_128.mp4");
+    REQUIRE(rd.has_value());
+    REQUIRE(rd->title == "Cool Demo Clip");
+    REQUIRE(rd->formats.size() == 2); // DASH_720 video + DASH_AUDIO_128 audio
+}
+
+TEST_CASE("MusicServices metadata cleaning, classifier, LRC lyrics, SponsorBlock and bulk importer", "[music]") {
+    auto [t1, a1] = clean_display_metadata("Nirvana - Smells Like Teen Spirit (Official Music Video)", "NirvanaVEVO");
+    REQUIRE(t1 == "Smells Like Teen Spirit");
+    REQUIRE(a1 == "Nirvana");
+
+    auto [t2, a2] = clean_display_metadata("Prensesin Uykusuyum", "Redd - Topic");
+    REQUIRE(t2 == "Prensesin Uykusuyum");
+    REQUIRE(a2 == "Redd");
+
+    REQUIRE(is_likely_music_track("Prensesin Uykusuyum", "Redd - Topic", 266));
+    REQUIRE_FALSE(is_likely_music_track("Minecraft Survival Episode 42 Gameplay", "GamingChannel", 1840));
+    REQUIRE_FALSE(is_likely_music_track("Podcast #190 Full Interview", "TechTalk", 3600));
+
+    // LRC parser + active lyric index
+    const auto lines = parse_lrc_text("[00:05.50] First line\n[00:12.00] Second line\n[01:02.25] Third line\n");
+    REQUIRE(lines.size() == 3);
+    REQUIRE(lines[0].time_ms == 5500);
+    REQUIRE(lines[2].time_ms == 62250);
+    REQUIRE(active_lyric_index(lines, 3000) == -1);
+    REQUIRE(active_lyric_index(lines, 6000) == 0);
+    REQUIRE(active_lyric_index(lines, 15000) == 1);
+    REQUIRE(active_lyric_index(lines, 70000) == 2);
+
+    // SponsorBlock JSON parser
+    const auto segs = parse_sponsor_segments_json(R"([
+        {"category": "sponsor", "segment": [12.5, 45.0]},
+        {"category": "intro", "segment": [0.0, 8.2]}
+    ])");
+    REQUIRE(segs.size() == 2);
+    REQUIRE(segs[0].category == "intro"); // sorted by start_ms
+    REQUIRE(segs[0].end_ms == 8200);
+    REQUIRE(segs[1].start_ms == 12500);
+
+    // Spotify / .m3u / Plain Text Bulk Importer
+    const auto queries = parse_bulk_playlist_text(
+        "#EXTM3U\n"
+        "#EXTINF:240,Redd - Prensesin Uykusuyum\n"
+        "C:\\Music\\redd.mp3\n"
+        "1. Nirvana - Smells Like Teen Spirit\n");
+    REQUIRE(queries.size() == 2);
+    REQUIRE(queries[0] == "Redd - Prensesin Uykusuyum");
+    REQUIRE(queries[1] == "Nirvana - Smells Like Teen Spirit");
+
+    const auto csv_queries = parse_bulk_playlist_text(
+        "Track Name,Artist Name(s),Album Name\n"
+        "\"Back to Black\",\"Amy Winehouse\",\"Back to Black\"\n");
+    REQUIRE(csv_queries.size() == 1);
+    REQUIRE(csv_queries[0] == "Amy Winehouse - Back to Black");
+
+    // Related artists extraction
+    std::vector<SearchTrack> tracks = {
+        {"id1", "Song A", "Redd", "3:30", 210, "https://img/1.jpg", ""},
+        {"id2", "Song B", "Duman", "4:10", 250, "https://img/2.jpg", ""},
+        {"id3", "Song C", "Mor ve Otesi", "3:50", 230, "https://img/3.jpg", ""},
+        {"id4", "Song D", "Duman", "3:40", 220, "https://img/4.jpg", ""}
+    };
+    const auto related = extract_related_artists("Redd", tracks, 5);
+    REQUIRE(related.size() == 2);
+    REQUIRE(related[0].name == "Duman");
+    REQUIRE(related[1].name == "Mor ve Otesi");
+}
+
+TEST_CASE("MusicLibrary atomic persistence, soft-delete undo, playlists, stats and backup", "[library]") {
+    ScopedTempDir tmp("musiclib");
+    const auto lib_path = tmp.path / "velox_library.json";
+
+    {
+        MusicLibrary lib(lib_path);
+        LibraryTrack t;
+        t.id = "yt_abc12345678";
+        t.video_id = "abc12345678";
+        t.title = "Prensesin Uykusuyum";
+        t.artist = "Redd";
+        t.duration_seconds = 266;
+        lib.upsert_track(t);
+        REQUIRE(lib.toggle_like(t.video_id));
+        REQUIRE(lib.is_liked(t.video_id));
+
+        auto pl = lib.create_playlist("Gece Listesi");
+        lib.add_track_to_playlist(pl.id, t.id);
+        lib.record_play_start(t);
+        lib.add_listened_seconds(t, 120);
+        lib.update_profile("Kayra", "VELOX Studio", "");
+
+        // Soft delete + Undo restore
+        auto detached = lib.detach_for_undo(t.id);
+        REQUIRE(detached.has_value());
+        REQUIRE(lib.tracks().empty());
+        lib.restore_detached(*detached);
+        REQUIRE(lib.tracks().size() == 1);
+        REQUIRE(lib.playlists()[0].track_ids.size() == 1);
+    }
+
+    // Reload from disk and verify atomic JSON persistence
+    MusicLibrary reloaded(lib_path);
+    REQUIRE(reloaded.tracks().size() == 1);
+    REQUIRE(reloaded.tracks()[0].title == "Prensesin Uykusuyum");
+    REQUIRE(reloaded.is_liked("abc12345678"));
+    REQUIRE(reloaded.playlists().size() == 1);
+    REQUIRE(reloaded.stats().total_plays == 1);
+    REQUIRE(reloaded.stats().total_listened_seconds == 120);
+    REQUIRE(reloaded.profile().name == "Kayra");
+
+    // Export and import backup JSON
+    const std::string backup = reloaded.export_backup_json();
+    const auto lib2_path = tmp.path / "velox_library_restore.json";
+    MusicLibrary lib2(lib2_path);
+    auto imp = lib2.import_backup_json(backup);
+    REQUIRE(imp.has_value());
+    REQUIRE(*imp >= 3); // track + liked_id + playlist
+    REQUIRE(lib2.tracks().size() == 1);
+    REQUIRE(lib2.is_liked("abc12345678"));
+    REQUIRE(lib2.playlists().size() == 1);
 }

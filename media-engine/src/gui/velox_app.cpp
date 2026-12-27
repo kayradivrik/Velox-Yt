@@ -112,21 +112,42 @@ VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
 
     load_persistent_config();
     manager_.load_queue();
+    audio_player_ = std::make_unique<StudioAudioPlayer>(music_library_, studio_http_);
+    const auto prof = music_library_.profile();
+    if (!prof.avatar_path.empty()) {
+        load_profile_avatar_texture(prof.avatar_path);
+    }
     apply_visual_settings();
+    start_async_discover(0);
 }
 
 VeloxApp::~VeloxApp() {
+    if (pending_undo_delete_.has_value()) {
+        music_library_.finalize_delete_file(pending_undo_delete_->track);
+        pending_undo_delete_.reset();
+    }
+    audio_player_.reset();
+    if (discover_thread_ && discover_thread_->joinable()) discover_thread_->detach();
+    if (search_thread_ && search_thread_->joinable()) search_thread_->detach();
+    if (artist_thread_ && artist_thread_->joinable()) artist_thread_->detach();
+    if (bulk_import_thread_ && bulk_import_thread_->joinable()) bulk_import_thread_->detach();
+
     if (update_thread_ && update_thread_->joinable()) {
         update_thread_->request_stop();
         update_thread_->join();
     }
     save_persistent_config();
     bg_wallpaper_tex_.release();
+    profile_avatar_tex_.release();
     inspected_thumb_tex_.release();
     for (auto& [_, tex] : job_textures_) {
         tex.release();
     }
     job_textures_.clear();
+    for (auto& [_, tex] : url_thumb_textures_) {
+        tex.release();
+    }
+    url_thumb_textures_.clear();
 }
 
 void VeloxApp::load_wallpaper_texture(const std::filesystem::path& path) {
@@ -187,17 +208,25 @@ void VeloxApp::prune_stale_job_textures(const std::vector<DownloadJobSnapshot>& 
 }
 
 bool VeloxApp::needs_high_fps() const {
-    return manager_.has_active_work() || update_busy_.load() ||
+    const bool playing = audio_player_ && audio_player_->snapshot().is_playing;
+    return playing || manager_.has_active_work() || update_busy_.load() ||
+           bulk_import_busy_.load() || pending_undo_delete_.has_value() ||
            show_inspector_modal_ || show_settings_modal_ ||
-           show_batch_modal_ || show_cmd_palette_ || show_power_countdown_;
+           show_batch_modal_ || show_cmd_palette_ || show_power_countdown_ ||
+           show_lyrics_modal_ || show_eq_modal_ || show_player_queue_modal_ ||
+           show_bulk_playlist_modal_ || show_profile_modal_;
 }
 
 void VeloxApp::apply_visual_settings() {
     pal_ = get_palette(theme_);
-    if (use_custom_accent_) {
-        const float r = std::clamp(custom_accent_rgb_[0], 0.0f, 1.0f);
-        const float g = std::clamp(custom_accent_rgb_[1], 0.0f, 1.0f);
-        const float b = std::clamp(custom_accent_rgb_[2], 0.0f, 1.0f);
+    const bool apply_override = use_custom_accent_ || (dynamic_cover_accent_ && has_adaptive_accent_);
+    if (apply_override) {
+        const float* src_rgb = (dynamic_cover_accent_ && has_adaptive_accent_)
+            ? adaptive_accent_rgb_
+            : custom_accent_rgb_;
+        const float r = std::clamp(src_rgb[0], 0.0f, 1.0f);
+        const float g = std::clamp(src_rgb[1], 0.0f, 1.0f);
+        const float b = std::clamp(src_rgb[2], 0.0f, 1.0f);
         const float luma = 0.299f * r + 0.587f * g + 0.114f * b;
 
         pal_.accent_bg = ImVec4(r, g, b, 1.0f);
@@ -233,6 +262,10 @@ void VeloxApp::load_persistent_config() {
     if (c.theme == "alabaster") theme_ = ThemeId::Alabaster;
     else if (c.theme == "graphite") theme_ = ThemeId::Graphite;
     else if (c.theme == "crimson") theme_ = ThemeId::Crimson;
+    else if (c.theme == "midnight") theme_ = ThemeId::Midnight;
+    else if (c.theme == "emerald") theme_ = ThemeId::Emerald;
+    else if (c.theme == "amethyst") theme_ = ThemeId::Amethyst;
+    else if (c.theme == "amber") theme_ = ThemeId::Amber;
     else theme_ = ThemeId::Obsidian;
 
     use_custom_accent_ = c.use_custom_accent;
@@ -314,6 +347,10 @@ void VeloxApp::save_persistent_config() const {
     if (theme_ == ThemeId::Alabaster) c.theme = "alabaster";
     else if (theme_ == ThemeId::Graphite) c.theme = "graphite";
     else if (theme_ == ThemeId::Crimson) c.theme = "crimson";
+    else if (theme_ == ThemeId::Midnight) c.theme = "midnight";
+    else if (theme_ == ThemeId::Emerald) c.theme = "emerald";
+    else if (theme_ == ThemeId::Amethyst) c.theme = "amethyst";
+    else if (theme_ == ThemeId::Amber) c.theme = "amber";
     else c.theme = "obsidian";
 
     c.use_custom_accent = use_custom_accent_;
@@ -689,6 +726,22 @@ void VeloxApp::draw_rail_icon(ImDrawList* dl, ImVec2 c, int kind, ImU32 col) con
             dl->AddLine(ImVec2(c.x - 7.0f, ys[i]), ImVec2(c.x + 7.0f, ys[i]), col, 1.4f);
             dl->AddCircleFilled(ImVec2(ks[i], ys[i]), 2.4f, col, 12);
         }
+    } else if (kind == 4) {
+        // Discover / Compass Star icon
+        dl->AddCircle(c, 7.2f, col, 20, t);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - 4.2f), ImVec2(c.x + 2.6f, c.y + 0.4f),
+                              ImVec2(c.x - 2.6f, c.y + 0.4f), col);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y + 4.2f), ImVec2(c.x + 2.6f, c.y - 0.4f),
+                              ImVec2(c.x - 2.6f, c.y - 0.4f), col);
+    } else if (kind == 5) {
+        // Search / Magnifying Glass icon
+        dl->AddCircle(ImVec2(c.x - 1.5f, c.y - 1.5f), 5.2f, col, 18, t);
+        dl->AddLine(ImVec2(c.x + 2.3f, c.y + 2.3f), ImVec2(c.x + 6.8f, c.y + 6.8f), col, t + 0.2f);
+    } else if (kind == 6) {
+        // Library / Music Note + Books icon
+        dl->AddLine(ImVec2(c.x - 6.0f, c.y - 6.0f), ImVec2(c.x - 6.0f, c.y + 6.0f), col, t);
+        dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.0f), ImVec2(c.x - 2.0f, c.y + 6.0f), col, t);
+        dl->AddLine(ImVec2(c.x + 2.0f, c.y - 6.0f), ImVec2(c.x + 6.0f, c.y + 6.0f), col, t);
     }
 }
 
@@ -1026,6 +1079,15 @@ void VeloxApp::render() {
 
     const auto jobs = manager_.snapshots();
     prune_stale_job_textures(jobs);
+    poll_studio_background_work(jobs);
+
+    // Spacebar toggles music playback when not typing into a text box
+    if (!io.WantTextInput && !show_cmd_palette_ && !show_batch_modal_ &&
+        !show_bulk_playlist_modal_ && !show_profile_modal_ &&
+        ImGui::IsKeyPressed(ImGuiKey_Space, false) && audio_player_) {
+        const auto s = audio_player_->snapshot();
+        if (s.has_track) audio_player_->toggle_play_pause();
+    }
 
     // Lazily upload thumbnails to GPU textures for new jobs
     for (const auto& j : jobs) {
@@ -1092,13 +1154,29 @@ void VeloxApp::render() {
 
     const float top_h = 64.0f;
     const float dock_h = 52.0f;
+    const bool has_player = audio_player_ && audio_player_->snapshot().has_track;
+    const float player_h = has_player ? 74.0f : 0.0f;
+    const float undo_h = pending_undo_delete_.has_value() ? 40.0f : 0.0f;
+    const float bottom_total_h = dock_h + player_h + undo_h;
 
     render_top_bar(main_w);
 
-    if (active_page_ == StudioPage::Queue) {
+    if (active_page_ == StudioPage::Discover) {
+        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
+        render_discover_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::Search) {
+        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
+        render_search_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::Library) {
+        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
+        render_library_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::Artist) {
+        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
+        render_artist_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::Queue) {
         const float filter_h = 44.0f;
         const float banner_h = show_clipboard_banner_ ? 50.0f : 0.0f;
-        const float queue_h = std::max(100.0f, H - top_h - filter_h - banner_h - dock_h);
+        const float queue_h = std::max(100.0f, H - top_h - filter_h - banner_h - bottom_total_h);
 
         render_filter_strip(main_w, jobs);
         if (show_clipboard_banner_) {
@@ -1106,10 +1184,16 @@ void VeloxApp::render() {
         }
         render_queue_area(main_w, queue_h, jobs);
     } else {
-        const float stats_h = std::max(100.0f, H - top_h - dock_h);
+        const float stats_h = std::max(100.0f, H - top_h - bottom_total_h);
         render_stats_view(main_w, stats_h);
     }
 
+    if (pending_undo_delete_.has_value()) {
+        render_undo_delete_banner(main_w);
+    }
+    if (has_player) {
+        render_player_dock(main_w);
+    }
     render_telemetry_dock(main_w);
 
     ImGui::EndChild();
@@ -1134,6 +1218,21 @@ void VeloxApp::render() {
     }
     if (show_power_countdown_) {
         render_power_countdown_modal();
+    }
+    if (show_lyrics_modal_) {
+        render_lyrics_modal();
+    }
+    if (show_eq_modal_) {
+        render_eq_modal();
+    }
+    if (show_player_queue_modal_) {
+        render_player_queue_modal();
+    }
+    if (show_bulk_playlist_modal_) {
+        render_bulk_playlist_modal();
+    }
+    if (show_profile_modal_) {
+        render_profile_modal();
     }
 
     ImGui::PopStyleVar();
@@ -1216,21 +1315,34 @@ void VeloxApp::render_side_rail(float width,
         return clicked;
     };
 
-    if (rail_item("##rail_queue", 0, core::tr(core::StrKey::NavQueue), 78.0f,
+    const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
+    if (rail_item("##rail_discover", 4, is_tr ? "Keşfet" : "Discover", 76.0f,
+                  active_page_ == StudioPage::Discover || active_page_ == StudioPage::Artist)) {
+        active_page_ = StudioPage::Discover;
+    }
+    if (rail_item("##rail_search", 5, is_tr ? "Ara & Evrensel Çözücü" : "Search & Universal", 128.0f,
+                  active_page_ == StudioPage::Search)) {
+        active_page_ = StudioPage::Search;
+    }
+    if (rail_item("##rail_library", 6, is_tr ? "Kitaplık & Listeler" : "Library & Playlists", 180.0f,
+                  active_page_ == StudioPage::Library)) {
+        active_page_ = StudioPage::Library;
+    }
+    if (rail_item("##rail_queue", 0, core::tr(core::StrKey::NavQueue), 232.0f,
                   active_page_ == StudioPage::Queue, active_jobs)) {
         active_page_ = StudioPage::Queue;
     }
-    if (rail_item("##rail_batch", 1, core::tr(core::StrKey::BatchTitle), 132.0f,
+    if (rail_item("##rail_batch", 1, core::tr(core::StrKey::BatchTitle), 284.0f,
                   show_batch_modal_)) {
         open_batch_modal();
     }
-    if (rail_item("##rail_stats", 2, core::tr(core::StrKey::NavStats), 186.0f,
+    if (rail_item("##rail_stats", 2, is_tr ? "Wrapped & İstatistik" : "Wrapped & Stats", 336.0f,
                   active_page_ == StudioPage::Stats)) {
         active_page_ = StudioPage::Stats;
     }
 
-    // Bottom cluster: Theme Swatch Cycler + Settings
-    const float theme_y = std::max(260.0f, height - 118.0f);
+    // Bottom cluster: Theme Swatch Cycler (all 8 themes!) + Settings
+    const float theme_y = std::max(400.0f, height - 118.0f);
     {
         const float btn_s = 40.0f;
         const float bx = (width - btn_s) * 0.5f;
@@ -1238,7 +1350,7 @@ void VeloxApp::render_side_rail(float width,
         ImGui::InvisibleButton("##rail_theme", ImVec2(btn_s, btn_s));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) {
-            const int next = (static_cast<int>(theme_) + 1) % 4;
+            const int next = (static_cast<int>(theme_) + 1) % 8;
             set_theme(static_cast<ThemeId>(next));
             save_persistent_config();
         }
@@ -1819,6 +1931,10 @@ void VeloxApp::render_stats_view(float width, float height) {
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
+
+    // v5.0.0 VELOX Wrapped & Local Profile listening insights
+    render_wrapped_section(inner_w);
+    ImGui::Dummy(ImVec2(0.0f, 16.0f));
 
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
@@ -2552,10 +2668,11 @@ void VeloxApp::render_settings_modal() {
             ImGui::PopStyleColor();
             int th = static_cast<int>(theme_);
             const char* themes[] = {
-                "Obsidian (Dark)", "Alabaster (Light)", "Graphite (Warm Dark)", "Crimson (Red Noir)"
+                "Obsidian (Dark)", "Alabaster (Light)", "Graphite (Warm Dark)", "Crimson (Red Noir)",
+                "Midnight (Sapphire)", "Emerald (Pine)", "Amethyst (Violet)", "Amber (Studio Gold)"
             };
             ImGui::SetNextItemWidth(half_w);
-            if (ImGui::Combo("##theme_sel", &th, themes, 4)) {
+            if (ImGui::Combo("##theme_sel", &th, themes, 8)) {
                 set_theme(static_cast<ThemeId>(th));
                 save_persistent_config();
             }
@@ -2591,6 +2708,15 @@ void VeloxApp::render_settings_modal() {
             }
             ImGui::SameLine(0.0f, 10.0f);
             ImGui::TextUnformatted(core::tr(core::StrKey::ToggleCustomAccent));
+
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            if (draw_pill_toggle("##dyn_accent", &dynamic_cover_accent_)) {
+                apply_visual_settings();
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::TextUnformatted(core::I18n::instance().language() == core::Language::Tr
+                ? "Dinamik Kapak Rengi Modu (Adaptive Cover Accent)"
+                : "Dynamic Adaptive Cover Accent");
             if (use_custom_accent_) {
                 ImGui::Dummy(ImVec2(0.0f, 6.0f));
                 struct Swatch { const char* name; float r, g, b; };
@@ -2922,6 +3048,25 @@ void VeloxApp::render_settings_modal() {
             draw_pill_toggle("##notify_done", &notify_on_complete_);
             ImGui::SameLine(0.0f, 10.0f);
             ImGui::TextUnformatted(core::tr(core::StrKey::ToggleNotifyDone));
+
+            if (audio_player_) {
+                auto ps = audio_player_->snapshot();
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                bool sb = ps.sponsor_block;
+                if (draw_pill_toggle("##set_sblock", &sb)) audio_player_->set_sponsor_block(sb);
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextUnformatted(core::I18n::instance().language() == core::Language::Tr
+                    ? "SponsorBlock Otomatik Sponsor/Intro Atlama"
+                    : "SponsorBlock Auto-Skip (Sponsor / Intro)");
+
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                bool norm = ps.loudness_normalize;
+                if (draw_pill_toggle("##set_norm", &norm)) audio_player_->set_loudness_normalize(norm);
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextUnformatted(core::I18n::instance().language() == core::Language::Tr
+                    ? "Ses Dengeleyici (Loudness Normalization)"
+                    : "Normalize Volume (Loudness Normalization)");
+            }
 
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
             if (draw_pill_toggle("##launch_startup", &launch_at_startup_)) {

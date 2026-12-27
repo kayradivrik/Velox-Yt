@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(media_engine VERSION 4.2.0 LANGUAGES C CXX)
+project(media_engine VERSION 5.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -176,6 +176,9 @@ add_library(media_engine_core STATIC
     src/core/http_client.cpp
     src/core/decipher.cpp
     src/core/extractor.cpp
+    src/core/social_extractors.cpp
+    src/core/music_services.cpp
+    src/core/music_library.cpp
     src/core/downloader.cpp
     src/core/stream_manifest.cpp
     src/core/muxer.cpp
@@ -275,7 +278,9 @@ if(WIN32)
         src/gui_main.cpp
         src/gui/download_manager.cpp
         src/gui/win32_platform.cpp
+        src/gui/audio_player.cpp
         src/gui/velox_app.cpp
+        src/gui/studio_views.cpp
         assets/velox.rc
     )
     target_include_directories(velox_gui PRIVATE
@@ -293,6 +298,7 @@ if(WIN32)
         shell32
         uuid
         shcore
+        winmm
     )
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(velox_gui PRIVATE -Wall -Wextra -municode)

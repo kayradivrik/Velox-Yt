@@ -9,7 +9,11 @@ enum class ThemeId : std::uint8_t {
     Obsidian = 0,  // Pure Black & White Dark
     Alabaster = 1, // Pure White & Black Light
     Graphite = 2,  // Warm Charcoal Monochrome
-    Crimson = 3    // Deep Obsidian + Leica Velvet Crimson
+    Crimson = 3,   // Deep Obsidian + Leica Velvet Crimson
+    Midnight = 4,  // Deep Sapphire Blue Night
+    Emerald = 5,   // Dark Pine Forest Green
+    Amethyst = 6,  // Royal Velvet Violet
+    Amber = 7      // Warm Studio Gold
 };
 
 struct MonochromePalette {
@@ -128,6 +132,70 @@ inline MonochromePalette get_palette(ThemeId id) {
                 ImVec4(0.988f, 0.780f, 0.800f, 1.00f), // badge_fg
                 ImVec4(0.020f, 0.005f, 0.008f, 0.72f), // backdrop
                 ImVec4(0.973f, 0.443f, 0.443f, 1.00f)  // danger_fg
+            };
+
+        case ThemeId::Midnight:
+            return MonochromePalette{
+                "Midnight", true, 0x0A101E,
+                ImVec4(0.028f, 0.043f, 0.078f, 1.00f), ImVec4(0.039f, 0.063f, 0.118f, 1.00f),
+                ImVec4(0.059f, 0.090f, 0.165f, 1.00f), ImVec4(0.086f, 0.129f, 0.231f, 1.00f),
+                ImVec4(0.039f, 0.063f, 0.118f, 1.00f), ImVec4(0.118f, 0.173f, 0.298f, 1.00f),
+                ImVec4(0.196f, 0.278f, 0.455f, 1.00f), ImVec4(0.953f, 0.969f, 0.996f, 1.00f),
+                ImVec4(0.580f, 0.659f, 0.788f, 1.00f), ImVec4(0.380f, 0.455f, 0.588f, 1.00f),
+                ImVec4(0.231f, 0.510f, 0.965f, 1.00f), ImVec4(0.376f, 0.647f, 0.980f, 1.00f),
+                ImVec4(1.000f, 1.000f, 1.000f, 1.00f), ImVec4(0.118f, 0.173f, 0.298f, 1.00f),
+                ImVec4(0.231f, 0.510f, 0.965f, 1.00f), ImVec4(0.376f, 0.647f, 0.980f, 0.95f),
+                ImVec4(0.231f, 0.510f, 0.965f, 0.16f), ImVec4(0.090f, 0.157f, 0.302f, 1.00f),
+                ImVec4(0.749f, 0.859f, 0.996f, 1.00f), ImVec4(0.012f, 0.020f, 0.043f, 0.72f),
+                ImVec4(0.973f, 0.443f, 0.443f, 1.00f)
+            };
+
+        case ThemeId::Emerald:
+            return MonochromePalette{
+                "Emerald", true, 0x071510,
+                ImVec4(0.024f, 0.055f, 0.043f, 1.00f), ImVec4(0.035f, 0.082f, 0.063f, 1.00f),
+                ImVec4(0.051f, 0.114f, 0.086f, 1.00f), ImVec4(0.075f, 0.161f, 0.122f, 1.00f),
+                ImVec4(0.035f, 0.082f, 0.063f, 1.00f), ImVec4(0.098f, 0.212f, 0.161f, 1.00f),
+                ImVec4(0.157f, 0.329f, 0.247f, 1.00f), ImVec4(0.945f, 0.988f, 0.969f, 1.00f),
+                ImVec4(0.569f, 0.729f, 0.655f, 1.00f), ImVec4(0.369f, 0.525f, 0.451f, 1.00f),
+                ImVec4(0.063f, 0.725f, 0.506f, 1.00f), ImVec4(0.204f, 0.827f, 0.600f, 1.00f),
+                ImVec4(0.024f, 0.055f, 0.043f, 1.00f), ImVec4(0.098f, 0.212f, 0.161f, 1.00f),
+                ImVec4(0.063f, 0.725f, 0.506f, 1.00f), ImVec4(0.204f, 0.827f, 0.600f, 0.95f),
+                ImVec4(0.063f, 0.725f, 0.506f, 0.16f), ImVec4(0.063f, 0.204f, 0.145f, 1.00f),
+                ImVec4(0.655f, 0.953f, 0.816f, 1.00f), ImVec4(0.008f, 0.024f, 0.016f, 0.72f),
+                ImVec4(0.973f, 0.443f, 0.443f, 1.00f)
+            };
+
+        case ThemeId::Amethyst:
+            return MonochromePalette{
+                "Amethyst", true, 0x130B1E,
+                ImVec4(0.047f, 0.028f, 0.075f, 1.00f), ImVec4(0.071f, 0.043f, 0.114f, 1.00f),
+                ImVec4(0.102f, 0.063f, 0.161f, 1.00f), ImVec4(0.149f, 0.094f, 0.227f, 1.00f),
+                ImVec4(0.071f, 0.043f, 0.114f, 1.00f), ImVec4(0.196f, 0.125f, 0.302f, 1.00f),
+                ImVec4(0.314f, 0.204f, 0.467f, 1.00f), ImVec4(0.973f, 0.957f, 0.996f, 1.00f),
+                ImVec4(0.710f, 0.624f, 0.824f, 1.00f), ImVec4(0.494f, 0.412f, 0.612f, 1.00f),
+                ImVec4(0.659f, 0.333f, 0.969f, 1.00f), ImVec4(0.753f, 0.518f, 0.988f, 1.00f),
+                ImVec4(1.000f, 1.000f, 1.000f, 1.00f), ImVec4(0.196f, 0.125f, 0.302f, 1.00f),
+                ImVec4(0.659f, 0.333f, 0.969f, 1.00f), ImVec4(0.753f, 0.518f, 0.988f, 0.95f),
+                ImVec4(0.659f, 0.333f, 0.969f, 0.16f), ImVec4(0.173f, 0.098f, 0.278f, 1.00f),
+                ImVec4(0.886f, 0.788f, 0.996f, 1.00f), ImVec4(0.020f, 0.008f, 0.035f, 0.72f),
+                ImVec4(0.973f, 0.443f, 0.443f, 1.00f)
+            };
+
+        case ThemeId::Amber:
+            return MonochromePalette{
+                "Amber", true, 0x161008,
+                ImVec4(0.055f, 0.043f, 0.024f, 1.00f), ImVec4(0.086f, 0.067f, 0.035f, 1.00f),
+                ImVec4(0.118f, 0.090f, 0.047f, 1.00f), ImVec4(0.169f, 0.129f, 0.067f, 1.00f),
+                ImVec4(0.086f, 0.067f, 0.035f, 1.00f), ImVec4(0.235f, 0.176f, 0.090f, 1.00f),
+                ImVec4(0.369f, 0.275f, 0.137f, 1.00f), ImVec4(0.992f, 0.976f, 0.945f, 1.00f),
+                ImVec4(0.773f, 0.694f, 0.569f, 1.00f), ImVec4(0.553f, 0.478f, 0.369f, 1.00f),
+                ImVec4(0.961f, 0.620f, 0.043f, 1.00f), ImVec4(0.984f, 0.749f, 0.141f, 1.00f),
+                ImVec4(0.055f, 0.043f, 0.024f, 1.00f), ImVec4(0.235f, 0.176f, 0.090f, 1.00f),
+                ImVec4(0.961f, 0.620f, 0.043f, 1.00f), ImVec4(0.984f, 0.749f, 0.141f, 0.95f),
+                ImVec4(0.961f, 0.620f, 0.043f, 0.16f), ImVec4(0.231f, 0.161f, 0.055f, 1.00f),
+                ImVec4(0.992f, 0.902f, 0.541f, 1.00f), ImVec4(0.024f, 0.016f, 0.008f, 0.72f),
+                ImVec4(0.973f, 0.443f, 0.443f, 1.00f)
             };
 
         case ThemeId::Obsidian:
