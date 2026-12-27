@@ -1,6 +1,7 @@
 package com.velox.studio.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,17 +9,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -137,9 +146,22 @@ fun SyncedLyricsView(
     onSeekToMs: (Long) -> Unit,
     emptyText: String,
     instrumentalText: String,
+    isEnglish: Boolean = false,
+    onShareLyricsCard: ((List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val pal = LocalVeloxPalette.current
+    var selectMode by remember(lyrics) { mutableStateOf(false) }
+    var selectedIndices by remember(lyrics) { mutableStateOf<Set<Int>>(emptySet()) }
+
+    val allTextLines = remember(lyrics) {
+        when {
+            lyrics == null -> emptyList()
+            lyrics.hasSynced -> lyrics.syncedLines.map { it.text }
+            lyrics.plainLyrics.isNotBlank() -> lyrics.plainLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
+            else -> emptyList()
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -172,8 +194,8 @@ fun SyncedLyricsView(
                     LyricsEngine.activeLineIndex(lyrics.syncedLines, positionMs)
                 }
                 val listState = rememberLazyListState()
-                LaunchedEffect(activeIdx) {
-                    if (activeIdx >= 0) {
+                LaunchedEffect(activeIdx, selectMode) {
+                    if (!selectMode && activeIdx >= 0) {
                         val target = (activeIdx - 2).coerceAtLeast(0)
                         listState.animateScrollToItem(target)
                     }
@@ -181,45 +203,146 @@ fun SyncedLyricsView(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 28.dp, horizontal = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 34.dp, start = 4.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     itemsIndexed(lyrics.syncedLines) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPast = activeIdx >= 0 && idx < activeIdx
+                        val isPicked = selectedIndices.contains(idx)
                         Text(
                             text = line.text,
                             color = when {
+                                selectMode && isPicked -> Color.White
+                                selectMode -> Color.White.copy(alpha = 0.45f)
                                 isActive -> Color.White
                                 isPast -> Color.White.copy(alpha = 0.32f)
                                 else -> Color.White.copy(alpha = 0.52f)
                             },
-                            fontSize = if (isActive) 22.sp else 18.sp,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                            lineHeight = if (isActive) 29.sp else 24.sp,
+                            fontSize = if (!selectMode && isActive) 22.sp else 18.sp,
+                            fontWeight = if (isPicked || (!selectMode && isActive)) FontWeight.Bold else FontWeight.SemiBold,
+                            lineHeight = if (!selectMode && isActive) 29.sp else 25.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSeekToMs(line.timeMs) }
-                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selectMode && isPicked) pal.accentBg.copy(alpha = 0.42f) else Color.Transparent)
+                                .clickable {
+                                    if (selectMode) {
+                                        selectedIndices = if (isPicked) {
+                                            selectedIndices - idx
+                                        } else if (selectedIndices.size < 4) {
+                                            selectedIndices + idx
+                                        } else selectedIndices
+                                    } else {
+                                        onSeekToMs(line.timeMs)
+                                    }
+                                }
+                                .padding(horizontal = if (selectMode) 10.dp else 0.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
             else -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 20.dp, horizontal = 4.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 34.dp, start = 4.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    itemsIndexed(allTextLines) { idx, line ->
+                        val isPicked = selectedIndices.contains(idx)
+                        Text(
+                            text = line,
+                            color = if (selectMode && !isPicked) Color.White.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.90f),
+                            fontSize = 18.sp,
+                            fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium,
+                            lineHeight = 26.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selectMode && isPicked) pal.accentBg.copy(alpha = 0.42f) else Color.Transparent)
+                                .clickable(enabled = selectMode) {
+                                    selectedIndices = if (isPicked) {
+                                        selectedIndices - idx
+                                    } else if (selectedIndices.size < 4) {
+                                        selectedIndices + idx
+                                    } else selectedIndices
+                                }
+                                .padding(horizontal = if (selectMode) 10.dp else 0.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Discreet Spotify-Grade Lyrics Share Card Bar
+        if (onShareLyricsCard != null && allTextLines.isNotEmpty() && !isLoading) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectMode) {
                     Text(
-                        text = lyrics.plainLyrics,
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 18.sp,
+                        text = if (isEnglish) "Cancel" else "İptal",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        lineHeight = 28.sp
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .clickable {
+                                selectMode = false
+                                selectedIndices = emptySet()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
-                    Spacer(Modifier.height(24.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selectedIndices.isNotEmpty()) pal.accentBg else Color.White.copy(alpha = 0.16f))
+                            .clickable(enabled = selectedIndices.isNotEmpty()) {
+                                val chosen = selectedIndices.sorted().mapNotNull { allTextLines.getOrNull(it) }
+                                if (chosen.isNotEmpty()) {
+                                    onShareLyricsCard(chosen)
+                                    selectMode = false
+                                    selectedIndices = emptySet()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Share, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isEnglish) "Share (${selectedIndices.size}/4)" else "Paylaş (${selectedIndices.size}/4)",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                selectMode = true
+                                selectedIndices = emptySet()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Share, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isEnglish) "Share Card" else "Kart Paylaş",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

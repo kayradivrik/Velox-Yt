@@ -15,8 +15,8 @@ android {
         applicationId = "com.velox.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4100
-        versionName = "4.1.0"
+        versionCode = 4200
+        versionName = "4.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

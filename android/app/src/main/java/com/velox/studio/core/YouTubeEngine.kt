@@ -1501,6 +1501,8 @@ class YouTubeEngine(
         val title = vd?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Video $videoId" }
         val author = vd?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "YouTube" }
         val durSec = vd?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        val shortDesc = vd?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val chapters = VideoChaptersAndSponsor.parseDescriptionChapters(shortDesc, durSec)
         val thumb = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
         val sd = root["streamingData"]?.jsonObject ?: error("No streamingData in response")
@@ -1564,7 +1566,8 @@ class YouTubeEngine(
             sourceUrl = "https://www.youtube.com/watch?v=$videoId",
             formats = formats,
             qualityOptions = options,
-            bestAudio = bestAudio
+            bestAudio = bestAudio,
+            chapters = chapters
         )
     }
 

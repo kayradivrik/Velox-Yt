@@ -12,7 +12,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.velox.studio.BuildConfig
 import com.velox.studio.VeloxApp
+import com.velox.studio.core.CoverColorExtractor
+import com.velox.studio.core.LyricsCardRenderer
 import com.velox.studio.core.LyricsData
+import com.velox.studio.core.PlaylistTextImporter
 import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.AtomicFiles
@@ -66,6 +69,16 @@ data class UndoDeleteEvent(
     val title: String
 )
 
+data class TextImportState(
+    val running: Boolean = false,
+    val completed: Boolean = false,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val matchedItems: List<SearchItem> = emptyList(),
+    val currentLabel: String = "",
+    val error: String = ""
+)
+
 class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as VeloxApp
@@ -99,6 +112,16 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isInPipMode = MutableStateFlow(false)
     val isInPipMode: StateFlow<Boolean> = _isInPipMode.asStateFlow()
+
+    private val _dynamicAccentArgb = MutableStateFlow<Int?>(null)
+    val dynamicAccentArgb: StateFlow<Int?> = _dynamicAccentArgb.asStateFlow()
+
+    private val _textImportState = MutableStateFlow(TextImportState())
+    val textImportState: StateFlow<TextImportState> = _textImportState.asStateFlow()
+
+    private var accentJob: Job? = null
+    private var lastAccentVideoId: String = ""
+    private var textImportJob: Job? = null
 
     private val _isOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
@@ -498,13 +521,26 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         _playlistInspector.value = PlaylistInspectorState(visible = false)
     }
 
+    private fun canStartDownloadNow(): Boolean {
+        if (!libraryStore.settings.value.wifiOnlyDownloads) return true
+        if (isOnUnmeteredWifi()) return true
+        val isEn = libraryStore.settings.value.language == "en"
+        showBanner(
+            if (isEn) "Wi-Fi Only lock active — connect to Wi-Fi to download"
+            else "Yalnızca Wi-Fi kilidi aktif — mobil veride indirme engellendi"
+        )
+        return false
+    }
+
     fun startOptionDownload(media: ExtractedMedia, option: QualityOption) {
+        if (!canStartDownloadNow()) return
         downloadEngine.enqueueOption(media, option)
         dismissInspector()
         showBanner("${media.title} (${option.label})")
     }
 
     fun quickDownloadAudio(item: SearchItem) {
+        if (!canStartDownloadNow()) return
         downloadEngine.enqueueQuickAudio(
             videoId = item.videoId,
             title = item.title,
@@ -515,6 +551,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadBatchAudio(items: List<SearchItem>, label: String = "") {
+        if (!canStartDownloadNow()) return
         val uniqueItems = items.distinctBy { it.videoId }
         if (uniqueItems.isEmpty()) return
         uniqueItems.forEach { item ->
@@ -530,6 +567,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun quickDownloadTrack(track: LibraryTrack) {
+        if (!canStartDownloadNow()) return
         downloadEngine.enqueueQuickAudio(
             videoId = track.videoId,
             title = track.title,
@@ -575,6 +613,141 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 12)
         libraryStore.updateSettings { it.copy(crossfadeSeconds = clamped) }
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(sponsorBlockEnabled = enabled) }
+    }
+
+    fun setDynamicCoverAccentEnabled(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(dynamicCoverAccentEnabled = enabled) }
+        if (!enabled) {
+            _dynamicAccentArgb.value = null
+            lastAccentVideoId = ""
+        } else {
+            playerController.state.value.currentTrack?.let { updateDynamicAccentForTrack(it) }
+        }
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(wifiOnlyDownloads = enabled) }
+    }
+
+    /** Extracts a vibrant adaptive accent color from the currently playing track's artwork. */
+    fun updateDynamicAccentForTrack(track: LibraryTrack) {
+        if (!libraryStore.settings.value.dynamicCoverAccentEnabled) {
+            _dynamicAccentArgb.value = null
+            return
+        }
+        if (track.videoId == lastAccentVideoId && _dynamicAccentArgb.value != null) return
+        lastAccentVideoId = track.videoId
+        accentJob?.cancel()
+        accentJob = viewModelScope.launch {
+            val argb = withContext(Dispatchers.IO) {
+                val bmp = CoverColorExtractor.loadCoverBitmap(app.httpClient, track.localCoverPath, track.thumbnailUrl)
+                if (bmp != null) {
+                    val col = CoverColorExtractor.extractAccentArgb(bmp)
+                    bmp.recycle()
+                    col
+                } else null
+            }
+            if (lastAccentVideoId == track.videoId && libraryStore.settings.value.dynamicCoverAccentEnabled) {
+                _dynamicAccentArgb.value = argb
+            }
+        }
+    }
+
+    /** Renders a high-res 1080x1920 Spotify-grade Lyrics Share Card PNG on device and opens Share Sheet. */
+    fun shareLyricsCard(track: LibraryTrack, selectedLines: List<String>) {
+        viewModelScope.launch {
+            val res = LyricsCardRenderer.renderAndShareCard(
+                context = app,
+                httpClient = app.httpClient,
+                title = track.title,
+                artist = track.artist,
+                lines = selectedLines,
+                localCoverPath = track.localCoverPath,
+                thumbnailUrl = track.thumbnailUrl
+            )
+            res.onFailure { err ->
+                showBanner(err.message ?: "Could not create lyrics card")
+            }
+        }
+    }
+
+    /**
+     * Spotify -> VELOX Quick Playlist Importer:
+     * Parses pasted lines / `.m3u` / Exportify CSV, resolves each song on YouTube Music,
+     * creates a local playlist, and optionally enqueues offline M4A downloads.
+     */
+    fun startTextPlaylistImport(playlistName: String, rawText: String, downloadOffline: Boolean) {
+        val queries = PlaylistTextImporter.parseTrackQueries(rawText)
+        if (queries.isEmpty()) {
+            val isEn = libraryStore.settings.value.language == "en"
+            _textImportState.value = TextImportState(
+                error = if (isEn) "Paste at least one song line (Artist - Song)" else "En az bir şarkı satırı yapıştırın (Sanatçı - Şarkı)"
+            )
+            return
+        }
+        textImportJob?.cancel()
+        _textImportState.value = TextImportState(running = true, total = queries.size)
+        val lang = libraryStore.settings.value.language
+
+        textImportJob = viewModelScope.launch {
+            val matched = mutableListOf<SearchItem>()
+            val seenIds = mutableSetOf<String>()
+            queries.forEachIndexed { idx, q ->
+                _textImportState.value = _textImportState.value.copy(
+                    processed = idx,
+                    currentLabel = q
+                )
+                val found = youtubeEngine.search(q, lang = lang).getOrDefault(emptyList())
+                val best = found.firstOrNull { YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
+                    ?: found.firstOrNull()
+                if (best != null && seenIds.add(best.videoId)) {
+                    matched.add(best)
+                }
+            }
+
+            if (matched.isNotEmpty()) {
+                val cleanName = playlistName.trim().ifBlank { "Imported Mix" }
+                val pl = libraryStore.createPlaylist(cleanName)
+                matched.forEach { item ->
+                    val existing = libraryStore.findDownloadedAudio(item.videoId)
+                    if (existing != null) {
+                        libraryStore.addTrackToPlaylist(pl.id, existing.id)
+                    } else {
+                        val entry = LibraryTrack(
+                            id = "imp_${item.videoId}",
+                            videoId = item.videoId,
+                            title = item.title,
+                            artist = item.artist,
+                            durationSeconds = item.durationSeconds,
+                            thumbnailUrl = item.thumbnailUrl,
+                            qualityLabel = "STREAM"
+                        )
+                        libraryStore.upsertTrack(entry)
+                        libraryStore.addTrackToPlaylist(pl.id, entry.id)
+                    }
+                }
+                if (downloadOffline && canStartDownloadNow()) {
+                    downloadBatchAudio(matched, cleanName)
+                }
+            }
+
+            _textImportState.value = TextImportState(
+                running = false,
+                completed = true,
+                total = queries.size,
+                processed = queries.size,
+                matchedItems = matched
+            )
+        }
+    }
+
+    fun resetTextPlaylistImport() {
+        textImportJob?.cancel()
+        _textImportState.value = TextImportState()
     }
 
     fun connectTogetherOnline(serverUrl: String, accessKey: String, displayName: String) {
@@ -757,6 +930,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncAllLikedNow() {
+        if (!canStartDownloadNow()) return
         val liked = libraryStore.likedIds.value
         if (liked.isEmpty()) {
             showBanner("No liked tracks")

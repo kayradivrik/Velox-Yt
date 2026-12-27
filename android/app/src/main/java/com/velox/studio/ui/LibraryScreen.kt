@@ -1,6 +1,8 @@
 package com.velox.studio.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -44,9 +47,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -125,9 +131,27 @@ fun LibraryScreen(
     var sortMode by remember { mutableStateOf(LibrarySortMode.NEWEST) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showImportPlaylist by remember { mutableStateOf(false) }
+    var importPlName by remember { mutableStateOf("") }
+    var importPlText by remember { mutableStateOf("") }
+    var importAutoDownload by remember { mutableStateOf(false) }
     var playlistPendingDelete by remember { mutableStateOf<com.velox.studio.data.UserPlaylist?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     var filterQuery by remember { mutableStateOf("") }
+    val textImportState by viewModel.textImportState.collectAsState()
+    val libContext = LocalContext.current
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                libContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { text ->
+                if (text.isNotBlank()) importPlText = text.take(40_000)
+            }
+        }
+    }
 
     BackHandler(enabled = subTab == 2 && selectedPlaylistId != null) {
         selectedPlaylistId = null
@@ -190,6 +214,21 @@ fun LibraryScreen(
                         Text("Wrapped", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (subTab == 2) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.bgSurfaceElevated)
+                                .clickable {
+                                    viewModel.resetTextPlaylistImport()
+                                    showImportPlaylist = true
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, null, tint = pal.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isEnglish) "Import" else "Aktar", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -431,6 +470,216 @@ fun LibraryScreen(
                 onAddToPlaylist = onAddToPlaylist,
                 onDelete = { viewModel.deleteTrackWithUndo(it) }
             )
+        }
+    }
+
+    // Spotify / Text / .m3u Quick Playlist Importer Bottom Sheet
+    if (showImportPlaylist) {
+        val impSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (!textImportState.running) {
+                    showImportPlaylist = false
+                    viewModel.resetTextPlaylistImport()
+                }
+            },
+            sheetState = impSheetState,
+            containerColor = pal.bgSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isEnglish) "Import Song List" else "Liste Aktar (Spotify / .m3u)",
+                        color = pal.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!textImportState.running) {
+                        Text(
+                            text = if (isEnglish) "Pick .txt/.m3u" else ".txt / .m3u Seç",
+                            color = pal.accentBg,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.accentBg.copy(alpha = 0.12f))
+                                .clickable { importFileLauncher.launch(arrayOf("text/*", "audio/x-mpegurl", "*/*")) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                when {
+                    textImportState.running -> {
+                        val frac = if (textImportState.total > 0) {
+                            textImportState.processed.toFloat() / textImportState.total.toFloat()
+                        } else 0f
+                        Text(
+                            text = if (isEnglish) "Matching on YouTube Music (${textImportState.processed}/${textImportState.total})..."
+                            else "YouTube Music'te eşleştiriliyor (${textImportState.processed}/${textImportState.total})...",
+                            color = pal.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (textImportState.currentLabel.isNotBlank()) {
+                            Text(
+                                text = textImportState.currentLabel,
+                                color = pal.textMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { frac.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = pal.accentBg,
+                            trackColor = pal.border
+                        )
+                    }
+                    textImportState.completed -> {
+                        val count = textImportState.matchedItems.size
+                        Text(
+                            text = if (isEnglish) "Matched $count of ${textImportState.total} songs and created your playlist!"
+                            else "${textImportState.total} satırdan $count şarkı eşleştirildi ve çalma listen oluşturuldu!",
+                            color = pal.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pal.bgSurfaceElevated)
+                                    .clickable {
+                                        showImportPlaylist = false
+                                        viewModel.resetTextPlaylistImport()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(if (isEnglish) "Done" else "Tamam", color = pal.textPrimary, fontWeight = FontWeight.Medium)
+                            }
+                            if (textImportState.matchedItems.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(pal.accentBg)
+                                        .clickable {
+                                            viewModel.playSearchItem(textImportState.matchedItems.first(), textImportState.matchedItems)
+                                            showImportPlaylist = false
+                                            viewModel.resetTextPlaylistImport()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(strings.playAll, color = pal.accentFg, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        OutlinedTextField(
+                            value = importPlName,
+                            onValueChange = { importPlName = it },
+                            placeholder = { Text(strings.playlistNameHint, color = pal.textMuted, fontSize = 13.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = pal.bgSurfaceElevated,
+                                unfocusedContainerColor = pal.bgSurfaceElevated,
+                                focusedBorderColor = pal.accentBg,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = pal.textPrimary,
+                                unfocusedTextColor = pal.textPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = importPlText,
+                            onValueChange = { importPlText = it },
+                            placeholder = {
+                                Text(
+                                    text = if (isEnglish) "Kayra - Mesela Yani\nNirvana - Smells Like Teen Spirit\n(or paste Spotify CSV / .m3u)"
+                                    else "Kayra - Mesela Yani\nPilli Bebek - Bak\n(veya Spotify CSV / .m3u yapıştır)",
+                                    color = pal.textMuted,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            minLines = 4,
+                            maxLines = 7,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = pal.bgSurfaceElevated,
+                                unfocusedContainerColor = pal.bgSurfaceElevated,
+                                focusedBorderColor = pal.accentBg,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = pal.textPrimary,
+                                unfocusedTextColor = pal.textPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isEnglish) "Also download offline (M4A)" else "Eşleşenleri çevrimdışı indir (M4A)",
+                                color = pal.textSecondary,
+                                fontSize = 13.sp
+                            )
+                            Switch(
+                                checked = importAutoDownload,
+                                onCheckedChange = { importAutoDownload = it },
+                                colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
+                            )
+                        }
+                        if (textImportState.error.isNotBlank()) {
+                            Text(textImportState.error, color = pal.danger, fontSize = 12.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(pal.accentBg)
+                                .clickable {
+                                    VeloxHaptics.confirm(view)
+                                    viewModel.startTextPlaylistImport(
+                                        playlistName = importPlName.ifBlank { if (isEnglish) "Imported Playlist" else "Aktarılan Liste" },
+                                        rawText = importPlText,
+                                        downloadOffline = importAutoDownload
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isEnglish) "Match & Import Playlist" else "Eşleştir & Liste Oluştur",
+                                color = pal.accentFg,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
         }
     }
 

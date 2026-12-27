@@ -3,6 +3,8 @@ package com.velox.studio.ui
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -147,6 +150,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val together by viewModel.togetherClient.state.collectAsState()
     val isOnline by viewModel.isOnline.collectAsState()
     val pendingUndoDelete by viewModel.pendingUndoDelete.collectAsState()
+    val dynamicAccentArgb by viewModel.dynamicAccentArgb.collectAsState()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
     val isEnglish = settings.language == "en"
@@ -155,6 +159,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var showCarMode by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var queueSheetInitialTab by remember { mutableIntStateOf(1) }
     var showEqSheet by remember { mutableStateOf(false) }
@@ -172,8 +177,11 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         artistStack = artistStack + clean
     }
 
-    LaunchedEffect(playback.currentTrack?.videoId) {
-        playback.currentTrack?.let { viewModel.loadLyricsForTrack(it) }
+    LaunchedEffect(playback.currentTrack?.videoId, settings.dynamicCoverAccentEnabled) {
+        playback.currentTrack?.let {
+            viewModel.loadLyricsForTrack(it)
+            viewModel.updateDynamicAccentForTrack(it)
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -202,7 +210,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     }
 
     // Accident-Prevention Back Guard: returns to Discover from other tabs, requires double-back on Discover to exit!
-    BackHandler(enabled = activeVideoRequest == null && artistStack.isEmpty() && !showNowPlaying && splashFinished && settings.profileCompleted) {
+    BackHandler(enabled = activeVideoRequest == null && !showCarMode && artistStack.isEmpty() && !showNowPlaying && splashFinished && settings.profileCompleted) {
         if (selectedTab != 0) {
             selectedTab = 0
         } else {
@@ -231,6 +239,15 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     VeloxTheme(themeId = settings.theme) {
         val pal = LocalVeloxPalette.current
         val rootView = LocalView.current
+        val adaptiveAccent by animateColorAsState(
+            targetValue = if (settings.dynamicCoverAccentEnabled && dynamicAccentArgb != null) {
+                Color(dynamicAccentArgb!!)
+            } else {
+                pal.accentBg
+            },
+            animationSpec = tween(durationMillis = 550),
+            label = "velox_adaptive_accent"
+        )
         Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -247,6 +264,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     if (playback.currentTrack != null) {
                         MiniPlayerBar(
                             playback = playback,
+                            accentColor = adaptiveAccent,
                             onExpand = { showNowPlaying = true },
                             onTogglePlay = {
                                 VeloxHaptics.tick(rootView)
@@ -450,10 +468,18 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     autoplayEnabled = settings.autoplayRadioEnabled,
                     loudnessEnabled = settings.loudnessNormalizationEnabled,
                     isEnglish = isEnglish,
+                    accentColor = adaptiveAccent,
                     togetherActive = together.isInRoom,
                     togetherCount = together.members.size,
                     strings = strings,
                     onClose = { showNowPlaying = false },
+                    onOpenCarMode = {
+                        showNowPlaying = false
+                        showCarMode = true
+                    },
+                    onShareLyricsCard = { lines ->
+                        viewModel.shareLyricsCard(curTrack, lines)
+                    },
                     onOpenArtist = { artist ->
                         showNowPlaying = false
                         openArtist(artist)
@@ -835,6 +861,16 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             )
         }
 
+        // High-Contrast Oversized Drive / Car Mode Overlay
+        if (showCarMode) {
+            CarModeScreen(
+                viewModel = viewModel,
+                strings = strings,
+                accentColor = adaptiveAccent,
+                onClose = { showCarMode = false }
+            )
+        }
+
         // Full-Screen Native Media3 In-App Video Player (Portrait Theater + Immersive Landscape + PiP)
         activeVideoRequest?.let { vidReq ->
             VeloxVideoPlayerScreen(
@@ -872,6 +908,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
 @Composable
 private fun MiniPlayerBar(
     playback: PlaybackUiState,
+    accentColor: Color,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -975,7 +1012,7 @@ private fun MiniPlayerBar(
                 if (playback.isBuffering) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = pal.accentBg,
+                        color = accentColor,
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1001,7 +1038,7 @@ private fun MiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.5.dp),
-                color = pal.accentBg,
+                color = accentColor,
                 trackColor = pal.textPrimary.copy(alpha = 0.12f)
             )
         }
@@ -1019,10 +1056,13 @@ private fun NowPlayingSheet(
     autoplayEnabled: Boolean,
     loudnessEnabled: Boolean,
     isEnglish: Boolean,
+    accentColor: Color,
     togetherActive: Boolean,
     togetherCount: Int,
     strings: UiStrings,
     onClose: () -> Unit,
+    onOpenCarMode: () -> Unit,
+    onShareLyricsCard: (List<String>) -> Unit,
     onOpenArtist: (String) -> Unit,
     onToggleLoudness: (Boolean) -> Unit,
     onSelectAudioMood: (AudioMoodPreset) -> Unit,
@@ -1169,7 +1209,15 @@ private fun NowPlayingSheet(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onOpenCarMode, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsCar,
+                            contentDescription = "Drive Mode",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Equalizer,
                             contentDescription = strings.eqTitle,
@@ -1177,7 +1225,7 @@ private fun NowPlayingSheet(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = { showMoreOptions = true }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { showMoreOptions = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = null,
@@ -1205,6 +1253,8 @@ private fun NowPlayingSheet(
                         onSeekToMs = onSeek,
                         emptyText = strings.noLyricsFound,
                         instrumentalText = strings.instrumentalTrack,
+                        isEnglish = isEnglish,
+                        onShareLyricsCard = onShareLyricsCard,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -1339,13 +1389,13 @@ private fun NowPlayingSheet(
 
             Spacer(Modifier.height(16.dp))
 
-            // 5. Razor-Thin 3dp Seek Bar (Replaces chunky Material 3 default Slider!)
+            // 5. Razor-Thin 3dp Seek Bar with Adaptive Cover Accent!
             val durMs = playback.durationMs.coerceAtLeast(1000L)
             val posFraction = (playback.positionMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
             VeloxSeekBar(
                 progress = posFraction,
                 onSeekFraction = { frac -> onSeek((frac * durMs).toLong()) },
-                activeColor = Color.White,
+                activeColor = accentColor,
                 trackColor = Color.White.copy(alpha = 0.22f)
             )
             Row(

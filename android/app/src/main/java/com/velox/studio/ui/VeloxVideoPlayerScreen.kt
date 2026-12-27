@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,7 +115,9 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.velox.studio.MainActivity
 import com.velox.studio.core.LyricsEngine
+import com.velox.studio.core.SponsorSegment
 import com.velox.studio.core.VeloxLog
+import com.velox.studio.core.VideoChaptersAndSponsor
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.SearchItem
@@ -243,7 +246,34 @@ fun VeloxVideoPlayerScreen(
     var showUnlockPill by remember { mutableStateOf(false) }
     var autoRefreshedVideoId by remember { mutableStateOf("") }
     var resumeOverrideMs by remember { mutableLongStateOf(-1L) }
-    val isTr = remember { viewModel.libraryStore.settings.value.language != "en" }
+    var sponsorSegments by remember(request.videoId) { mutableStateOf<List<SponsorSegment>>(emptyList()) }
+    var skippedSponsorKeys by remember(request.videoId) { mutableStateOf<Set<Long>>(emptySet()) }
+    var sponsorSkipToast by remember { mutableStateOf("") }
+    val settings by viewModel.libraryStore.settings.collectAsState()
+    val isTr = settings.language != "en"
+    val chapters = extractedMedia?.chapters.orEmpty()
+    val activeChapter = remember(chapters, positionMs / 1000L) {
+        VideoChaptersAndSponsor.activeChapterAt(chapters, positionMs)
+    }
+
+    // Fetch optional SponsorBlock segments asynchronously (never blocks startup!)
+    LaunchedEffect(request.videoId, settings.sponsorBlockEnabled) {
+        if (settings.sponsorBlockEnabled && !hasLocalFile && request.videoId.length == 11) {
+            sponsorSegments = VideoChaptersAndSponsor.fetchSponsorSegments(
+                viewModel.youtubeEngine.httpClient,
+                request.videoId
+            )
+        } else {
+            sponsorSegments = emptyList()
+        }
+    }
+
+    LaunchedEffect(sponsorSkipToast) {
+        if (sponsorSkipToast.isNotBlank()) {
+            delay(2200L)
+            sponsorSkipToast = ""
+        }
+    }
 
     LaunchedEffect(isPlaying) {
         viewModel.setVideoPipEligible(isPlaying)
@@ -389,13 +419,24 @@ fun VeloxVideoPlayerScreen(
         }
     }
 
-    // Progress ticker
+    // Progress ticker + optional SponsorBlock auto-skip
     LaunchedEffect(exoPlayer) {
         while (true) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
             positionMs = pos
             durationMs = dur
+            if (exoPlayer.isPlaying && sponsorSegments.isNotEmpty()) {
+                val hit = sponsorSegments.firstOrNull { seg ->
+                    pos in seg.startMs until (seg.endMs - 400L) && !skippedSponsorKeys.contains(seg.startMs)
+                }
+                if (hit != null) {
+                    skippedSponsorKeys = skippedSponsorKeys + hit.startMs
+                    exoPlayer.seekTo(hit.endMs)
+                    positionMs = hit.endMs
+                    sponsorSkipToast = VideoChaptersAndSponsor.categoryLabel(hit.category, isTr)
+                }
+            }
             delay(250L)
         }
     }
@@ -646,6 +687,27 @@ fun VeloxVideoPlayerScreen(
                 }
             }
 
+            // SponsorBlock subtle skip feedback toast
+            androidx.compose.animation.AnimatedVisibility(
+                visible = sponsorSkipToast.isNotBlank() && !isInPipMode,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp)
+            ) {
+                Text(
+                    text = sponsorSkipToast,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+
             // Touch-Lock Unlock Pill (prevents accidental taps/seeks in fullscreen!)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isTouchLocked && showUnlockPill && errorMsg.isBlank(),
@@ -861,12 +923,27 @@ fun VeloxVideoPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${formatDuration(positionMs / 1000L)} / ${formatDuration(durationMs / 1000L)}",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${formatDuration(positionMs / 1000L)} / ${formatDuration(durationMs / 1000L)}",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp
+                                )
+                                if (activeChapter != null) {
+                                    Text(
+                                        text = "  ·  ${activeChapter.title}",
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     VeloxHaptics.tick(view)
@@ -930,6 +1007,52 @@ fun VeloxVideoPlayerScreen(
                         )
 
                         Spacer(Modifier.height(14.dp))
+                        // YouTube Chapters 1-Tap Pill Strip (shown cleanly when video has chapters)
+                        if (chapters.isNotEmpty()) {
+                            Text(
+                                text = if (isTr) "Bölümler" else "Chapters",
+                                color = pal.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(chapters, key = { it.startMs }) { ch ->
+                                    val isCurrentCh = activeChapter?.startMs == ch.startMs
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isCurrentCh) pal.accentBg else pal.bgSurfaceElevated)
+                                            .clickable {
+                                                VeloxHaptics.tick(view)
+                                                exoPlayer.seekTo(ch.startMs)
+                                                positionMs = ch.startMs
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = formatDuration(ch.startMs / 1000L),
+                                            color = if (isCurrentCh) pal.accentFg.copy(alpha = 0.85f) else pal.accentBg,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = ch.title,
+                                            color = if (isCurrentCh) pal.accentFg else pal.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isCurrentCh) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)

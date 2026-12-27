@@ -498,4 +498,67 @@ class TogetherSyncTest {
             assertTrue(preset.pitch in 0.5f..2.0f)
         }
     }
+
+    @Test
+    fun playlistTextImporterParsesPlainM3uAndSpotifyCsvCleanly() {
+        val plain = """
+            1. Kayra - Mesela Yani 3:45
+            2) Pilli Bebek - Bak
+            • Nirvana - Smells Like Teen Spirit
+            1. Kayra - Mesela Yani 3:45
+        """.trimIndent()
+        val parsedPlain = com.velox.studio.core.PlaylistTextImporter.parseTrackQueries(plain)
+        assertEquals(
+            listOf("Kayra - Mesela Yani", "Pilli Bebek - Bak", "Nirvana - Smells Like Teen Spirit"),
+            parsedPlain
+        )
+
+        val m3u = """
+            #EXTM3U
+            #EXTINF:215,Redd - Prensesin Uykusuyum
+            /music/redd.mp3
+            #EXTINF:190,Duman - Senden Daha Güzel
+            /music/duman.mp3
+        """.trimIndent()
+        assertEquals(
+            listOf("Redd - Prensesin Uykusuyum", "Duman - Senden Daha Güzel"),
+            com.velox.studio.core.PlaylistTextImporter.parseTrackQueries(m3u)
+        )
+
+        val csv = """
+            Track URI,Track Name,Artist Name(s),Album Name
+            spotify:track:1,"Back To Black","Amy Winehouse","Back To Black"
+            spotify:track:2,"Creep","Radiohead","Pablo Honey"
+        """.trimIndent()
+        assertEquals(
+            listOf("Amy Winehouse - Back To Black", "Radiohead - Creep"),
+            com.velox.studio.core.PlaylistTextImporter.parseTrackQueries(csv)
+        )
+    }
+
+    @Test
+    fun videoChaptersAndSponsorBlockParsersHandleTimestampsAndSegments() {
+        val desc = """
+            Welcome to the video!
+            0:00 Giriş
+            02:30 - Kurulum & Ayarlar
+            1:05:10 Final Değerlendirme
+            Thanks for watching
+        """.trimIndent()
+        val chapters = com.velox.studio.core.VideoChaptersAndSponsor.parseDescriptionChapters(desc, durationSeconds = 4500L)
+        assertEquals(3, chapters.size)
+        assertEquals("Giriş", chapters[0].title)
+        assertEquals(150_000L, chapters[1].startMs)
+        assertEquals(3_910_000L, chapters[2].startMs)
+        assertEquals("Kurulum & Ayarlar", com.velox.studio.core.VideoChaptersAndSponsor.activeChapterAt(chapters, 200_000L)?.title)
+
+        val sbJson = """
+            [{"category":"sponsor","segment":[30.5,75.0]},{"category":"intro","segment":[0.0,12.2]}]
+        """.trimIndent()
+        val segs = com.velox.studio.core.VideoChaptersAndSponsor.parseSponsorSegmentsJson(sbJson)
+        assertEquals(2, segs.size)
+        assertEquals("intro", segs[0].category)
+        assertEquals(30_500L, segs[1].startMs)
+        assertEquals(75_000L, segs[1].endMs)
+    }
 }

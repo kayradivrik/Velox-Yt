@@ -40,13 +40,16 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiLock
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -280,6 +283,45 @@ fun SettingsScreen(
                     }
                 )
             }
+            SettingsInsetDivider()
+
+            // Dynamic Cover Accent (Adaptive Theme from Album Artwork)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Palette, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Dinamik Kapak Rengi" else "Adaptive Cover Accent",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isTr) "Oynatıcı vurgusu çalan şarkının kapağına uyar" else "Adapts player accent to current album art",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.dynamicCoverAccentEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setDynamicCoverAccentEnabled(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
         }
 
         Spacer(Modifier.height(22.dp))
@@ -382,6 +424,45 @@ fun SettingsScreen(
             }
             SettingsInsetDivider()
 
+            // Optional SponsorBlock Auto-Skip for YouTube Videos
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.SkipNext, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Sponsor Atla (SponsorBlock)" else "Skip Sponsors (SponsorBlock)",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isTr) "Videolardaki sponsor ve intro bölümlerini atlar" else "Automatically skips sponsor & intro segments in videos",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.sponsorBlockEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setSponsorBlockEnabled(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
+            SettingsInsetDivider()
+
             // Sleep Timer
             val sleepSel = when {
                 playback.sleepAtEndOfTrack -> -1
@@ -453,6 +534,45 @@ fun SettingsScreen(
         SettingsSectionTitle(if (isTr) "Çevrimdışı & Depolama" else "Offline & Storage")
 
         SettingsGroupCard {
+            // Wi-Fi Only Downloads Lock (Mobile Data Guard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.WifiLock, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Yalnızca Wi-Fi'da İndir" else "Wi-Fi Only Downloads",
+                        color = pal.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isTr) "Mobil veride yanlışlıkla indirmeyi engeller" else "Prevents accidental downloads on mobile data",
+                        color = pal.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.wifiOnlyDownloads,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setWifiOnlyDownloads(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
+            SettingsInsetDivider()
+
             // Smart Wi-Fi Auto-Download Liked
             Row(
                 modifier = Modifier

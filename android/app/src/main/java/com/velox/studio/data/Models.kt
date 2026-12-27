@@ -51,6 +51,9 @@ data class AppSettings(
     val eqBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0), // 5-band millibels (-1500..1500)
     val bassBoostStrength: Int = 0, // 0..1000
     val loudnessNormalizationEnabled: Boolean = false,
+    val sponsorBlockEnabled: Boolean = false,
+    val dynamicCoverAccentEnabled: Boolean = true,
+    val wifiOnlyDownloads: Boolean = false,
     val togetherServerUrl: String = "",
     val togetherAccessKey: String = "",
     val togetherDisplayName: String = "VELOX",
@@ -135,6 +138,11 @@ data class ExtractedPlaylist(
     val items: List<SearchItem> = emptyList()
 )
 
+data class VideoChapter(
+    val title: String,
+    val startMs: Long
+)
+
 data class ExtractedMedia(
     val videoId: String,
     val title: String,
@@ -144,7 +152,8 @@ data class ExtractedMedia(
     val sourceUrl: String,
     val formats: List<StreamFormat>,
     val qualityOptions: List<QualityOption>,
-    val bestAudio: StreamFormat?
+    val bestAudio: StreamFormat?,
+    val chapters: List<VideoChapter> = emptyList()
 )
 
 @Serializable
