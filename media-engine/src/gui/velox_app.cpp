@@ -427,22 +427,22 @@ void VeloxApp::load_fonts(float dpi_scale) {
 
     if (std::filesystem::exists(segoe)) {
         fonts_.regular = io.Fonts->AddFontFromFileTTF(
-            segoe.string().c_str(), std::round(15.5f * scale), &cfg, kRanges);
+            segoe.string().c_str(), std::round(16.5f * scale), &cfg, kRanges);
     }
     if (std::filesystem::exists(segoe_sb)) {
         fonts_.semibold = io.Fonts->AddFontFromFileTTF(
-            segoe_sb.string().c_str(), std::round(15.5f * scale), &cfg, kRanges);
+            segoe_sb.string().c_str(), std::round(17.5f * scale), &cfg, kRanges);
         fonts_.title = io.Fonts->AddFontFromFileTTF(
-            segoe_sb.string().c_str(), std::round(19.0f * scale), &cfg, kRanges);
+            segoe_sb.string().c_str(), std::round(22.0f * scale), &cfg, kRanges);
     } else if (std::filesystem::exists(segoe_b)) {
         fonts_.semibold = io.Fonts->AddFontFromFileTTF(
-            segoe_b.string().c_str(), std::round(15.5f * scale), &cfg, kRanges);
+            segoe_b.string().c_str(), std::round(17.5f * scale), &cfg, kRanges);
         fonts_.title = io.Fonts->AddFontFromFileTTF(
-            segoe_b.string().c_str(), std::round(19.0f * scale), &cfg, kRanges);
+            segoe_b.string().c_str(), std::round(22.0f * scale), &cfg, kRanges);
     }
     if (std::filesystem::exists(consola)) {
         fonts_.mono = io.Fonts->AddFontFromFileTTF(
-            consola.string().c_str(), std::round(13.5f * scale), &cfg, kRanges);
+            consola.string().c_str(), std::round(14.5f * scale), &cfg, kRanges);
     }
 
     if (!fonts_.regular) fonts_.regular = io.Fonts->AddFontDefault();
@@ -1227,7 +1227,7 @@ void VeloxApp::render() {
     const float top_h = 64.0f;
     const float dock_h = 52.0f;
     const bool has_player = audio_player_ && audio_player_->snapshot().has_track;
-    const float player_h = has_player ? 74.0f : 0.0f;
+    const float player_h = has_player ? 84.0f : 0.0f;
     const float undo_h = pending_undo_delete_.has_value() ? 40.0f : 0.0f;
     const float bottom_total_h = dock_h + player_h + undo_h;
 

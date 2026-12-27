@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     VELOX Media Engine — Production Release Packager (Portable ZIP + SHA256 + Inno Setup + Optional Signing)
 .EXAMPLE
