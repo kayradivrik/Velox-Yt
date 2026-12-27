@@ -313,7 +313,7 @@ void VeloxApp::poll_studio_background_work(const std::vector<DownloadJobSnapshot
             if (lt.video_id.size() == 11) {
                 lt.thumbnail_url = "https://i.ytimg.com/vi/" + lt.video_id + "/hqdefault.jpg";
             }
-            lt.local_media_path = j.output_path.string();
+            lt.local_media_path = core::path_to_utf8(j.output_path);
             lt.is_video = !j.is_audio_only;
             lt.quality_label = j.quality_label.empty() ? (j.is_audio_only ? "Audio" : "Video") : j.quality_label;
             lt.file_size_bytes = j.total_bytes;
@@ -324,8 +324,11 @@ void VeloxApp::poll_studio_background_work(const std::vector<DownloadJobSnapshot
 
 void VeloxApp::load_profile_avatar_texture(const std::string& path) {
     profile_avatar_tex_.release();
-    if (path.empty() || !std::filesystem::exists(path)) return;
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (path.empty()) return;
+    std::error_code ec;
+    const auto fpath = core::utf8_to_path(path);
+    if (!std::filesystem::exists(fpath, ec)) return;
+    std::ifstream in(fpath, std::ios::binary | std::ios::ate);
     if (!in) return;
     const auto sz = in.tellg();
     if (sz <= 0 || sz > 16 * 1024 * 1024) return;
@@ -609,7 +612,7 @@ void VeloxApp::export_lyrics_share_card(const StudioPlaybackSnapshot& snap) {
     }
 
     const auto filename = core::sanitize_filename("VELOX_Lyrics_" + snap.current_track.title) + ".svg";
-    const auto out_path = output_dir_ / filename;
+    const auto out_path = output_dir_ / core::utf8_to_path(filename);
     write_lyrics_card_bmp(out_path, accent, snap.current_track.title, snap.current_track.artist, lines);
     Win32Platform::reveal_in_explorer(out_path);
     lyrics_export_notice_ = is_tr_lang()
@@ -1346,7 +1349,12 @@ void VeloxApp::render_library_view(float width, float height) {
     ImGui::TextUnformatted(tr ? "Kitaplık" : "Library");
     ImGui::PopFont();
 
-    ImGui::SameLine(std::max(180.0f, inner_w - 394.0f));
+    ImGui::SameLine(std::max(180.0f, inner_w - 506.0f));
+    if (draw_ghost_button(tr ? "Wi-Fi Aktar" : "Wi-Fi Sync", ImVec2(104.0f, 32.0f))) {
+        if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+        show_lan_sync_modal_ = true;
+    }
+    ImGui::SameLine(0.0f, 8.0f);
     if (draw_primary_button(tr ? "Spotify / .m3u Aktar" : "Import Spotify/.m3u", ImVec2(174.0f, 32.0f))) {
         show_bulk_playlist_modal_ = true;
     }
@@ -1558,7 +1566,9 @@ void VeloxApp::render_library_view(float width, float height) {
             const auto& t = list[i];
             const bool is_cur = play_snap.has_track && play_snap.current_track.video_id == t.video_id;
             const bool liked = liked_ids.contains(t.video_id);
-            const bool has_local = !t.local_media_path.empty() && std::filesystem::exists(t.local_media_path);
+            std::error_code f_ec;
+            const auto local_fp = t.local_media_path.empty() ? std::filesystem::path{} : core::utf8_to_path(t.local_media_path);
+            const bool has_local = !local_fp.empty() && std::filesystem::exists(local_fp, f_ec);
 
             ImGui::PushID(static_cast<int>(8000 + i));
             ImGui::PushStyleColor(ImGuiCol_ChildBg,
@@ -1589,7 +1599,7 @@ void VeloxApp::render_library_view(float width, float height) {
             if (ImGui::Selectable(std::format("{}##lp", sv_truncate(t.title, 62)).c_str(),
                                   false, 0, ImVec2(text_w, 20.0f))) {
                 if (t.is_video && has_local) {
-                    open_video_preview(t.local_media_path, t.title);
+                    open_video_preview(local_fp, t.title);
                 } else if (audio_player_) {
                     audio_player_->play_track(t, list);
                 }
@@ -1609,7 +1619,7 @@ void VeloxApp::render_library_view(float width, float height) {
             const float ax = inner_w - actions_w + 8.0f;
             ImGui::SetCursorPos(ImVec2(ax, 12.0f));
             if (draw_primary_button(is_cur && play_snap.is_playing ? "||" : ">", ImVec2(36.0f, 30.0f))) {
-                if (t.is_video && has_local) open_video_preview(t.local_media_path, t.title);
+                if (t.is_video && has_local) open_video_preview(local_fp, t.title);
                 else if (audio_player_) {
                     if (is_cur) audio_player_->toggle_play_pause();
                     else audio_player_->play_track(t, list);
@@ -1632,7 +1642,7 @@ void VeloxApp::render_library_view(float width, float height) {
                     open_artist_profile(t.artist);
                 }
                 if (has_local && ImGui::MenuItem(tr ? "Klasörde Göster" : "Show in Explorer")) {
-                    Win32Platform::reveal_in_explorer(t.local_media_path);
+                    Win32Platform::reveal_in_explorer(local_fp);
                 }
                 if (!playlists.empty() && ImGui::BeginMenu(tr ? "Listeye Ekle" : "Add to Playlist")) {
                     for (const auto& pl : playlists) {
@@ -1656,7 +1666,7 @@ void VeloxApp::render_library_view(float width, float height) {
             ImGui::SameLine(0.0f, 6.0f);
             if (has_local) {
                 if (draw_ghost_button(tr ? "Klasör" : "Folder", ImVec2(76.0f, 30.0f))) {
-                    Win32Platform::reveal_in_explorer(t.local_media_path);
+                    Win32Platform::reveal_in_explorer(local_fp);
                 }
             } else {
                 if (draw_ghost_button(tr ? "İndir" : "Save", ImVec2(76.0f, 30.0f))) {
@@ -2497,7 +2507,7 @@ void VeloxApp::render_profile_modal() {
         ImGui::SetCursorPosX((sz.x - 134.0f) * 0.5f);
         if (draw_ghost_button(tr ? "Fotoğraf Seç" : "Choose Photo", ImVec2(134.0f, 28.0f))) {
             if (auto img = platform_.pick_image_file()) {
-                profile_avatar_path_ = img->string();
+                profile_avatar_path_ = core::path_to_utf8(*img);
                 load_profile_avatar_texture(profile_avatar_path_);
             }
         }
@@ -2654,8 +2664,17 @@ void VeloxApp::render_lan_sync_modal() {
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
 
-            ImGui::Dummy(ImVec2(0.0f, 14.0f));
-            if (draw_ghost_button(tr ? "LAN Sync Durdur" : "Stop LAN Sync", ImVec2(inner_w, 36.0f))) {
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            const float half_b = (inner_w - 8.0f) * 0.5f;
+            if (draw_ghost_button(tr ? "IP Kopyala" : "Copy IP", ImVec2(half_b, 32.0f))) {
+                ImGui::SetClipboardText(st.local_ip.c_str());
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (draw_ghost_button(tr ? "PIN Kopyala" : "Copy PIN", ImVec2(half_b, 32.0f))) {
+                ImGui::SetClipboardText(st.pin.c_str());
+            }
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            if (draw_ghost_button(tr ? "LAN Sync Durdur" : "Stop LAN Sync", ImVec2(inner_w, 34.0f))) {
                 lan_sync_->stop();
             }
         }

@@ -6,19 +6,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +47,19 @@ data class RemotePcTrack(
     val filename: String
 )
 
+data class RemotePcPlaylist(
+    val id: String,
+    val name: String,
+    val trackIds: List<String>
+)
+
+data class RemotePcCatalog(
+    val hostName: String,
+    val tracks: List<RemotePcTrack>,
+    val likedIds: List<String>,
+    val playlists: List<RemotePcPlaylist>
+)
+
 /**
  * 100% Local Wi-Fi PC <-> Android Sync Client (Zero Cloud, Zero Mobile Data).
  * Talks directly to VELOX Studio Desktop's embedded LanSyncServer (TCP 48721 + UDP 48722).
@@ -55,9 +73,34 @@ object LanSyncClient {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
             .build()
+    }
+
+    /**
+     * Parses "192.168.1.42", "192.168.1.42:48721", or "http://192.168.1.42:48721/" cleanly.
+     */
+    fun parseHostAndPort(rawInput: String, fallbackPort: Int = DEFAULT_PORT): Pair<String, Int> {
+        val cleaned = rawInput.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore('/')
+            .trim()
+        val colonIdx = cleaned.lastIndexOf(':')
+        if (colonIdx > 0) {
+            val host = cleaned.substring(0, colonIdx).trim()
+            val p = cleaned.substring(colonIdx + 1).trim().toIntOrNull()
+            if (host.isNotBlank() && p != null && p in 1..65535) {
+                return host to p
+            }
+        }
+        return cleaned to fallbackPort
+    }
+
+    private fun buildBaseUrl(rawIp: String, fallbackPort: Int): String {
+        val (host, port) = parseHostAndPort(rawIp, fallbackPort)
+        return "http://$host:$port"
     }
 
     suspend fun discoverPcOnLan(): List<DiscoveredPc> = withContext(Dispatchers.IO) {
@@ -66,18 +109,31 @@ object LanSyncClient {
         try {
             socket = DatagramSocket().apply {
                 broadcast = true
-                soTimeout = 700
+                soTimeout = 600
             }
             val msg = "VELOX_SYNC_DISCOVER".toByteArray(Charsets.UTF_8)
-            val pkt = DatagramPacket(
-                msg,
-                msg.size,
-                InetAddress.getByName("255.255.255.255"),
-                DISCOVERY_UDP_PORT
-            )
-            socket.send(pkt)
 
-            val deadline = System.currentTimeMillis() + 1700L
+            // Collect global broadcast + every active local Wi-Fi directed subnet broadcast
+            val targets = LinkedHashSet<InetAddress>()
+            runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+            runCatching {
+                val ifaces = NetworkInterface.getNetworkInterfaces()
+                while (ifaces != null && ifaces.hasMoreElements()) {
+                    val nif = ifaces.nextElement()
+                    if (!nif.isUp || nif.isLoopback) continue
+                    for (ia in nif.interfaceAddresses) {
+                        val bcast = ia.broadcast
+                        if (bcast != null) targets.add(bcast)
+                    }
+                }
+            }
+            for (addr in targets) {
+                runCatching {
+                    socket.send(DatagramPacket(msg, msg.size, addr, DISCOVERY_UDP_PORT))
+                }
+            }
+
+            val deadline = System.currentTimeMillis() + 1800L
             val buf = ByteArray(1024)
             while (System.currentTimeMillis() < deadline) {
                 try {
@@ -108,10 +164,11 @@ object LanSyncClient {
         ip: String,
         port: Int,
         pin: String
-    ): Result<Pair<String, List<RemotePcTrack>>> = withContext(Dispatchers.IO) {
+    ): Result<RemotePcCatalog> = withContext(Dispatchers.IO) {
         runCatching {
+            val base = buildBaseUrl(ip, port)
             val req = Request.Builder()
-                .url("http://${ip.trim()}:$port/api/catalog")
+                .url("$base/api/catalog")
                 .header("X-Velox-Pin", pin.trim())
                 .get()
                 .build()
@@ -138,7 +195,79 @@ object LanSyncClient {
                         filename = o["filename"]?.jsonPrimitive?.content ?: "$id.m4a"
                     )
                 }
-                host to tracks
+                val liked = root["liked_ids"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.content.takeIf { s -> s.isNotBlank() } }
+                    ?: emptyList()
+                val playlists = root["playlists"]?.jsonArray?.mapNotNull { el ->
+                    val o = el.jsonObject
+                    val pid = o["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val pname = o["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val tids = o["track_ids"]?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.content.takeIf { s -> s.isNotBlank() } }
+                        ?: emptyList()
+                    RemotePcPlaylist(pid, pname, tids)
+                } ?: emptyList()
+                RemotePcCatalog(host, tracks, liked, playlists)
+            }
+        }
+    }
+
+    fun mergeRemoteMetaIntoLocal(catalog: RemotePcCatalog, store: LibraryStore): Int {
+        var merged = 0
+        val existingLiked = store.likedIds.value
+        for (vid in catalog.likedIds) {
+            if (vid !in existingLiked) {
+                store.toggleLike(vid)
+                merged++
+            }
+        }
+        val existingPlaylists = store.playlists.value
+        for (rpl in catalog.playlists) {
+            val match = existingPlaylists.firstOrNull { it.name.equals(rpl.name, ignoreCase = true) }
+                ?: store.createPlaylist(rpl.name).also { merged++ }
+            for (tid in rpl.trackIds) {
+                store.addTrackToPlaylist(match.id, tid)
+            }
+        }
+        return merged
+    }
+
+    suspend fun pushLocalMetaToPc(
+        ip: String,
+        port: Int,
+        pin: String,
+        store: LibraryStore
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = buildJsonObject {
+                put("schema_version", 1)
+                put("liked_ids", buildJsonArray {
+                    store.likedIds.value.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                })
+                put("playlists", buildJsonArray {
+                    store.playlists.value.forEach { pl ->
+                        add(buildJsonObject {
+                            put("id", pl.id)
+                            put("name", pl.name)
+                            put("track_ids", buildJsonArray {
+                                pl.trackIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                            })
+                        })
+                    }
+                })
+            }.toString()
+
+            val base = buildBaseUrl(ip, port)
+            val req = Request.Builder()
+                .url("$base/api/sync-meta")
+                .header("X-Velox-Pin", pin.trim())
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (!resp.isSuccessful) error("Eşitleme hatası (HTTP ${resp.code})")
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                obj["merged"]?.jsonPrimitive?.intOrNull ?: 0
             }
         }
     }
@@ -151,9 +280,10 @@ object LanSyncClient {
         store: LibraryStore
     ): Result<LibraryTrack> = withContext(Dispatchers.IO) {
         runCatching {
+            val base = buildBaseUrl(ip, port)
             val encodedId = URLEncoder.encode(remote.id, "UTF-8")
             val req = Request.Builder()
-                .url("http://${ip.trim()}:$port/api/file/$encodedId")
+                .url("$base/api/file/$encodedId")
                 .header("X-Velox-Pin", pin.trim())
                 .get()
                 .build()
@@ -206,9 +336,10 @@ object LanSyncClient {
             if (!file.exists() || file.length() <= 0L) error("Yerel dosya bulunamadı")
 
             fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+            val base = buildBaseUrl(ip, port)
 
             val req = Request.Builder()
-                .url("http://${ip.trim()}:$port/api/upload")
+                .url("$base/api/upload")
                 .header("X-Velox-Pin", pin.trim())
                 .header("X-Velox-Title", enc(local.title))
                 .header("X-Velox-Artist", enc(local.artist))

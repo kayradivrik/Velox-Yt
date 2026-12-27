@@ -2201,7 +2201,7 @@ void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width)
                 lt.title = job.title;
                 lt.artist = job.author;
                 lt.duration_seconds = job.duration_seconds;
-                lt.local_media_path = job.output_path.string();
+                lt.local_media_path = core::path_to_utf8(job.output_path);
                 lt.is_video = false;
                 if (audio_player_) audio_player_->play_track(lt, {lt});
                 else Win32Platform::open_file(job.output_path);

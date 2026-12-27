@@ -826,6 +826,16 @@ TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loop
     REQUIRE(good->status_code == 200);
     REQUIRE(good->body.find("\"ok\":true") != std::string::npos);
 
+    // Bidirectional playlist/likes metadata sync via POST /api/sync-meta
+    auto meta_resp = hc.post_json(
+        "http://127.0.0.1:48739/api/sync-meta",
+        R"({"schema_version":1,"liked_ids":["vid12345678"],"playlists":[{"id":"pl1","name":"Yolculuk","track_ids":["yt_vid12345678"]}]})",
+        {{"X-Velox-Pin", st.pin}});
+    REQUIRE(meta_resp.has_value());
+    REQUIRE(meta_resp->status_code == 200);
+    REQUIRE(lib.is_liked("vid12345678"));
+    REQUIRE(lib.playlists().size() == 1);
+
     srv.stop();
     REQUIRE_FALSE(srv.is_running());
 }

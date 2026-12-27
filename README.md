@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v5.1.0-dc2626?style=flat-square" alt="Release v5.1.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v5.1.1-dc2626?style=flat-square" alt="Release v5.1.1" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20ImGui-18181b?style=flat-square" alt="C++20" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Direct Downloads (`v5.1.0`)
+## Direct Downloads (`v5.1.1`)
 
 | Platform | Package | Highlights | Download |
 |---|---|---|---|
-| **Windows x64 (Installer)** | `VELOX-Setup-v5.1.0-win64.exe` | **Unified v5.1.0 PC Music & Video Studio:** Global Hardware Media Keys + Windows Taskbar Integration, Native DX11 + FFmpeg 8.1 In-App Video Preview, Bidirectional **Wi-Fi LAN Sync (PC ↔ Phone)**, Native Audio Player with 5-Band EQ & Slowed/Nightcore, Discover/Search/Artist Profile, Synced Lyrics + Share Card, Spotify/`.m3u` Importer, 8 Themes + Adaptive Cover Accent, VELOX Wrapped & 4K Downloader | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.0/VELOX-Setup-v5.1.0-win64.exe) |
-| **Windows x64 (Portable)** | `VELOX-v5.1.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.0/VELOX-v5.1.0-win64-portable.zip) |
-| **Android 8.0+ (SDK 26–35)** | `VELOX-v5.1.0-android.apk` | **Bidirectional Wi-Fi LAN Sync (PC ↔ Phone)**, Native PiP Video, Editorial Artist Profile, Spotify/`.m3u` Importer, Lyrics Share Card, Chapters + SponsorBlock, Adaptive Cover Accent, Drive/Car Mode, Wi-Fi Only Guard, 5-Band EQ & 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.0/VELOX-v5.1.0-android.apk) |
-| **Linux x64 (CLI)** | `VELOX-v5.1.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with Multi-Platform Extractors (YouTube/SoundCloud/Bandcamp/X/Reddit/TikTok/HLS), LAN Sync core, HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.0/VELOX-v5.1.0-linux-x64.tar.gz) |
+| **Windows x64 (Installer)** | `VELOX-Setup-v5.1.1-win64.exe` | **Unified v5.1.1 PC Music & Video Studio:** Global Hardware Media Keys + Windows Taskbar Integration, Native DX11 + FFmpeg 8.1 In-App Video Preview, Bidirectional **Wi-Fi LAN Sync (PC ↔ Phone)**, Native Audio Player with 5-Band EQ & Slowed/Nightcore, Discover/Search/Artist Profile, Synced Lyrics + Share Card, Spotify/`.m3u` Importer, 8 Themes + Adaptive Cover Accent, VELOX Wrapped & 4K Downloader | [**Download Setup (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.1/VELOX-Setup-v5.1.1-win64.exe) |
+| **Windows x64 (Portable)** | `VELOX-v5.1.1-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`) | [**Download Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.1/VELOX-v5.1.1-win64-portable.zip) |
+| **Android 8.0+ (SDK 26–35)** | `VELOX-v5.1.1-android.apk` | **Bidirectional Wi-Fi LAN Sync (PC ↔ Phone)**, Native PiP Video, Editorial Artist Profile, Spotify/`.m3u` Importer, Lyrics Share Card, Chapters + SponsorBlock, Adaptive Cover Accent, Drive/Car Mode, Wi-Fi Only Guard, 5-Band EQ & 1080p/4K Muxer | [**Download APK**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.1/VELOX-v5.1.1-android.apk) |
+| **Linux x64 (CLI)** | `VELOX-v5.1.1-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with Multi-Platform Extractors (YouTube/SoundCloud/Bandcamp/X/Reddit/TikTok/HLS), LAN Sync core, HTTP/2, QuickJS-ng & FFmpeg | [**Download Tarball (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v5.1.1/VELOX-v5.1.1-linux-x64.tar.gz) |
 
 > [!IMPORTANT]
 > **Educational & Legal Notice:** VELOX Studio is an independent, non-commercial, open-source systems programming project created strictly for educational, research, and lawful personal archiving purposes (such as user-owned, Creative Commons, or public-domain media). It is **not** affiliated with or endorsed by Google LLC, YouTube, or any third-party media platform. VELOX **explicitly refuses DRM-protected streams**, never bypasses paywalls, and hosts zero copyrighted media. By downloading or using this software, you accept sole responsibility for complying with applicable copyright laws and third-party Terms of Service. See the full [Legal Disclaimer & Compliance Policy](#legal-disclaimer-acceptable-use--compliance) below.
@@ -56,10 +56,10 @@
   </tr>
 </table>
 
-### VELOX Desktop (`v5.1.0` — Windows x64 DirectX 11 Music & Video Studio)
+### VELOX Desktop (`v5.1.1` — Windows x64 DirectX 11 Music & Video Studio)
 
 <p align="center">
-  <img src="media-engine/assets/screenshot_desktop_v5.png" alt="VELOX Studio v5.1.0 Desktop — Discover, Music Player & LAN Sync" width="94%" />
+  <img src="media-engine/assets/screenshot_desktop_v5.png" alt="VELOX Studio v5.1.1 Desktop — Discover, Music Player & LAN Sync" width="94%" />
 </p>
 
 <table>

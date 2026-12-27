@@ -334,13 +334,13 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
     const auto cs = static_cast<NativeSocket>(sock_raw);
     auto guard = [&]() { close_native_socket(cs); };
 
-    // Set 15s socket timeout
+    // Set 30s socket timeout for large HD/4K file transfers over Wi-Fi
 #ifdef _WIN32
-    DWORD tv = 15000;
+    DWORD tv = 30000;
     setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
     setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
 #else
-    timeval tv{15, 0};
+    timeval tv{30, 0};
     setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
@@ -498,7 +498,40 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         return;
     }
 
-    // 4. POST /api/upload (Phone -> PC wireless transfer!)
+    // 4. POST /api/sync-meta (Phone -> PC liked songs & playlists sync!)
+    if (method == "POST" && target == "/api/sync-meta") {
+        std::uint64_t content_len = 0;
+        if (auto it = headers.find("content-length"); it != headers.end()) {
+            try { content_len = std::stoull(it->second); } catch (...) {}
+        }
+        if (content_len == 0 || content_len > 4ULL * 1024ULL * 1024ULL) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid payload size"})");
+            guard();
+            return;
+        }
+        std::string payload = body_prefix;
+        std::vector<char> io_buf(8192);
+        while (payload.size() < content_len && running_.load()) {
+            const auto to_read = static_cast<int>(std::min<std::uint64_t>(io_buf.size(), content_len - payload.size()));
+            const int n = recv(cs, io_buf.data(), to_read, 0);
+            if (n <= 0) break;
+            payload.append(io_buf.data(), static_cast<std::size_t>(n));
+        }
+        auto imp = library_.import_backup_json(payload);
+        if (!imp) {
+            send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid JSON"})");
+        } else {
+            {
+                std::scoped_lock lk(mutex_);
+                status_.last_event = std::format("Liste/Begeni esitlendi (+{})", *imp);
+            }
+            send_json_response(cs, 200, "OK", std::format(R"({{"ok":true,"merged":{}}})", *imp));
+        }
+        guard();
+        return;
+    }
+
+    // 5. POST /api/upload (Phone -> PC wireless transfer!)
     if (method == "POST" && target.starts_with("/api/upload")) {
         std::uint64_t content_len = 0;
         if (auto it = headers.find("content-length"); it != headers.end()) {
