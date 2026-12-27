@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Request
@@ -598,6 +599,14 @@ class MediaDownloadEngine(
                             error("Stream HTTP ${resp.code}")
                         }
 
+                        // If server ignored Range and returned 200 OK while resuming, truncate file so we never corrupt it
+                        if (resp.code == 200 && offset > 0L) {
+                            fos.flush()
+                            fos.channel.truncate(0L)
+                            fos.channel.position(0L)
+                            offset = 0L
+                        }
+
                         if (totalSize <= 0L) {
                             val cr = resp.header("Content-Range")
                             val fromCr = cr?.substringAfter("/", "")?.toLongOrNull()
@@ -608,12 +617,14 @@ class MediaDownloadEngine(
                         val body = resp.body ?: error("Empty stream body")
                         val stream = body.byteStream()
                         var lastUiUpdateMs = 0L
+                        var bytesThisResp = 0L
 
                         while (coroutineContext.isActive) {
                             val read = stream.read(buf)
                             if (read <= 0) break
                             fos.write(buf, 0, read)
                             offset += read
+                            bytesThisResp += read
                             transientRetries = 0 // Reset transient counter on real byte progress
 
                             val nowMs = System.currentTimeMillis()
@@ -635,7 +646,7 @@ class MediaDownloadEngine(
                             }
                         }
 
-                        if (resp.code == 200 || (totalSize > 0L && offset >= totalSize)) {
+                        if (resp.code == 200 || (totalSize > 0L && offset >= totalSize) || (totalSize <= 0L && bytesThisResp == 0L)) {
                             fos.flush()
                             fos.fd.sync()
                             completedStream = true
@@ -800,7 +811,11 @@ class MediaDownloadEngine(
             val aTrackOut = muxer.addTrack(aFormat)
             muxer.start()
 
-            val buffer = ByteBuffer.allocate(1024 * 1024) // 1 MiB sample buffer
+            val maxInput = listOfNotNull(
+                runCatching { vFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull(),
+                runCatching { aFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull()
+            ).maxOrNull()?.coerceIn(1024 * 1024, 4 * 1024 * 1024) ?: (2 * 1024 * 1024)
+            val buffer = ByteBuffer.allocate(maxInput) // 2-4 MiB buffer handles 4K keyframes safely
             val info = MediaCodec.BufferInfo()
 
             fun copyTrack(extractor: MediaExtractor, outTrack: Int) {
@@ -849,10 +864,10 @@ class MediaDownloadEngine(
     }
 
     private fun addJob(job: DownloadJob) {
-        _jobs.value = listOf(job) + _jobs.value
+        _jobs.update { listOf(job) + it }
     }
 
     private fun updateJob(jobId: String, transform: (DownloadJob) -> DownloadJob) {
-        _jobs.value = _jobs.value.map { if (it.id == jobId) transform(it) else it }
+        _jobs.update { list -> list.map { if (it.id == jobId) transform(it) else it } }
     }
 }

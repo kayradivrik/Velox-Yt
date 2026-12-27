@@ -236,6 +236,11 @@ class PlayerController(
                 }
             }
             if (playbackState == Player.STATE_ENDED) {
+                val curVid = _state.value.currentTrack?.videoId.orEmpty()
+                if (curVid.isNotBlank() && crossfadeTriggeredForTrackId == curVid) {
+                    // Already handed off to next track by Crossfade — never double-advance!
+                    return
+                }
                 onTrackEnded()
             }
         }
@@ -317,7 +322,15 @@ class PlayerController(
     fun connect() {
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, VeloxPlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    VeloxLog.warn("Player", "MediaController disconnected; resetting for clean auto-reconnect", "SVC_DISCONN")
+                    this@PlayerController.controller = null
+                    this@PlayerController.controllerFuture = null
+                }
+            })
+            .buildAsync()
         controllerFuture = future
         future.addListener({
             try {
@@ -329,6 +342,7 @@ class PlayerController(
                 startProgressTicker()
                 VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
             } catch (t: Throwable) {
+                controllerFuture = null
                 VeloxLog.error("Player", "Failed to bind MediaSessionService", "SVC_BIND_ERR", t)
                 _state.value = _state.value.copy(
                     playbackError = "Audio service unavailable: ${t.message ?: t::class.java.simpleName}"
@@ -903,6 +917,7 @@ class PlayerController(
         val s = _state.value
         if (s.queue.isEmpty()) return
         consecutiveFailures = 0
+        pendingAutoPlayAfterLoad = true
         if (!s.shuffleEnabled && s.currentIndex + 1 >= s.queue.size &&
             s.repeatMode == Player.REPEAT_MODE_OFF &&
             libraryStore.settings.value.autoplayRadioEnabled
@@ -923,6 +938,7 @@ class PlayerController(
     fun skipPrevious() {
         val s = _state.value
         if (s.queue.isEmpty()) return
+        pendingAutoPlayAfterLoad = true
         if (s.positionMs > 4000L) {
             seekTo(0L)
             return
@@ -949,6 +965,14 @@ class PlayerController(
             }
             Player.REPEAT_MODE_ALL -> skipNext()
             else -> {
+                if (s.shuffleEnabled && s.queue.size > 1) {
+                    val candidates = s.queue.indices.filter { it != s.currentIndex && !s.queue[it].isMissing }
+                    val pick = candidates.randomOrNull()
+                    if (pick != null) {
+                        loadAndPlayIndex(pick)
+                        return
+                    }
+                }
                 if (s.currentIndex + 1 < s.queue.size) {
                     loadAndPlayIndex(s.currentIndex + 1)
                 } else if (libraryStore.settings.value.autoplayRadioEnabled) {

@@ -298,12 +298,14 @@ class VeloxPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
-            val resolved = mediaItems.map { item ->
-                // Preserve items that already carry a playable URI (e.g. from PlayerController)
-                if (item.localConfiguration != null) {
+            val isSelfController = controller.packageName == packageName
+            val resolved = mediaItems.mapNotNull { item ->
+                // Security: Only our own VELOX app may pass direct localConfiguration URIs;
+                // external clients (Android Auto / Bluetooth / 3rd-party) can ONLY play vetted library IDs.
+                if (isSelfController && item.localConfiguration != null) {
                     item
                 } else {
-                    findPlayableTrackByMediaId(item.mediaId)?.toCarMediaItem() ?: item
+                    findPlayableTrackByMediaId(item.mediaId)?.toCarMediaItem()
                 }
             }.toMutableList()
             return Futures.immediateFuture(resolved)

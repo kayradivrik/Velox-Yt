@@ -47,8 +47,9 @@ class YouTubeChunkedDataSource(
 
         if (!shouldChunk) {
             chunkedMode = false
+            val opened = upstream.open(dataSpec)
             upstreamOpened = true
-            return upstream.open(dataSpec)
+            return opened
         }
 
         chunkedMode = true
@@ -123,9 +124,13 @@ class YouTubeChunkedDataSource(
             .setPosition(currentPos)
             .setLength(sliceLen)
             .build()
-        upstream.open(sliceSpec)
+        val openedLen = upstream.open(sliceSpec)
         upstreamOpened = true
-        sliceRemaining = sliceLen
+        sliceRemaining = if (openedLen != C.LENGTH_UNSET.toLong() && openedLen >= 0L) {
+            minOf(sliceLen, openedLen)
+        } else {
+            sliceLen
+        }
     }
 
     private fun closeQuietly() {

@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,7 @@ fun VeloxSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress) }
     val displayFraction = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
+    val latestOnSeek by rememberUpdatedState(onSeekFraction)
 
     Box(
         modifier = modifier
@@ -72,7 +74,7 @@ fun VeloxSeekBar(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onSeekFraction(frac)
+                    latestOnSeek(frac)
                 }
             }
             .pointerInput(Unit) {
@@ -87,7 +89,7 @@ fun VeloxSeekBar(
                     },
                     onDragEnd = {
                         isDragging = false
-                        onSeekFraction(dragFraction)
+                        latestOnSeek(dragFraction)
                     },
                     onDragCancel = {
                         isDragging = false

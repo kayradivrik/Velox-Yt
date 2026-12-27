@@ -3,7 +3,11 @@ package com.velox.studio.ui
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,6 +106,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -376,7 +381,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = { veloxTabTransition(initialState, targetState) },
+                    label = "velox_tab_transition"
+                ) { activeTab ->
+                when (activeTab) {
                     0 -> HomeScreen(
                         viewModel = viewModel,
                         strings = strings,
@@ -441,6 +451,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         onOpenStats = { showStatsSheet = true },
                         onOpenProfile = { showProfileSheet = true }
                     )
+                }
                 }
                 }
             }
@@ -920,6 +931,13 @@ private fun MiniPlayerBar(
         (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val smoothDragX by animateFloatAsState(
+        targetValue = (dragOffsetX * 0.34f).coerceIn(-64f, 64f),
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "mini_drag_x"
+    )
+    val latestPrev by rememberUpdatedState(onPrev)
+    val latestNext by rememberUpdatedState(onNext)
 
     val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
         track.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
@@ -931,18 +949,19 @@ private fun MiniPlayerBar(
 
     Box(
         modifier = Modifier
+            .veloxSpringPress(0.985f)
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
-            .graphicsLayer { translationX = (dragOffsetX * 0.28f).coerceIn(-48f, 48f) }
+            .graphicsLayer { translationX = smoothDragX }
             .clip(RoundedCornerShape(16.dp))
             .background(pal.bgSurfaceElevated)
             .pointerInput(track.videoId) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         if (dragOffsetX < -90f) {
-                            onNext()
+                            latestNext()
                         } else if (dragOffsetX > 90f) {
-                            onPrev()
+                            latestPrev()
                         }
                         dragOffsetX = 0f
                     },
@@ -990,6 +1009,20 @@ private fun MiniPlayerBar(
                             .fillMaxSize()
                             .scale(1.34f)
                     )
+                    if (playback.isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.36f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VeloxLiveEqualizerBars(
+                                isPlaying = true,
+                                color = accentColor,
+                                modifier = Modifier.size(width = 16.dp, height = 13.dp)
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1258,23 +1291,17 @@ private fun NowPlayingSheet(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    val artSide = minOf(maxWidth, maxHeight, 340.dp)
-                    // Scale 1.34f cleanly crops YouTube's 4:3 hqdefault black top/bottom letterbox bars!
-                    Box(
-                        modifier = Modifier
-                            .size(artSide)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black.copy(alpha = 0.3f))
-                    ) {
-                        AsyncImage(
-                            model = coverModel,
-                            contentDescription = cleanTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .scale(1.34f)
-                        )
-                    }
+                    val artSide = minOf(maxWidth, maxHeight, 336.dp)
+                    VeloxSwipeableArtworkStage(
+                        trackKey = track.videoId,
+                        coverModel = coverModel,
+                        title = cleanTitle,
+                        isPlaying = playback.isPlaying,
+                        accentColor = accentColor,
+                        artSide = artSide,
+                        onPrev = onPrev,
+                        onNext = onNext
+                    )
                 }
             }
 
@@ -2135,11 +2162,13 @@ private fun QueueAndSimilarSheet(
                         item.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
                             ?.let { File(it) } ?: item.thumbnailUrl
                     }
+                    val latestIsCurrent by rememberUpdatedState(isCurrent)
+                    val latestIdx by rememberUpdatedState(idx)
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart && !isCurrent) {
+                            if (value == SwipeToDismissBoxValue.EndToStart && !latestIsCurrent) {
                                 VeloxHaptics.remove(queueView)
-                                viewModel.playerController.removeFromQueue(idx)
+                                viewModel.playerController.removeFromQueue(latestIdx)
                                 true
                             } else {
                                 false

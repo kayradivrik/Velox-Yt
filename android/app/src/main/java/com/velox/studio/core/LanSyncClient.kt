@@ -334,8 +334,9 @@ object LanSyncClient {
 
             val targetDir = if (remote.isVideo) store.offlineVideoDir else store.offlineAudioDir
             targetDir.mkdirs()
-            val safeName = remote.filename.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "${remote.id}.m4a" }
+            val safeName = sanitizeSafeFilename(remote.filename, "${remote.id}.m4a")
             val destFile = File(targetDir, safeName)
+            require(destFile.canonicalFile.parentFile == targetDir.canonicalFile) { "Geçersiz dosya yolu" }
             val partFile = File(store.stagingDir, "$safeName.part")
             store.stagingDir.mkdirs()
 
@@ -405,6 +406,21 @@ object LanSyncClient {
     // General Local File Transfer (Photos, Videos, Documents, .kdbx Vaults)
     // SHA-256 Verified + Automatic .bak Backup + SAF In-Place Update + Bluetooth
     // =========================================================================
+
+    /**
+     * Strict traversal-safe filename sanitizer: strips directory separators, `..`,
+     * control characters, and leading dots so remote filenames can never escape targetDir.
+     */
+    fun sanitizeSafeFilename(raw: String, fallback: String = "shared_file.bin"): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+        val cleaned = base
+            .replace(Regex("""[\u0000-\u001F\\/:*?"<>|]"""), "_")
+            .replace("..", "")
+            .trim()
+            .trimStart('.')
+            .take(140)
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "_") fallback else cleaned
+    }
 
     fun sha256Hex(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
@@ -519,7 +535,7 @@ object LanSyncClient {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val base = buildBaseUrl(ip, port)
-            val encName = URLEncoder.encode(remote.name, "UTF-8")
+            val encName = URLEncoder.encode(remote.name, "UTF-8").replace("+", "%20")
             val req = Request.Builder()
                 .url("$base/api/files/download/$encName")
                 .header("X-Velox-Pin", pin.trim())
@@ -527,10 +543,14 @@ object LanSyncClient {
                 .build()
 
             val transferDir = File(context.filesDir, "transfer").apply { mkdirs() }
-            val backupsDir = File(transferDir, ".backups").apply { mkdirs() }
-            val safeName = remote.name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "shared_file.bin" }
+            // Keep rolling .bak backups OUTSIDE FileProvider's transfer/ root so old .kdbx vaults are never exposed
+            val backupsDir = File(context.filesDir, "transfer_backups").apply { mkdirs() }
+            val safeName = sanitizeSafeFilename(remote.name, "shared_file.bin")
             val partFile = File(transferDir, ".$safeName.part")
             val localCopy = File(transferDir, safeName)
+            require(localCopy.canonicalFile.parentFile == transferDir.canonicalFile) {
+                "Güvenlik: Geçersiz transfer dosya adı"
+            }
 
             var headerSha = ""
             client.newCall(req).execute().use { resp ->
@@ -542,7 +562,8 @@ object LanSyncClient {
                 partFile.outputStream().use { out -> body.byteStream().copyTo(out, 65536) }
             }
 
-            val expectedSha = headerSha.ifBlank { remote.sha256.lowercase() }
+            // Security: always prefer catalog SHA-256 first (never let response header weaken catalog hash)
+            val expectedSha = remote.sha256.lowercase().ifBlank { headerSha }
             if (expectedSha.isNotBlank()) {
                 val actualSha = sha256Hex(partFile)
                 if (actualSha != expectedSha) {
@@ -554,6 +575,13 @@ object LanSyncClient {
             if (localCopy.exists()) {
                 val bak = File(backupsDir, "${safeName}.bak_${System.currentTimeMillis()}")
                 runCatching { localCopy.copyTo(bak, overwrite = true) }
+                // Rolling retention: keep only the 5 newest backups per filename
+                runCatching {
+                    val siblings = backupsDir.listFiles { f -> f.name.startsWith("$safeName.bak_") }
+                        ?.sortedByDescending { it.lastModified() }
+                        .orEmpty()
+                    siblings.drop(5).forEach { it.delete() }
+                }
                 localCopy.delete()
             }
             if (!partFile.renameTo(localCopy)) {

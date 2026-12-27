@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -194,6 +195,7 @@ fun HomeScreen(
                         fontSize = 13.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         modifier = Modifier
+                            .veloxSpringPress(0.93f)
                             .clip(RoundedCornerShape(20.dp))
                             .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
                             .clickable { viewModel.selectMood(preset.id) }
@@ -204,23 +206,24 @@ fun HomeScreen(
             Spacer(Modifier.height(18.dp))
         }
 
-        // 3. Hero Spotlight Card (Top Recommended Song)
-        val heroItem = discoverTracks.firstOrNull()
-        if (heroItem != null && !isLoadingDiscover) {
-            item(key = "hero_${heroItem.videoId}") {
-                HeroSpotlightCard(
-                    item = heroItem,
+        // 3. Swiper.js 3D Coverflow Hero Carousel (Top 6 Recommended Songs with parallax & morphing dots!)
+        if (discoverTracks.isNotEmpty() && !isLoadingDiscover) {
+            item(key = "coverflow_${selectedMoodId}_${discoverTracks.first().videoId}") {
+                VeloxCoverflowHeroCarousel(
+                    items = discoverTracks,
                     eyebrow = if (selectedMoodId == "for_you") {
                         strings.recommendedForYou.uppercase()
                     } else {
                         val p = VeloxViewModel.MOOD_PRESETS.firstOrNull { it.id == selectedMoodId }
                         (if (isEnglish) p?.labelEn else p?.labelTr).orEmpty().uppercase()
                     },
-                    isOffline = downloadedIds.contains(heroItem.videoId),
+                    downloadedIds = downloadedIds,
+                    activeVideoId = activeVideoId,
+                    isPlaying = playback.isPlaying,
                     strings = strings,
-                    onPlay = { viewModel.playSearchItem(heroItem, discoverTracks) },
-                    onDownload = { viewModel.quickDownloadAudio(heroItem) },
-                    onAddQueue = { viewModel.addToQueueSearchItem(heroItem) }
+                    onPlay = { picked -> viewModel.playSearchItem(picked, discoverTracks) },
+                    onDownload = { picked -> viewModel.quickDownloadAudio(picked) },
+                    onAddQueue = { picked -> viewModel.addToQueueSearchItem(picked) }
                 )
                 Spacer(Modifier.height(22.dp))
             }
@@ -292,6 +295,7 @@ fun HomeScreen(
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .veloxSpringPress()
                                     .weight(1f)
                                     .height(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
@@ -306,6 +310,7 @@ fun HomeScreen(
                             }
                             Row(
                                 modifier = Modifier
+                                    .veloxSpringPress()
                                     .weight(1f)
                                     .height(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
@@ -380,21 +385,26 @@ fun HomeScreen(
             }
             else -> {
                 val listTracks = if (discoverTracks.size > 1) discoverTracks.drop(1) else discoverTracks
-                items(listTracks, key = { it.videoId }) { item ->
-                    EditorialTrackRow(
-                        item = item,
-                        isOffline = downloadedIds.contains(item.videoId),
-                        isPlayingNow = activeVideoId.isNotBlank() && activeVideoId == item.videoId,
-                        onPlay = { viewModel.playSearchItem(item, discoverTracks) },
-                        onAddQueue = { viewModel.addToQueueSearchItem(item) },
-                        onQuickAudio = { viewModel.quickDownloadAudio(item) },
-                        onInspect = { viewModel.inspectUrl(item.videoId) }
-                    )
-                    HorizontalDivider(
-                        color = pal.border.copy(alpha = 0.45f),
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 82.dp, end = 18.dp)
-                    )
+                itemsIndexed(listTracks, key = { _, it -> it.videoId }) { idx, item ->
+                    VeloxStaggeredReveal(index = idx, key = "${selectedMoodId}_${item.videoId}") {
+                        Column {
+                            EditorialTrackRow(
+                                item = item,
+                                isOffline = downloadedIds.contains(item.videoId),
+                                isPlayingNow = activeVideoId.isNotBlank() && activeVideoId == item.videoId,
+                                isAudioActive = playback.isPlaying,
+                                onPlay = { viewModel.playSearchItem(item, discoverTracks) },
+                                onAddQueue = { viewModel.addToQueueSearchItem(item) },
+                                onQuickAudio = { viewModel.quickDownloadAudio(item) },
+                                onInspect = { viewModel.inspectUrl(item.videoId) }
+                            )
+                            HorizontalDivider(
+                                color = pal.border.copy(alpha = 0.45f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 82.dp, end = 18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -564,6 +574,7 @@ private fun EditorialRecentCard(
     }
     Column(
         modifier = Modifier
+            .veloxSpringPress(0.95f)
             .width(124.dp)
             .clickable { onClick() }
     ) {
@@ -624,6 +635,7 @@ fun EditorialTrackRow(
     item: SearchItem,
     isOffline: Boolean,
     isPlayingNow: Boolean = false,
+    isAudioActive: Boolean = true,
     showVideoBadge: Boolean = false,
     onPlay: () -> Unit,
     onAddQueue: () -> Unit,
@@ -636,6 +648,7 @@ fun EditorialTrackRow(
     }
     Row(
         modifier = Modifier
+            .veloxSpringPress(0.985f)
             .fillMaxWidth()
             .clickable { onPlay() }
             .padding(horizontal = 18.dp, vertical = 9.dp),
@@ -659,10 +672,14 @@ fun EditorialTrackRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
+                        .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.GraphicEq, null, tint = pal.accentBg, modifier = Modifier.size(22.dp))
+                    VeloxLiveEqualizerBars(
+                        isPlaying = isAudioActive,
+                        color = pal.accentBg,
+                        modifier = Modifier.size(width = 20.dp, height = 16.dp)
+                    )
                 }
             }
             if (showVideoBadge) {

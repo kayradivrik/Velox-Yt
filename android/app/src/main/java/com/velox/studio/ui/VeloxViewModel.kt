@@ -239,6 +239,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        togetherClient.onReactionReceived = null
+        togetherClient.onInfoBanner = null
         networkCallback?.let { cb ->
             runCatching {
                 val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -833,18 +835,26 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun downloadAndInstallUpdate(apkUrl: String, version: String, sha256Url: String = "") {
         if (apkUrl.isBlank() || _updateDownloadProgress.value != null) return
-        if (!apkUrl.startsWith("https://github.com/") && !apkUrl.startsWith("https://objects.githubusercontent.com/")) {
+        fun isTrustedReleaseUrl(u: String): Boolean =
+            u.startsWith("https://github.com/kayradivrik/Velox-Yt/releases/download/") ||
+                u.startsWith("https://objects.githubusercontent.com/")
+
+        if (!isTrustedReleaseUrl(apkUrl)) {
             _engineStatusMsg.value = "Blocked untrusted update URL"
             return
         }
+        val safeVersion = version.replace(Regex("[^0-9A-Za-z._-]"), "").ifBlank { "latest" }
         _updateDownloadProgress.value = 0f
-        _engineStatusMsg.value = "Downloading v$version..."
+        _engineStatusMsg.value = "Downloading v$safeVersion..."
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
                     val dir = File(app.cacheDir, "updates").apply { mkdirs() }
-                    val partFile = File(dir, "VELOX-v$version.apk.part")
-                    val finalApk = File(dir, "VELOX-v$version.apk")
+                    val partFile = File(dir, "VELOX-v$safeVersion.apk.part")
+                    val finalApk = File(dir, "VELOX-v$safeVersion.apk")
+                    require(partFile.canonicalFile.parentFile == dir.canonicalFile) {
+                        "Invalid update version path"
+                    }
                     val req = Request.Builder()
                         .url(apkUrl)
                         .header("User-Agent", "VELOX-Android/${BuildConfig.VERSION_NAME}")
@@ -878,27 +888,35 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    // Cryptographic SHA-256 verification against GitHub Release SHA256SUMS-android.txt
+                    // Fail-closed cryptographic SHA-256 verification against GitHub Release SHA256SUMS-android.txt
                     val effectiveShaUrl = sha256Url.ifBlank { _updateInfo.value?.apkSha256Url.orEmpty() }
-                    if (effectiveShaUrl.startsWith("https://")) {
-                        val shaReq = Request.Builder()
-                            .url(effectiveShaUrl)
-                            .header("User-Agent", "VELOX-Android/${BuildConfig.VERSION_NAME}")
-                            .get()
-                            .build()
-                        val shaText = app.httpClient.newCall(shaReq).execute().use { r ->
-                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
-                        }
-                        val expectedHex = Regex("""([a-fA-F0-9]{64})""").find(shaText)?.groupValues?.get(1)?.lowercase()
-                        if (!expectedHex.isNullOrBlank()) {
-                            val actualHex = com.velox.studio.core.LanSyncClient.sha256Hex(partFile).lowercase()
-                            if (actualHex != expectedHex) {
-                                partFile.delete()
-                                error("SHA-256 doğrulama uyuşmadı — güncelleme iptal edildi")
-                            }
-                            VeloxLog.info("Updater", "APK SHA-256 verified OK ($actualHex)", "UPD_SHA_OK")
-                        }
+                    if (!isTrustedReleaseUrl(effectiveShaUrl)) {
+                        partFile.delete()
+                        error("Güvenlik: SHA-256 imza dosyası bulunamadı — güncelleme iptal edildi")
                     }
+                    val shaReq = Request.Builder()
+                        .url(effectiveShaUrl)
+                        .header("User-Agent", "VELOX-Android/${BuildConfig.VERSION_NAME}")
+                        .get()
+                        .build()
+                    val shaText = app.httpClient.newCall(shaReq).execute().use { r ->
+                        if (!r.isSuccessful) {
+                            partFile.delete()
+                            error("SHA-256 doğrulama indirilemedi (HTTP ${r.code})")
+                        }
+                        r.body?.string().orEmpty()
+                    }
+                    val expectedHex = Regex("""([a-fA-F0-9]{64})""").find(shaText)?.groupValues?.get(1)?.lowercase()
+                    if (expectedHex.isNullOrBlank()) {
+                        partFile.delete()
+                        error("Geçersiz SHA-256 formatı — güncelleme iptal edildi")
+                    }
+                    val actualHex = com.velox.studio.core.LanSyncClient.sha256Hex(partFile).lowercase()
+                    if (actualHex != expectedHex) {
+                        partFile.delete()
+                        error("SHA-256 doğrulama uyuşmadı — güncelleme iptal edildi")
+                    }
+                    VeloxLog.info("Updater", "APK SHA-256 verified OK ($actualHex)", "UPD_SHA_OK")
 
                     AtomicFiles.promoteFileAtomic(partFile, finalApk)
                     Result.success(finalApk)

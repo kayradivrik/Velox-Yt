@@ -157,9 +157,10 @@ class LyricsEngine(
         durationSeconds: Long
     ): LyricsData? = withContext(Dispatchers.IO) {
         if (videoId.isBlank()) return@withContext null
+        val safeVideoId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifBlank { return@withContext null }
 
         // 1. Instant offline cache lookup
-        val cacheFile = File(lyricsCacheDir, "$videoId.json")
+        val cacheFile = File(lyricsCacheDir, "$safeVideoId.json")
         if (cacheFile.exists()) {
             val cached = AtomicFiles.readWithBackupRecovery(cacheFile, "LyricsEngine") { text ->
                 json.decodeFromString<LyricsData>(text)

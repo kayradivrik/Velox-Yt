@@ -57,7 +57,18 @@ class VeloxApp : Application() {
         httpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url
+                // Enforce strict HTTPS for ALL public internet hosts; cleartext HTTP is only allowed
+                // for verified RFC 1918 private local Wi-Fi (LAN Sync) hosts!
+                if (!url.isHttps && !com.velox.studio.core.LanSyncClient.isPrivateLanHost(url.host)) {
+                    throw java.io.IOException("Security: Cleartext HTTP blocked for public host (${url.host})")
+                }
+                chain.proceed(req)
+            }
             .build()
 
         libraryStore = LibraryStore(this)

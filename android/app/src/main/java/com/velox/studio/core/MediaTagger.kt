@@ -83,7 +83,8 @@ class AndroidMediaTagger(
         thumbUrl: String,
         errors: MutableList<String>
     ): String {
-        val coverFile = File(coversDir, "$videoId.jpg")
+        val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifBlank { "cover" }
+        val coverFile = File(coversDir, "$safeId.jpg")
         if (coverFile.exists() && coverFile.length() > 1024L) {
             return coverFile.absolutePath
         }
@@ -98,6 +99,11 @@ class AndroidMediaTagger(
                     val msg = "Cover HTTP ${resp.code}"
                     errors.add(msg)
                     VeloxLog.warn("MediaTagger", "$msg for $videoId", "COVER_HTTP")
+                    return ""
+                }
+                val contentLen = resp.body?.contentLength() ?: -1L
+                if (contentLen > 8L * 1024L * 1024L) {
+                    errors.add("Cover payload too large ($contentLen B)")
                     return ""
                 }
                 val bytes = resp.body?.bytes()

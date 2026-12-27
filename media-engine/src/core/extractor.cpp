@@ -1617,13 +1617,50 @@ Result<MediaInfo> YouTubeExtractor::extract(std::string_view url, std::stop_toke
 
     std::string last_error;
 
+    // Fast 1-byte CDN probe past YouTube's ~1 MiB PO-Token gate so neither the
+    // desktop audio player nor chunked downloader ever receives a 403-gated client URL.
+    auto probe_media_playable = [&](const MediaInfo& info) -> bool {
+        const MediaFormat* best_audio = nullptr;
+        for (const auto& f : info.formats) {
+            if (!f.has_audio || f.url.empty() || f.manifest_kind != ManifestKind::Direct) continue;
+            if (!best_audio || (!f.has_video && best_audio->has_video) ||
+                (f.has_video == best_audio->has_video && f.bitrate > best_audio->bitrate)) {
+                best_audio = &f;
+            }
+        }
+        if (!best_audio) return true;
+
+        const std::uint64_t offset = (best_audio->content_length > 1'600'000ULL) ? 1'500'000ULL : 0ULL;
+        HttpRequest probe_req;
+        probe_req.url = best_audio->url;
+        probe_req.method = "GET";
+        probe_req.timeout_ms = 4000;
+        probe_req.byte_range = std::pair<std::uint64_t, std::uint64_t>{offset, offset};
+        probe_req.send_cookies = false;
+        probe_req.send_cookie_file = false;
+        if (best_audio->user_agent.has_value() && !best_audio->user_agent->empty()) {
+            probe_req.user_agent_override = best_audio->user_agent;
+        }
+        auto pr = http_.request(probe_req, stop);
+        if (!pr) return true; // Do not falsely reject on transient probe timeout
+        if (pr->status_code == 403 || pr->status_code == 410) {
+            Logger::instance().warn("YouTube", "CDN 1.5MB probe rejected itag={} with HTTP {} — trying next client",
+                                    best_audio->itag, pr->status_code);
+            return false;
+        }
+        return true;
+    };
+
     // Pass 1: Dynamic active profiles (24h cached / remote clients.json / built-in evergreen defaults)
     const auto initial_profiles = active_client_profiles(false, stop);
     for (const auto& p : initial_profiles) {
         if (stop.stop_requested()) return make_error(ErrorCode::Cancelled, "Extraction cancelled");
         if (auto res = try_innertube_profile(video_id, p, visitor_data, stop)) {
-            record_working_client(p.client_name);
-            return res;
+            if (probe_media_playable(*res)) {
+                record_working_client(p.client_name);
+                return res;
+            }
+            last_error = std::format("Client {} returned HTTP 403 PO-token gated stream", p.client_name);
         } else {
             if (res.error().code == ErrorCode::DrmProtected) return res.error();
             last_error = res.error().to_string();

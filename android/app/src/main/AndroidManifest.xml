@@ -23,6 +23,7 @@
     <application
         android:name=".VeloxApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -68,15 +69,12 @@
             </intent-filter>
         </service>
 
-        <!-- Native 4x1 VELOX Home Screen Music Widget -->
+        <!-- Native 4x1 VELOX Home Screen Music Widget (explicit ComponentName PendingIntents only) -->
         <receiver
             android:name=".widget.VeloxWidgetProvider"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.velox.studio.widget.PREV" />
-                <action android:name="com.velox.studio.widget.TOGGLE" />
-                <action android:name="com.velox.studio.widget.NEXT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

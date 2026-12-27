@@ -29,6 +29,14 @@ class LanSyncClientTest {
     }
 
     @Test
+    fun sanitizeSafeFilename_blocksPathTraversalAndPreservesVaults() {
+        assertEquals("passwd", LanSyncClient.sanitizeSafeFilename("../../etc/passwd"))
+        assertEquals("secret.kdbx", LanSyncClient.sanitizeSafeFilename("C:\\Users\\test\\secret.kdbx"))
+        assertEquals("fallback.bin", LanSyncClient.sanitizeSafeFilename("..", "fallback.bin"))
+        assertEquals("hidden.txt", LanSyncClient.sanitizeSafeFilename("...hidden.txt"))
+    }
+
+    @Test
     fun sha256Hex_matchesStandardVector() {
         assertEquals(
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",

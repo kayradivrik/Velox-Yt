@@ -805,6 +805,7 @@ class YouTubeEngine(
                     .connectTimeout(4, TimeUnit.SECONDS)
                     .readTimeout(4, TimeUnit.SECONDS)
                     .build()
+                var fetchedRemote = false
                 for (manifestUrl in listOf(REMOTE_CLIENTS_URL, REMOTE_CLIENTS_MIRROR_URL)) {
                     try {
                         val req = Request.Builder().url(manifestUrl).get().build()
@@ -817,11 +818,12 @@ class YouTubeEngine(
                                     if (!wv.isNullOrBlank()) webBrowseVersion = wv
                                     clientsCacheFile?.let { AtomicFiles.writeTextAtomic(it, body) }
                                     VeloxLog.info("YouTubeEngine", "Updated clients.json (${parsed.size} profiles)", "CLIENTS_SYNC")
+                                    fetchedRemote = true
                                     return@use
                                 }
                             }
                         }
-                        if (cachedProfiles.isNotEmpty()) break
+                        if (fetchedRemote) break
                     } catch (t: Throwable) {
                         VeloxLog.warn("YouTubeEngine", "Manifest mirror failed ($manifestUrl)", "CLIENTS_NET", t)
                     }
@@ -887,7 +889,12 @@ class YouTubeEngine(
                 .build()
             shortClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return
-                val html = resp.body?.string().orEmpty()
+                // Read at most 512 KB so ytcfg scraping never causes OOM
+                val html = resp.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                    val buf = CharArray(512 * 1024)
+                    val n = reader.read(buf)
+                    if (n > 0) String(buf, 0, n) else ""
+                }.orEmpty()
                 Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.[0-9.]+)"""").find(html)
                     ?.groupValues?.getOrNull(1)?.let { ver ->
                         webBrowseVersion = ver

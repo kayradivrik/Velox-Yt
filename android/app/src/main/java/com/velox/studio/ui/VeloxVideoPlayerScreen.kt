@@ -326,9 +326,22 @@ fun VeloxVideoPlayerScreen(
         }
     }
 
-    // Lifecycle & zero audio collision
-    DisposableEffect(Unit) {
+    // Lifecycle & zero audio collision (with fresh rememberUpdatedState + ON_STOP PiP-aware pause!)
+    val latestRequest by androidx.compose.runtime.rememberUpdatedState(request)
+    val latestHasLocal by androidx.compose.runtime.rememberUpdatedState(hasLocalFile)
+    val latestPosMs by androidx.compose.runtime.rememberUpdatedState(positionMs)
+    val latestInPip by androidx.compose.runtime.rememberUpdatedState(isInPipMode)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
         viewModel.playerController.pauseIfPlaying()
+        val lifecycleObs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && !latestInPip) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObs)
+
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -340,18 +353,19 @@ fun VeloxVideoPlayerScreen(
             }
             override fun onPlayerError(error: PlaybackException) {
                 // Self-healing: auto-refresh expired YouTube stream URL once before showing error
-                val isStreamHttpErr = !hasLocalFile &&
-                    request.videoId.length == 11 &&
-                    autoRefreshedVideoId != request.videoId &&
+                val curReq = latestRequest
+                val isStreamHttpErr = !latestHasLocal &&
+                    curReq.videoId.length == 11 &&
+                    autoRefreshedVideoId != curReq.videoId &&
                     (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
                 if (isStreamHttpErr) {
-                    autoRefreshedVideoId = request.videoId
-                    resumeOverrideMs = maxOf(positionMs, exoPlayer.currentPosition).coerceAtLeast(0L)
-                    VeloxLog.warn("VideoPlayer", "Auto-refreshing expired video stream for ${request.videoId} @ ${resumeOverrideMs}ms", "VID_AUTO_REFRESH")
+                    autoRefreshedVideoId = curReq.videoId
+                    resumeOverrideMs = maxOf(latestPosMs, exoPlayer.currentPosition).coerceAtLeast(0L)
+                    VeloxLog.warn("VideoPlayer", "Auto-refreshing expired video stream for ${curReq.videoId} @ ${resumeOverrideMs}ms", "VID_AUTO_REFRESH")
                     viewModel.youtubeEngine.deprioritizePreferredClient()
-                    viewModel.youtubeEngine.invalidateCachedMedia(request.videoId)
+                    viewModel.youtubeEngine.invalidateCachedMedia(curReq.videoId)
                     extractedMedia = null
                     errorMsg = ""
                     isBuffering = true
@@ -367,6 +381,7 @@ fun VeloxVideoPlayerScreen(
         exoPlayer.addListener(listener)
 
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObs)
             viewModel.setVideoPipEligible(false)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -389,9 +404,6 @@ fun VeloxVideoPlayerScreen(
     }
 
     // Immersive system bars in landscape fullscreen
-    LaunchedEffect(isPlaying) {
-        viewModel.setVideoPipEligible(isPlaying)
-    }
 
     LaunchedEffect(isLandscape) {
         val win = activity?.window ?: return@LaunchedEffect

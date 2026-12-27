@@ -438,6 +438,7 @@ class TogetherSyncClient(
 
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== this@TogetherSyncClient.webSocket) return
                 reconnectAttempts = 0
                 VeloxLog.info("Together", "Connected to private server", "WS_OPEN")
                 // Authenticate immediately within the 5s fail-closed server deadline
@@ -454,10 +455,12 @@ class TogetherSyncClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== this@TogetherSyncClient.webSocket) return
                 handleIncomingMessage(text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== this@TogetherSyncClient.webSocket) return
                 VeloxLog.warn("Together", "WebSocket drop: ${t.message}", "WS_DROP", t)
                 pingJob?.cancel()
                 if (!manualDisconnect) {
@@ -466,6 +469,7 @@ class TogetherSyncClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== this@TogetherSyncClient.webSocket) return
                 pingJob?.cancel()
                 if (code == 1008) {
                     // Explicit auth rejection — do NOT spam reconnect and trigger IP ban!
