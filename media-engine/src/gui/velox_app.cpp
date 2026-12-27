@@ -113,6 +113,8 @@ VeloxApp::VeloxApp(ID3D11Device* device, Win32Platform& platform)
     load_persistent_config();
     manager_.load_queue();
     audio_player_ = std::make_unique<StudioAudioPlayer>(music_library_, studio_http_);
+    video_player_ = std::make_unique<StudioVideoPlayer>(device_);
+    lan_sync_ = std::make_unique<core::LanSyncServer>(music_library_, output_dir_);
     const auto prof = music_library_.profile();
     if (!prof.avatar_path.empty()) {
         load_profile_avatar_texture(prof.avatar_path);
@@ -126,6 +128,10 @@ VeloxApp::~VeloxApp() {
         music_library_.finalize_delete_file(pending_undo_delete_->track);
         pending_undo_delete_.reset();
     }
+    if (lan_sync_) lan_sync_->stop();
+    lan_sync_.reset();
+    if (video_player_) video_player_->close();
+    video_player_.reset();
     audio_player_.reset();
     if (discover_thread_ && discover_thread_->joinable()) discover_thread_->detach();
     if (search_thread_ && search_thread_->joinable()) search_thread_->detach();
@@ -209,12 +215,13 @@ void VeloxApp::prune_stale_job_textures(const std::vector<DownloadJobSnapshot>& 
 
 bool VeloxApp::needs_high_fps() const {
     const bool playing = audio_player_ && audio_player_->snapshot().is_playing;
-    return playing || manager_.has_active_work() || update_busy_.load() ||
+    const bool vid_open = video_player_ && video_player_->snapshot().is_open;
+    return playing || vid_open || manager_.has_active_work() || update_busy_.load() ||
            bulk_import_busy_.load() || pending_undo_delete_.has_value() ||
            show_inspector_modal_ || show_settings_modal_ ||
            show_batch_modal_ || show_cmd_palette_ || show_power_countdown_ ||
            show_lyrics_modal_ || show_eq_modal_ || show_player_queue_modal_ ||
-           show_bulk_playlist_modal_ || show_profile_modal_;
+           show_bulk_playlist_modal_ || show_profile_modal_ || show_lan_sync_modal_;
 }
 
 void VeloxApp::apply_visual_settings() {
@@ -453,6 +460,48 @@ void VeloxApp::set_theme(ThemeId theme) {
 
 void VeloxApp::toggle_clipboard_watch() {
     clipboard_watch_ = !clipboard_watch_;
+}
+
+void VeloxApp::on_media_key_play_pause() {
+    if (video_player_ && video_player_->snapshot().is_open) {
+        video_player_->toggle_play_pause();
+        return;
+    }
+    if (audio_player_) {
+        const auto s = audio_player_->snapshot();
+        if (s.has_track) {
+            audio_player_->toggle_play_pause();
+        } else {
+            const auto trks = music_library_.tracks();
+            for (const auto& t : trks) {
+                if (!t.is_video) {
+                    audio_player_->play_track(t, trks);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void VeloxApp::on_media_key_next() {
+    if (audio_player_) audio_player_->skip_next();
+}
+
+void VeloxApp::on_media_key_prev() {
+    if (audio_player_) audio_player_->skip_previous();
+}
+
+void VeloxApp::on_media_key_stop() {
+    if (video_player_ && video_player_->snapshot().is_open) video_player_->close();
+    if (audio_player_) audio_player_->stop();
+}
+
+bool VeloxApp::has_active_media_track() const {
+    return audio_player_ && audio_player_->snapshot().has_track;
+}
+
+bool VeloxApp::is_media_playing() const {
+    return audio_player_ && audio_player_->snapshot().is_playing;
 }
 
 core::QualityPreference VeloxApp::current_smart_pref() const {
@@ -742,6 +791,13 @@ void VeloxApp::draw_rail_icon(ImDrawList* dl, ImVec2 c, int kind, ImU32 col) con
         dl->AddLine(ImVec2(c.x - 6.0f, c.y - 6.0f), ImVec2(c.x - 6.0f, c.y + 6.0f), col, t);
         dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.0f), ImVec2(c.x - 2.0f, c.y + 6.0f), col, t);
         dl->AddLine(ImVec2(c.x + 2.0f, c.y - 6.0f), ImVec2(c.x + 6.0f, c.y + 6.0f), col, t);
+    } else if (kind == 7) {
+        // Wi-Fi LAN Sync waves icon
+        dl->AddCircleFilled(ImVec2(c.x, c.y + 5.5f), 1.8f, col, 10);
+        dl->PathArcTo(ImVec2(c.x, c.y + 5.5f), 5.5f, -2.35f, -0.79f, 12);
+        dl->PathStroke(col, 0, t);
+        dl->PathArcTo(ImVec2(c.x, c.y + 5.5f), 9.5f, -2.35f, -0.79f, 16);
+        dl->PathStroke(col, 0, t);
     }
 }
 
@@ -1234,6 +1290,12 @@ void VeloxApp::render() {
     if (show_profile_modal_) {
         render_profile_modal();
     }
+    if (show_lan_sync_modal_) {
+        render_lan_sync_modal();
+    }
+    if (video_player_ && video_player_->snapshot().is_open) {
+        render_video_preview_modal();
+    }
 
     ImGui::PopStyleVar();
     ImGui::End();
@@ -1340,9 +1402,14 @@ void VeloxApp::render_side_rail(float width,
                   active_page_ == StudioPage::Stats)) {
         active_page_ = StudioPage::Stats;
     }
+    if (rail_item("##rail_lan_sync", 7, is_tr ? "Wi-Fi LAN Sync (PC <-> Telefon)" : "Wi-Fi LAN Sync (PC <-> Phone)",
+                  388.0f, show_lan_sync_modal_ || (lan_sync_ && lan_sync_->is_running()))) {
+        if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+        show_lan_sync_modal_ = true;
+    }
 
     // Bottom cluster: Theme Swatch Cycler (all 8 themes!) + Settings
-    const float theme_y = std::max(400.0f, height - 118.0f);
+    const float theme_y = std::max(448.0f, height - 118.0f);
     {
         const float btn_s = 40.0f;
         const float bx = (width - btn_s) * 0.5f;
@@ -2125,7 +2192,20 @@ void VeloxApp::render_job_card(const DownloadJobSnapshot& job, float card_width)
 
         ImGui::SetCursorPos(ImVec2(rx + 4.0f, 54.0f));
         if (draw_primary_button(core::tr(core::StrKey::BtnPlay), ImVec2(66.0f, 32.0f))) {
-            Win32Platform::open_file(job.output_path);
+            if (!job.is_audio_only) {
+                open_video_preview(job.output_path, job.title);
+            } else {
+                core::LibraryTrack lt;
+                lt.id = std::format("dl_{}", job.id);
+                lt.video_id = lt.id;
+                lt.title = job.title;
+                lt.artist = job.author;
+                lt.duration_seconds = job.duration_seconds;
+                lt.local_media_path = job.output_path.string();
+                lt.is_video = false;
+                if (audio_player_) audio_player_->play_track(lt, {lt});
+                else Win32Platform::open_file(job.output_path);
+            }
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (draw_ghost_button(core::tr(core::StrKey::BtnFolder), ImVec2(72.0f, 32.0f))) {

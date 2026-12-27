@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(media_engine VERSION 5.0.0 LANGUAGES C CXX)
+project(media_engine VERSION 5.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -179,6 +179,7 @@ add_library(media_engine_core STATIC
     src/core/social_extractors.cpp
     src/core/music_services.cpp
     src/core/music_library.cpp
+    src/core/lan_sync.cpp
     src/core/downloader.cpp
     src/core/stream_manifest.cpp
     src/core/muxer.cpp
@@ -279,6 +280,7 @@ if(WIN32)
         src/gui/download_manager.cpp
         src/gui/win32_platform.cpp
         src/gui/audio_player.cpp
+        src/gui/video_player.cpp
         src/gui/velox_app.cpp
         src/gui/studio_views.cpp
         assets/velox.rc
@@ -287,9 +289,11 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${STB_INCLUDE_DIR}
     )
+    find_library(SWSCALE_LIB NAMES swscale swscale.dll HINTS "${FFMPEG_LIB_DIR}" REQUIRED)
     target_link_libraries(velox_gui PRIVATE
         media_engine_core
         velox_imgui
+        ${SWSCALE_LIB}
         d3d11
         d3dcompiler
         dxgi

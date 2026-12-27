@@ -162,6 +162,23 @@ void Win32Platform::attach(HWND hwnd,
 
     if (hwnd_) {
         clipboard_listening_ = (AddClipboardFormatListener(hwnd_) != FALSE);
+        // Register global keyboard hardware media hotkeys (works even while gaming or minimized in tray!)
+        const bool hk1 = RegisterHotKey(hwnd_, kHotKeyMediaPlayPause, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE) != FALSE;
+        const bool hk2 = RegisterHotKey(hwnd_, kHotKeyMediaNext, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK) != FALSE;
+        const bool hk3 = RegisterHotKey(hwnd_, kHotKeyMediaPrev, MOD_NOREPEAT, VK_MEDIA_PREV_TRACK) != FALSE;
+        const bool hk4 = RegisterHotKey(hwnd_, kHotKeyMediaStop, MOD_NOREPEAT, VK_MEDIA_STOP) != FALSE;
+        media_hotkeys_registered_ = hk1 || hk2 || hk3 || hk4;
+
+        ITaskbarList3* tb = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_ITaskbarList3, reinterpret_cast<void**>(&tb))) && tb) {
+            if (SUCCEEDED(tb->HrInit())) {
+                taskbar_list_ = tb;
+            } else {
+                tb->Release();
+            }
+        }
+
         if (on_urls_dropped) {
             auto* dt = new VeloxDropTarget(std::move(on_urls_dropped));
             if (SUCCEEDED(RegisterDragDrop(hwnd_, dt))) {
@@ -176,6 +193,17 @@ void Win32Platform::attach(HWND hwnd,
 
 void Win32Platform::detach() {
     remove_tray();
+    if (hwnd_ && media_hotkeys_registered_) {
+        UnregisterHotKey(hwnd_, kHotKeyMediaPlayPause);
+        UnregisterHotKey(hwnd_, kHotKeyMediaNext);
+        UnregisterHotKey(hwnd_, kHotKeyMediaPrev);
+        UnregisterHotKey(hwnd_, kHotKeyMediaStop);
+        media_hotkeys_registered_ = false;
+    }
+    if (taskbar_list_) {
+        static_cast<ITaskbarList3*>(taskbar_list_)->Release();
+        taskbar_list_ = nullptr;
+    }
     if (hwnd_ && clipboard_listening_) {
         RemoveClipboardFormatListener(hwnd_);
         clipboard_listening_ = false;
@@ -274,19 +302,74 @@ void Win32Platform::show_tray_notification(std::string_view title, std::string_v
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
+void Win32Platform::update_now_playing_shell(bool has_track,
+                                             bool is_playing,
+                                             std::string_view title,
+                                             std::string_view artist,
+                                             std::uint64_t pos_ms,
+                                             std::uint64_t dur_ms) const {
+    if (!hwnd_) return;
+
+    std::string caption = "VELOX Studio";
+    if (has_track && !title.empty()) {
+        caption = std::string(is_playing ? "> " : "|| ") + std::string(title);
+        if (!artist.empty()) {
+            caption += " - " + std::string(artist);
+        }
+        caption += " · VELOX Studio";
+    }
+    const auto wcap = utf8_to_wide(caption);
+    SetWindowTextW(hwnd_, wcap.c_str());
+
+    if (tray_installed_) {
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = hwnd_;
+        nid.uID = 1;
+        nid.uFlags = NIF_TIP;
+        wcsncpy(nid.szTip, wcap.c_str(), ARRAYSIZE(nid.szTip) - 1);
+        Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+
+    if (taskbar_list_) {
+        auto* tb = static_cast<ITaskbarList3*>(taskbar_list_);
+        if (!has_track || dur_ms == 0) {
+            tb->SetProgressState(hwnd_, TBPF_NOPROGRESS);
+        } else {
+            tb->SetProgressState(hwnd_, is_playing ? TBPF_NORMAL : TBPF_PAUSED);
+            tb->SetProgressValue(hwnd_, std::min(pos_ms, dur_ms), dur_ms);
+        }
+    }
+}
+
 void Win32Platform::show_tray_context_menu(bool clipboard_watch_enabled,
+                                           bool has_media,
+                                           bool is_playing,
                                            std::function<void()> on_restore,
+                                           std::function<void()> on_play_pause,
+                                           std::function<void()> on_next,
+                                           std::function<void()> on_prev,
                                            std::function<void()> on_toggle_clipboard,
                                            std::function<void()> on_quit) const {
     if (!hwnd_) return;
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
 
-    constexpr UINT kCmdRestore = 1001;
-    constexpr UINT kCmdClip = 1002;
-    constexpr UINT kCmdQuit = 1003;
+    constexpr UINT kCmdRestore   = 1001;
+    constexpr UINT kCmdClip      = 1002;
+    constexpr UINT kCmdQuit      = 1003;
+    constexpr UINT kCmdPlayPause = 1004;
+    constexpr UINT kCmdNext      = 1005;
+    constexpr UINT kCmdPrev      = 1006;
 
-    AppendMenuW(menu, MF_STRING, kCmdRestore, L"Open VELOX");
+    AppendMenuW(menu, MF_STRING, kCmdRestore, L"Open VELOX Studio");
+    if (has_media) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kCmdPlayPause, is_playing ? L"Pause Music" : L"Play Music");
+        AppendMenuW(menu, MF_STRING, kCmdNext, L"Next Track");
+        AppendMenuW(menu, MF_STRING, kCmdPrev, L"Previous Track");
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu,
                 MF_STRING | (clipboard_watch_enabled ? MF_CHECKED : MF_UNCHECKED),
                 kCmdClip,
@@ -302,6 +385,9 @@ void Win32Platform::show_tray_context_menu(bool clipboard_watch_enabled,
     DestroyMenu(menu);
 
     if (cmd == kCmdRestore && on_restore) on_restore();
+    else if (cmd == kCmdPlayPause && on_play_pause) on_play_pause();
+    else if (cmd == kCmdNext && on_next) on_next();
+    else if (cmd == kCmdPrev && on_prev) on_prev();
     else if (cmd == kCmdClip && on_toggle_clipboard) on_toggle_clipboard();
     else if (cmd == kCmdQuit && on_quit) on_quit();
 }

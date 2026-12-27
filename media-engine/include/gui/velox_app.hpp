@@ -3,6 +3,7 @@
 #include "core/config.hpp"
 #include "core/http_client.hpp"
 #include "core/i18n.hpp"
+#include "core/lan_sync.hpp"
 #include "core/logger.hpp"
 #include "core/music_library.hpp"
 #include "core/music_services.hpp"
@@ -10,6 +11,7 @@
 #include "gui/audio_player.hpp"
 #include "gui/download_manager.hpp"
 #include "gui/theme.hpp"
+#include "gui/video_player.hpp"
 #include "gui/win32_platform.hpp"
 
 #include <d3d11.h>
@@ -68,6 +70,14 @@ public:
     void on_clipboard_updated();
     void on_external_urls(std::vector<std::string> urls);
 
+    // Global hardware media keys & Tray playback controls
+    void on_media_key_play_pause();
+    void on_media_key_next();
+    void on_media_key_prev();
+    void on_media_key_stop();
+    [[nodiscard]] bool has_active_media_track() const;
+    [[nodiscard]] bool is_media_playing() const;
+
     // Called every frame inside ImGui::NewFrame()..ImGui::Render()
     void render();
 
@@ -95,6 +105,8 @@ private:
     core::HttpClient studio_http_;
     core::MusicLibrary music_library_;
     std::unique_ptr<StudioAudioPlayer> audio_player_;
+    std::unique_ptr<StudioVideoPlayer> video_player_;
+    std::unique_ptr<core::LanSyncServer> lan_sync_;
     UiFonts fonts_;
 
     ThemeId theme_{ThemeId::Obsidian};
@@ -208,6 +220,9 @@ private:
     std::unique_ptr<std::thread> bulk_import_thread_;
 
     bool show_profile_modal_{false};
+    bool show_lan_sync_modal_{false};
+    double last_shell_sync_time_{0.0};
+    std::string last_shell_caption_key_;
     char profile_name_buf_[128]{};
     char profile_bio_buf_[256]{};
     std::string profile_avatar_path_;
@@ -345,6 +360,9 @@ private:
     void render_player_queue_modal();
     void render_bulk_playlist_modal();
     void render_profile_modal();
+    void render_lan_sync_modal();
+    void render_video_preview_modal();
+    void open_video_preview(const std::filesystem::path& path, std::string title);
 
     // Bespoke monochrome vector primitives
     void draw_velox_mark(ImDrawList* dl, ImVec2 pos, float size) const;

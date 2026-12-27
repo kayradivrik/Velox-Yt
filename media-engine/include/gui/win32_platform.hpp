@@ -15,6 +15,10 @@
 namespace media::gui {
 
 constexpr UINT WM_VELOX_TRAY = WM_APP + 101;
+constexpr int kHotKeyMediaPlayPause = 9101;
+constexpr int kHotKeyMediaNext      = 9102;
+constexpr int kHotKeyMediaPrev      = 9103;
+constexpr int kHotKeyMediaStop      = 9104;
 
 class Win32Platform {
 public:
@@ -34,12 +38,23 @@ public:
     void set_window_opacity(float alpha) const;
     void set_always_on_top(bool topmost) const;
 
-    // System tray & Windows toast/balloon notifications
+    // System tray & Windows toast/balloon notifications + Taskbar/Shell Media Integration
     void init_tray();
     void remove_tray();
     void show_tray_notification(std::string_view title, std::string_view body) const;
+    void update_now_playing_shell(bool has_track,
+                                  bool is_playing,
+                                  std::string_view title,
+                                  std::string_view artist,
+                                  std::uint64_t pos_ms,
+                                  std::uint64_t dur_ms) const;
     void show_tray_context_menu(bool clipboard_watch_enabled,
+                                bool has_media,
+                                bool is_playing,
                                 std::function<void()> on_restore,
+                                std::function<void()> on_play_pause,
+                                std::function<void()> on_next,
+                                std::function<void()> on_prev,
                                 std::function<void()> on_toggle_clipboard,
                                 std::function<void()> on_quit) const;
 
@@ -70,7 +85,9 @@ private:
     HINSTANCE hinst_{nullptr};
     bool tray_installed_{false};
     bool clipboard_listening_{false};
+    bool media_hotkeys_registered_{false};
     void* drop_target_{nullptr};
+    mutable void* taskbar_list_{nullptr};
 };
 
 } // namespace media::gui

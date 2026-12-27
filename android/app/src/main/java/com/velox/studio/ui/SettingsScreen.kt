@@ -110,6 +110,7 @@ fun SettingsScreen(
     val isTr = settings.language != "en"
 
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showLanSyncSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(tracks.size) {
         viewModel.refreshStorageSummary()
@@ -613,6 +614,18 @@ fun SettingsScreen(
             )
             SettingsInsetDivider()
 
+            // Bidirectional PC <-> Phone Wi-Fi LAN Sync
+            SettingsNavRow(
+                icon = Icons.Rounded.Wifi,
+                title = if (isTr) "Wi-Fi LAN Sync (PC ↔ Telefon)" else "Wi-Fi LAN Sync (PC ↔ Phone)",
+                trailing = if (isTr) "Kablosuz" else "Local",
+                onClick = {
+                    VeloxHaptics.tick(view)
+                    showLanSyncSheet = true
+                }
+            )
+            SettingsInsetDivider()
+
             // Backup & Restore (clean inline 2-action row)
             Row(
                 modifier = Modifier
@@ -963,6 +976,14 @@ fun SettingsScreen(
             modifier = Modifier.padding(horizontal = 22.dp)
         )
         Spacer(Modifier.height(96.dp))
+    }
+
+    if (showLanSyncSheet) {
+        LanSyncSheet(
+            viewModel = viewModel,
+            isTr = isTr,
+            onDismiss = { showLanSyncSheet = false }
+        )
     }
 }
 

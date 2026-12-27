@@ -240,6 +240,18 @@ ID3D11ShaderResourceView* VeloxApp::get_url_thumbnail(const std::string& url) {
 void VeloxApp::poll_studio_background_work(const std::vector<DownloadJobSnapshot>& jobs) {
     if (audio_player_) {
         audio_player_->tick_ui();
+        const double now = ImGui::GetTime();
+        if (now - last_shell_sync_time_ >= 0.45) {
+            last_shell_sync_time_ = now;
+            const auto snap = audio_player_->snapshot();
+            platform_.update_now_playing_shell(
+                snap.has_track,
+                snap.is_playing,
+                snap.current_track.title,
+                snap.current_track.artist,
+                snap.position_ms,
+                snap.duration_ms);
+        }
     }
     commit_pending_undo_delete_if_expired();
 
@@ -383,7 +395,7 @@ void VeloxApp::start_async_discover(int mood_idx) {
             }
             if (out.empty()) {
                 const std::string q = query.empty()
-                    ? (lang == "tr" ? "türkçe popüler hit şarkılar 2025" : "top hits music 2025")
+                    ? (lang == "tr" ? "türkçe şarkılar official audio" : "official audio song music 2025")
                     : query;
                 auto res = core::search_youtube(h, q, lang);
                 if (res) {
@@ -392,7 +404,7 @@ void VeloxApp::start_async_discover(int mood_idx) {
                             out.push_back(std::move(item));
                         }
                     }
-                    if (out.empty()) out = std::move(*res);
+                    if (out.size() < 4) out = std::move(*res);
                 } else {
                     err = res.error().message;
                 }
@@ -1577,7 +1589,7 @@ void VeloxApp::render_library_view(float width, float height) {
             if (ImGui::Selectable(std::format("{}##lp", sv_truncate(t.title, 62)).c_str(),
                                   false, 0, ImVec2(text_w, 20.0f))) {
                 if (t.is_video && has_local) {
-                    Win32Platform::open_file(t.local_media_path);
+                    open_video_preview(t.local_media_path, t.title);
                 } else if (audio_player_) {
                     audio_player_->play_track(t, list);
                 }
@@ -1597,7 +1609,7 @@ void VeloxApp::render_library_view(float width, float height) {
             const float ax = inner_w - actions_w + 8.0f;
             ImGui::SetCursorPos(ImVec2(ax, 12.0f));
             if (draw_primary_button(is_cur && play_snap.is_playing ? "||" : ">", ImVec2(36.0f, 30.0f))) {
-                if (t.is_video && has_local) Win32Platform::open_file(t.local_media_path);
+                if (t.is_video && has_local) open_video_preview(t.local_media_path, t.title);
                 else if (audio_player_) {
                     if (is_cur) audio_player_->toggle_play_pause();
                     else audio_player_->play_track(t, list);
@@ -2509,6 +2521,289 @@ void VeloxApp::render_profile_modal() {
         ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
         ImGui::TextUnformatted(tr ? "Yalnızca bu bilgisayarda yerel olarak saklanır." : "Stored 100% locally on this PC.");
         ImGui::PopStyleColor();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
+
+// ============================================================================
+// 12. PC <-> ANDROID WI-FI LAN SYNC MODAL (%100 Local Wi-Fi, Zero Cloud)
+// ============================================================================
+
+void VeloxApp::render_lan_sync_modal() {
+    if (!lan_sync_) { show_lan_sync_modal_ = false; return; }
+    const bool tr = is_tr_lang();
+    const auto st = lan_sync_->status();
+
+    ImGui::OpenPopup("##velox_lan_sync_modal");
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 sz(520.0f, 430.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f,
+                                   vp->Pos.y + (vp->Size.y - sz.y) * 0.5f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 22.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, pal_.bg_surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, pal_.border_strong);
+
+    if (ImGui::BeginPopupModal("##velox_lan_sync_modal", nullptr,
+                               ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            show_lan_sync_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        const float inner_w = sz.x - 48.0f;
+
+        ImGui::PushFont(fonts_.title);
+        ImGui::TextUnformatted(tr ? "Wi-Fi LAN Sync  ·  PC <-> Telefon" : "Wi-Fi LAN Sync  ·  PC <-> Phone");
+        ImGui::PopFont();
+        ImGui::SameLine(sz.x - 56.0f);
+        if (draw_ghost_button("X", ImVec2(32.0f, 30.0f))) {
+            show_lan_sync_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::TextWrapped("%s", tr
+            ? "Aynı Wi-Fi ağında kabloya veya buluta gerek olmadan PC ile telefon arasında çift yönlü şarkı ve çalma listesi aktarımı."
+            : "Bidirectional song & playlist sync between your PC and phone over local Wi-Fi — zero cloud, zero cables.");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+        if (!st.running) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, pal_.bg_input);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+            ImGui::BeginChild("##lan_idle", ImVec2(inner_w, 168.0f), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::SetCursorPos(ImVec2(18.0f, 20.0f));
+            ImGui::PushFont(fonts_.semibold);
+            ImGui::TextUnformatted(tr ? "Güvenli Yerel Sunucu Kapalı" : "Local Sync Server Stopped");
+            ImGui::PopFont();
+            ImGui::SetCursorPos(ImVec2(18.0f, 48.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+            ImGui::TextWrapped("%s", tr
+                ? "Başlattığında tek kullanımlık 6 haneli PIN üretilir. Telefonundaki VELOX -> Ayarlar -> Wi-Fi LAN Sync ekranı bilgisayarını otomatik bulur."
+                : "Starting generates a fresh 6-digit PIN. Open VELOX Android -> Settings -> Wi-Fi LAN Sync to auto-discover this PC.");
+            ImGui::PopStyleColor();
+            if (!st.error.empty()) {
+                ImGui::SetCursorPos(ImVec2(18.0f, 118.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, pal_.danger_fg);
+                ImGui::TextUnformatted(st.error.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+
+            ImGui::Dummy(ImVec2(0.0f, 16.0f));
+            if (draw_primary_button(tr ? "Wi-Fi LAN Sync Başlat" : "Start Wi-Fi LAN Sync", ImVec2(inner_w, 38.0f))) {
+                lan_sync_->set_download_dir(output_dir_);
+                lan_sync_->start();
+            }
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, pal_.bg_input);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+            ImGui::BeginChild("##lan_live", ImVec2(inner_w, 184.0f), true, ImGuiWindowFlags_NoScrollbar);
+
+            ImGui::SetCursorPos(ImVec2(18.0f, 16.0f));
+            ImGui::PushFont(fonts_.mono);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.accent_bg);
+            ImGui::TextUnformatted(tr ? "CANLI · AYNI WI-FI'DAN BAĞLANILABİLİR" : "LIVE · READY ON LOCAL WI-FI");
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(18.0f, 44.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(tr ? "YEREL ADRES (IP:PORT)" : "LOCAL ADDRESS (IP:PORT)");
+            ImGui::PopStyleColor();
+            ImGui::SetCursorPos(ImVec2(18.0f, 64.0f));
+            ImGui::PushFont(fonts_.title);
+            const std::string addr = std::format("{}:{}", st.local_ip, st.port);
+            ImGui::TextUnformatted(addr.c_str());
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(280.0f, 44.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(tr ? "6-HANELİ PIN" : "6-DIGIT PIN");
+            ImGui::PopStyleColor();
+            ImGui::SetCursorPos(ImVec2(280.0f, 64.0f));
+            ImGui::PushFont(fonts_.title);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.accent_bg);
+            ImGui::TextUnformatted(st.pin.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(18.0f, 112.0f));
+            ImGui::PushFont(fonts_.mono);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+            const double mb = static_cast<double>(st.bytes_transferred) / (1024.0 * 1024.0);
+            const std::string stats_s = tr
+                ? std::format("Gönderilen: {}  ·  Alınan: {}  ·  {:.1f} MB", st.files_sent, st.files_received, mb)
+                : std::format("Sent: {}  ·  Received: {}  ·  {:.1f} MB", st.files_sent, st.files_received, mb);
+            ImGui::TextUnformatted(stats_s.c_str());
+            if (!st.last_event.empty()) {
+                ImGui::SetCursorPos(ImVec2(18.0f, 138.0f));
+                ImGui::TextUnformatted(sv_truncate(st.last_event, 54).c_str());
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+
+            ImGui::Dummy(ImVec2(0.0f, 14.0f));
+            if (draw_ghost_button(tr ? "LAN Sync Durdur" : "Stop LAN Sync", ImVec2(inner_w, 36.0f))) {
+                lan_sync_->stop();
+            }
+        }
+
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
+
+// ============================================================================
+// 13. NATIVE DIRECTX 11 + FFMPEG 8.1 IN-APP VIDEO PREVIEW MODAL
+// ============================================================================
+
+void VeloxApp::open_video_preview(const std::filesystem::path& path, std::string title) {
+    if (!video_player_ || !std::filesystem::exists(path)) {
+        Win32Platform::open_file(path);
+        return;
+    }
+    // Pause background music if currently playing
+    if (audio_player_ && audio_player_->snapshot().is_playing) {
+        audio_player_->toggle_play_pause();
+    }
+    video_player_->open_file(path, std::move(title));
+}
+
+void VeloxApp::render_video_preview_modal() {
+    if (!video_player_) return;
+    const auto snap = video_player_->snapshot();
+    if (!snap.is_open) return;
+    const bool tr = is_tr_lang();
+
+    ImGui::OpenPopup("##velox_video_preview");
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 sz(std::min(960.0f, vp->Size.x - 48.0f), std::min(660.0f, vp->Size.y - 48.0f));
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f,
+                                   vp->Pos.y + (vp->Size.y - sz.y) * 0.5f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, pal_.bg_canvas);
+    ImGui::PushStyleColor(ImGuiCol_Border, pal_.border_strong);
+
+    if (ImGui::BeginPopupModal("##velox_video_preview", nullptr,
+                               ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            video_player_->close();
+            ImGui::CloseCurrentPopup();
+        }
+        const float inner_w = sz.x - 36.0f;
+
+        // Top bar: Title + Open External + Close
+        ImGui::PushFont(fonts_.semibold);
+        ImGui::TextUnformatted(sv_truncate(snap.title, 62).c_str());
+        ImGui::PopFont();
+        ImGui::SameLine(sz.x - 216.0f);
+        if (draw_ghost_button(tr ? "Harici Oynatıcı" : "External Player", ImVec2(150.0f, 30.0f))) {
+            const auto p = snap.file_path;
+            video_player_->close();
+            ImGui::CloseCurrentPopup();
+            Win32Platform::open_file(p);
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (draw_ghost_button("X", ImVec2(32.0f, 30.0f))) {
+            video_player_->close();
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+
+        // 16:9 DirectX 11 Video Canvas
+        const float vid_h = sz.y - 144.0f;
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 p1(p0.x + inner_w, p0.y + vid_h);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p0, p1, IM_COL32(6, 6, 8, 255), 10.0f);
+
+        if (auto* srv = video_player_->upload_and_get_srv(); srv && snap.width > 0 && snap.height > 0) {
+            const float box_asp = inner_w / std::max(1.0f, vid_h);
+            const float vid_asp = static_cast<float>(snap.width) / static_cast<float>(snap.height);
+            float rw = inner_w, rh = vid_h;
+            if (vid_asp > box_asp) rh = inner_w / vid_asp;
+            else rw = vid_h * vid_asp;
+            const ImVec2 v0(p0.x + (inner_w - rw) * 0.5f, p0.y + (vid_h - rh) * 0.5f);
+            const ImVec2 v1(v0.x + rw, v0.y + rh);
+            dl->AddImageRounded(reinterpret_cast<ImTextureID>(srv), v0, v1,
+                                ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
+        } else if (!snap.error.empty()) {
+            dl->AddText(ImVec2(p0.x + 24.0f, p0.y + vid_h * 0.5f), to_u32(pal_.danger_fg), snap.error.c_str());
+        } else {
+            dl->AddText(ImVec2(p0.x + 24.0f, p0.y + vid_h * 0.5f), to_u32(pal_.text_muted),
+                        tr ? "Video kareleri hazırlanıyor..." : "Decoding video stream...");
+        }
+
+        // Click video area to toggle play/pause
+        ImGui::InvisibleButton("##vid_canvas_click", ImVec2(inner_w, vid_h));
+        if (ImGui::IsItemClicked()) {
+            video_player_->toggle_play_pause();
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+
+        // Interactive Seek Bar
+        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+        const float frac = snap.duration_ms > 0
+            ? std::clamp(static_cast<float>(snap.position_ms) / static_cast<float>(snap.duration_ms), 0.0f, 1.0f)
+            : 0.0f;
+        ImGui::InvisibleButton("##vid_seek", ImVec2(inner_w, 14.0f));
+        dl->AddRectFilled(ImVec2(sp0.x, sp0.y + 5.0f), ImVec2(sp0.x + inner_w, sp0.y + 9.0f),
+                          to_u32(pal_.progress_track), 2.0f);
+        dl->AddRectFilled(ImVec2(sp0.x, sp0.y + 5.0f), ImVec2(sp0.x + inner_w * frac, sp0.y + 9.0f),
+                          to_u32(pal_.accent_bg), 2.0f);
+        if (ImGui::IsItemClicked() || (ImGui::IsItemActive() && ImGui::IsMouseDragging(0))) {
+            const float p = std::clamp((ImGui::GetIO().MousePos.x - sp0.x) / inner_w, 0.0f, 1.0f);
+            if (snap.duration_ms > 0) {
+                video_player_->seek_to_ms(static_cast<std::uint64_t>(p * static_cast<float>(snap.duration_ms)));
+            }
+        }
+
+        // Transport Controls Row
+        if (draw_ghost_button("-10s", ImVec2(58.0f, 32.0f))) video_player_->seek_relative_ms(-10000);
+        ImGui::SameLine(0.0f, 8.0f);
+        if (draw_primary_button(snap.is_playing ? (tr ? "Duraklat" : "Pause") : (tr ? "Oynat" : "Play"),
+                                ImVec2(96.0f, 32.0f))) {
+            video_player_->toggle_play_pause();
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (draw_ghost_button("+10s", ImVec2(58.0f, 32.0f))) video_player_->seek_relative_ms(10000);
+
+        ImGui::SameLine(0.0f, 18.0f);
+        ImGui::PushFont(fonts_.mono);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        const std::string tstr = std::format("{} / {}",
+                                             sv_fmt_mmss(snap.position_ms / 1000),
+                                             sv_fmt_mmss(snap.duration_ms / 1000));
+        ImGui::TextUnformatted(tstr.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+
+        ImGui::SameLine(inner_w - 150.0f);
+        float vol = snap.volume;
+        ImGui::SetNextItemWidth(150.0f);
+        if (ImGui::SliderFloat("##vid_vol", &vol, 0.0f, 1.0f, "Ses %.0f%%")) {
+            video_player_->set_volume(vol);
+        }
+
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor(2);

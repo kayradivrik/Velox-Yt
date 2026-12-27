@@ -96,6 +96,37 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
 
+        case WM_HOTKEY:
+            if (g_app) {
+                if (wParam == media::gui::kHotKeyMediaPlayPause) g_app->on_media_key_play_pause();
+                else if (wParam == media::gui::kHotKeyMediaNext) g_app->on_media_key_next();
+                else if (wParam == media::gui::kHotKeyMediaPrev) g_app->on_media_key_prev();
+                else if (wParam == media::gui::kHotKeyMediaStop) g_app->on_media_key_stop();
+            }
+            return 0;
+
+        case WM_APPCOMMAND:
+            if (g_app) {
+                const UINT cmd = GET_APPCOMMAND_LPARAM(lParam);
+                if (cmd == APPCOMMAND_MEDIA_PLAY_PAUSE || cmd == APPCOMMAND_MEDIA_PLAY || cmd == APPCOMMAND_MEDIA_PAUSE) {
+                    g_app->on_media_key_play_pause();
+                    return TRUE;
+                }
+                if (cmd == APPCOMMAND_MEDIA_NEXTTRACK) {
+                    g_app->on_media_key_next();
+                    return TRUE;
+                }
+                if (cmd == APPCOMMAND_MEDIA_PREVIOUSTRACK) {
+                    g_app->on_media_key_prev();
+                    return TRUE;
+                }
+                if (cmd == APPCOMMAND_MEDIA_STOP) {
+                    g_app->on_media_key_stop();
+                    return TRUE;
+                }
+            }
+            break;
+
         case WM_CLIPBOARDUPDATE:
             if (g_app) {
                 g_app->on_clipboard_updated();
@@ -109,10 +140,15 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             } else if (lParam == WM_RBUTTONUP && g_platform && g_app) {
                 g_platform->show_tray_context_menu(
                     g_app->clipboard_watch_enabled(),
+                    g_app->has_active_media_track(),
+                    g_app->is_media_playing(),
                     [hWnd]() {
                         ShowWindow(hWnd, SW_RESTORE);
                         SetForegroundWindow(hWnd);
                     },
+                    []() { if (g_app) g_app->on_media_key_play_pause(); },
+                    []() { if (g_app) g_app->on_media_key_next(); },
+                    []() { if (g_app) g_app->on_media_key_prev(); },
                     []() {
                         if (g_app) g_app->toggle_clipboard_watch();
                     },

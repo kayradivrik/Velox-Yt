@@ -7,6 +7,7 @@
 #include "core/extractor.hpp"
 #include "core/http_client.hpp"
 #include "core/i18n.hpp"
+#include "core/lan_sync.hpp"
 #include "core/logger.hpp"
 #include "core/music_library.hpp"
 #include "core/music_services.hpp"
@@ -794,4 +795,37 @@ TEST_CASE("MusicLibrary atomic persistence, soft-delete undo, playlists, stats a
     REQUIRE(lib2.tracks().size() == 1);
     REQUIRE(lib2.is_liked("abc12345678"));
     REQUIRE(lib2.playlists().size() == 1);
+}
+
+TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loopback ping", "[lansync]") {
+    const std::string pin = LanSyncServer::generate_pin();
+    REQUIRE(pin.size() == 6);
+    const std::string safe = LanSyncServer::sanitize_upload_filename("../../etc/passwd");
+    REQUIRE(safe.find('/') == std::string::npos);
+    REQUIRE(safe.find('\\') == std::string::npos);
+    REQUIRE_FALSE(safe.starts_with('.'));
+    REQUIRE(LanSyncServer::sanitize_upload_filename("Redd - Song.m4a") == "Redd - Song.m4a");
+
+    ScopedTempDir tmp("lansync");
+    MusicLibrary lib(tmp.path / "lib.json");
+    LanSyncServer srv(lib, tmp.path / "dl");
+    REQUIRE(srv.start(48739));
+    const auto st = srv.status();
+    REQUIRE(st.running);
+    REQUIRE(st.pin.size() == 6);
+
+    HttpClient hc;
+    // Wrong PIN must be rejected with 401
+    auto bad = hc.get("http://127.0.0.1:48739/api/ping", {{"X-Velox-Pin", "000000"}});
+    REQUIRE(bad.has_value());
+    REQUIRE(bad->status_code == 401);
+
+    // Valid PIN must return 200 OK JSON
+    auto good = hc.get("http://127.0.0.1:48739/api/ping", {{"X-Velox-Pin", st.pin}});
+    REQUIRE(good.has_value());
+    REQUIRE(good->status_code == 200);
+    REQUIRE(good->body.find("\"ok\":true") != std::string::npos);
+
+    srv.stop();
+    REQUIRE_FALSE(srv.is_running());
 }
