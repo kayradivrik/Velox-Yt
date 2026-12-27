@@ -836,6 +836,60 @@ TEST_CASE("LanSyncServer PIN security, filename sanitization, and live HTTP loop
     REQUIRE(lib.is_liked("vid12345678"));
     REQUIRE(lib.playlists().size() == 1);
 
+    // Optional general file transfer must be disabled by default (403)
+    auto ft_off = hc.get("http://127.0.0.1:48739/api/files", {{"X-Velox-Pin", st.pin}});
+    REQUIRE(ft_off.has_value());
+    REQUIRE(ft_off->status_code == 403);
+
+    // Enable optional file transfer and test SHA-256 verified .kdbx upload + rolling .bak overwrite!
+    srv.set_transfer_dir(tmp.path / "transfer");
+    srv.set_file_transfer_enabled(true);
+    const std::string vault_v1 = "KDBX_VAULT_BINARY_PAYLOAD_V1";
+    const std::string sha_v1 = LanSyncServer::compute_bytes_sha256(vault_v1);
+    REQUIRE(sha_v1.size() == 64);
+
+    // Bad SHA-256 must be rejected with 422
+    HttpRequest bad_up;
+    bad_up.url = "http://127.0.0.1:48739/api/files/upload";
+    bad_up.method = "POST";
+    bad_up.body = vault_v1;
+    bad_up.headers = {
+        {"X-Velox-Pin", st.pin},
+        {"X-Velox-Filename", "vault.kdbx"},
+        {"X-Velox-Sha256", "0000000000000000000000000000000000000000000000000000000000000000"}
+    };
+    auto r_bad = hc.request(bad_up);
+    REQUIRE(r_bad.has_value());
+    REQUIRE(r_bad->status_code == 422);
+
+    // Valid SHA-256 upload v1 -> 200 OK
+    HttpRequest up1 = bad_up;
+    up1.headers["X-Velox-Sha256"] = sha_v1;
+    auto r_up1 = hc.request(up1);
+    REQUIRE(r_up1.has_value());
+    REQUIRE(r_up1->status_code == 200);
+    REQUIRE(srv.list_transfer_files().size() == 1);
+    REQUIRE(srv.list_transfer_files()[0].sha256 == sha_v1);
+
+    // Overwrite v2 -> 200 OK + automatic rolling .bak created in .velox_backups!
+    const std::string vault_v2 = "KDBX_VAULT_BINARY_PAYLOAD_V2_UPDATED";
+    const std::string sha_v2 = LanSyncServer::compute_bytes_sha256(vault_v2);
+    HttpRequest up2 = up1;
+    up2.body = vault_v2;
+    up2.headers["X-Velox-Sha256"] = sha_v2;
+    auto r_up2 = hc.request(up2);
+    REQUIRE(r_up2.has_value());
+    REQUIRE(r_up2->status_code == 200);
+    REQUIRE(r_up2->body.find("\"backed_up\":true") != std::string::npos);
+    REQUIRE(std::filesystem::exists(tmp.path / "transfer" / ".velox_backups"));
+
+    // Download back and verify exact bytes & X-Velox-Sha256 header
+    auto dl = hc.get("http://127.0.0.1:48739/api/files/download/vault.kdbx", {{"X-Velox-Pin", st.pin}});
+    REQUIRE(dl.has_value());
+    REQUIRE(dl->status_code == 200);
+    REQUIRE(dl->body == vault_v2);
+    REQUIRE(dl->header("x-velox-sha256").value_or("") == sha_v2);
+
     srv.stop();
     REQUIRE_FALSE(srv.is_running());
 }

@@ -565,6 +565,41 @@ std::optional<std::filesystem::path> Win32Platform::pick_text_file() const {
     return result;
 }
 
+std::optional<std::filesystem::path> Win32Platform::pick_any_file() const {
+    IFileOpenDialog* dialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL,
+                                  IID_IFileOpenDialog, reinterpret_cast<void**>(&dialog));
+    if (FAILED(hr) || !dialog) return std::nullopt;
+
+    DWORD opts = 0;
+    if (SUCCEEDED(dialog->GetOptions(&opts))) {
+        dialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    }
+    dialog->SetTitle(L"Select File for Local Transfer — VELOX");
+
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"All Files (*.*)", L"*.*"},
+        {L"Vault / KeePass (*.kdbx)", L"*.kdbx"},
+        {L"Images & Video (*.jpg;*.png;*.mp4;*.mkv)", L"*.jpg;*.jpeg;*.png;*.webp;*.mp4;*.mkv;*.mov"}
+    };
+    dialog->SetFileTypes(3, filters);
+
+    std::optional<std::filesystem::path> result;
+    if (SUCCEEDED(dialog->Show(hwnd_))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                result = std::filesystem::path(path);
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    }
+    dialog->Release();
+    return result;
+}
+
 std::optional<std::filesystem::path> Win32Platform::pick_image_file() const {
     IFileOpenDialog* dialog = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL,

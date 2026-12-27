@@ -1402,7 +1402,7 @@ void VeloxApp::render_side_rail(float width,
                   active_page_ == StudioPage::Stats)) {
         active_page_ = StudioPage::Stats;
     }
-    if (rail_item("##rail_lan_sync", 7, is_tr ? "Wi-Fi LAN Sync (PC <-> Telefon)" : "Wi-Fi LAN Sync (PC <-> Phone)",
+    if (rail_item("##rail_lan_sync", 7, is_tr ? "Uygulama & Dosya Transferi (Wi-Fi)" : "Device & File Transfer (Wi-Fi)",
                   388.0f, show_lan_sync_modal_ || (lan_sync_ && lan_sync_->is_running()))) {
         if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
         show_lan_sync_modal_ = true;

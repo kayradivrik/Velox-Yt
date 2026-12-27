@@ -614,11 +614,11 @@ fun SettingsScreen(
             )
             SettingsInsetDivider()
 
-            // Bidirectional PC <-> Phone Wi-Fi LAN Sync
+            // Bidirectional PC <-> Phone Local App & File Transfer
             SettingsNavRow(
                 icon = Icons.Rounded.Wifi,
-                title = if (isTr) "Wi-Fi LAN Sync (PC ↔ Telefon)" else "Wi-Fi LAN Sync (PC ↔ Phone)",
-                trailing = if (isTr) "Kablosuz" else "Local",
+                title = if (isTr) "Uygulama & Dosya Transferi" else "Device & File Transfer",
+                trailing = if (isTr) "Wi-Fi / BT" else "Wi-Fi / BT",
                 onClick = {
                     VeloxHaptics.tick(view)
                     showLanSyncSheet = true

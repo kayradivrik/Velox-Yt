@@ -1,5 +1,14 @@
 package com.velox.studio.core
 
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import com.velox.studio.data.LibraryStore
 import com.velox.studio.data.LibraryTrack
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +34,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class DiscoveredPc(
@@ -53,11 +63,20 @@ data class RemotePcPlaylist(
     val trackIds: List<String>
 )
 
+data class RemoteSharedFile(
+    val name: String,
+    val extension: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val sha256: String
+)
+
 data class RemotePcCatalog(
     val hostName: String,
     val tracks: List<RemotePcTrack>,
     val likedIds: List<String>,
-    val playlists: List<RemotePcPlaylist>
+    val playlists: List<RemotePcPlaylist>,
+    val fileTransferEnabled: Boolean = false
 )
 
 /**
@@ -207,7 +226,8 @@ object LanSyncClient {
                         ?: emptyList()
                     RemotePcPlaylist(pid, pname, tids)
                 } ?: emptyList()
-                RemotePcCatalog(host, tracks, liked, playlists)
+                val ftEnabled = root["file_transfer_enabled"]?.jsonPrimitive?.booleanOrNull ?: false
+                RemotePcCatalog(host, tracks, liked, playlists, ftEnabled)
             }
         }
     }
@@ -355,5 +375,210 @@ object LanSyncClient {
                 if (!resp.isSuccessful) error("Gönderilemedi (HTTP ${resp.code})")
             }
         }
+    }
+
+    // =========================================================================
+    // General Local File Transfer (Photos, Videos, Documents, .kdbx Vaults)
+    // SHA-256 Verified + Automatic .bak Backup + SAF In-Place Update + Bluetooth
+    // =========================================================================
+
+    fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { ins ->
+            val buf = ByteArray(65536)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun sha256Hex(bytes: ByteArray): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
+    fun queryDisplayName(context: Context, uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "velox_file.bin" } ?: "velox_file.bin"
+    }
+
+    suspend fun fetchSharedFiles(
+        ip: String,
+        port: Int,
+        pin: String
+    ): Result<List<RemoteSharedFile>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = buildBaseUrl(ip, port)
+            val req = Request.Builder()
+                .url("$base/api/files")
+                .header("X-Velox-Pin", pin.trim())
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 403) error("PC'de Dosya Transferi kapalı (isteğe bağlı olarak PC'den aç)")
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (!resp.isSuccessful) error("Dosya listesi alınamadı (HTTP ${resp.code})")
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val arr = root["files"]?.jsonArray ?: emptyList()
+                arr.mapNotNull { el ->
+                    val o = el.jsonObject
+                    val name = o["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    RemoteSharedFile(
+                        name = name,
+                        extension = o["extension"]?.jsonPrimitive?.content ?: "",
+                        sizeBytes = o["size_bytes"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        modifiedMs = o["modified_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        sha256 = o["sha256"]?.jsonPrimitive?.content ?: ""
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun uploadSharedFileFromUri(
+        context: Context,
+        ip: String,
+        port: Int,
+        pin: String,
+        uri: Uri
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val displayName = queryDisplayName(context, uri)
+            val staging = File(context.cacheDir, "upload_${System.currentTimeMillis()}.tmp")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    staging.outputStream().use { out -> ins.copyTo(out, 65536) }
+                } ?: error("Dosya okunamadı")
+
+                val sha = sha256Hex(staging)
+                val base = buildBaseUrl(ip, port)
+                val encodedName = URLEncoder.encode(displayName, "UTF-8")
+                val req = Request.Builder()
+                    .url("$base/api/files/upload")
+                    .header("X-Velox-Pin", pin.trim())
+                    .header("X-Velox-Filename", encodedName)
+                    .header("X-Velox-Sha256", sha)
+                    .post(staging.asRequestBody("application/octet-stream".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.code == 403) error("PC'de Dosya Transferi kapalı")
+                    if (resp.code == 422) error("SHA-256 doğrulama uyuşmadı — aktarım reddedildi")
+                    if (resp.code == 401) error("PIN yanlış (401)")
+                    if (!resp.isSuccessful) error("Gönderilemedi (HTTP ${resp.code})")
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val backedUp = root["backed_up"]?.jsonPrimitive?.booleanOrNull ?: false
+                    if (backedUp) "$displayName (PC güncellendi · otomatik .bak alındı)" else displayName
+                }
+            } finally {
+                staging.delete()
+            }
+        }
+    }
+
+    suspend fun downloadSharedFile(
+        context: Context,
+        ip: String,
+        port: Int,
+        pin: String,
+        remote: RemoteSharedFile,
+        overwriteTargetUri: Uri? = null
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = buildBaseUrl(ip, port)
+            val encName = URLEncoder.encode(remote.name, "UTF-8")
+            val req = Request.Builder()
+                .url("$base/api/files/download/$encName")
+                .header("X-Velox-Pin", pin.trim())
+                .get()
+                .build()
+
+            val transferDir = File(context.filesDir, "transfer").apply { mkdirs() }
+            val backupsDir = File(transferDir, ".backups").apply { mkdirs() }
+            val safeName = remote.name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "shared_file.bin" }
+            val partFile = File(transferDir, ".$safeName.part")
+            val localCopy = File(transferDir, safeName)
+
+            var headerSha = ""
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 403) error("PC'de Dosya Transferi kapalı")
+                if (resp.code == 401) error("PIN yanlış (401)")
+                if (!resp.isSuccessful) error("İndirilemedi (HTTP ${resp.code})")
+                headerSha = resp.header("X-Velox-Sha256").orEmpty().lowercase()
+                val body = resp.body ?: error("Boş yanıt")
+                partFile.outputStream().use { out -> body.byteStream().copyTo(out, 65536) }
+            }
+
+            val expectedSha = headerSha.ifBlank { remote.sha256.lowercase() }
+            if (expectedSha.isNotBlank()) {
+                val actualSha = sha256Hex(partFile)
+                if (actualSha != expectedSha) {
+                    partFile.delete()
+                    error("SHA-256 doğrulama hatası — dosya bozulmaya karşı iptal edildi")
+                }
+            }
+
+            if (localCopy.exists()) {
+                val bak = File(backupsDir, "${safeName}.bak_${System.currentTimeMillis()}")
+                runCatching { localCopy.copyTo(bak, overwrite = true) }
+                localCopy.delete()
+            }
+            if (!partFile.renameTo(localCopy)) {
+                partFile.copyTo(localCopy, overwrite = true)
+                partFile.delete()
+            }
+
+            if (overwriteTargetUri != null) {
+                // Save a local backup of the existing SAF document before updating it in-place
+                runCatching {
+                    val safBak = File(backupsDir, "saf_${safeName}.bak_${System.currentTimeMillis()}")
+                    context.contentResolver.openInputStream(overwriteTargetUri)?.use { ins ->
+                        safBak.outputStream().use { out -> ins.copyTo(out, 65536) }
+                    }
+                }
+                context.contentResolver.openOutputStream(overwriteTargetUri, "wt")?.use { out ->
+                    localCopy.inputStream().use { ins -> ins.copyTo(out, 65536) }
+                } ?: error("Hedef dosya güncellenemedi")
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Also export cleanly to Downloads/VELOX Transfer so any app (Gallery, KeePassDX, Files) sees it!
+                runCatching {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/VELOX Transfer")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                    if (uri != null) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            localCopy.inputStream().use { ins -> ins.copyTo(out, 65536) }
+                        }
+                        cv.clear()
+                        cv.put(MediaStore.Downloads.IS_PENDING, 0)
+                        context.contentResolver.update(uri, cv, null, null)
+                    }
+                }
+            }
+            localCopy
+        }
+    }
+
+    fun shareFileViaBluetoothOrSystem(context: Context, file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(Intent.createChooser(intent, "Bluetooth / Paylaş"))
     }
 }

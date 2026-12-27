@@ -26,7 +26,9 @@ static void close_native_socket(NativeSocket s) { close(s); }
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstring>
+#include <ctime>
 #include <format>
 #include <fstream>
 #include <map>
@@ -36,6 +38,96 @@ static void close_native_socket(NativeSocket s) { close(s); }
 namespace media::core {
 
 namespace {
+
+// Self-contained FIPS 180-4 SHA-256 streaming hasher (zero external dependencies)
+class Sha256Hasher {
+public:
+    void update(const std::uint8_t* data, std::size_t len) {
+        for (std::size_t i = 0; i < len; ++i) {
+            buf_[buf_len_++] = data[i];
+            if (buf_len_ == 64) {
+                compress(buf_.data());
+                total_bits_ += 512;
+                buf_len_ = 0;
+            }
+        }
+    }
+
+    std::string final_hex() {
+        total_bits_ += static_cast<std::uint64_t>(buf_len_) * 8ULL;
+        buf_[buf_len_++] = 0x80;
+        if (buf_len_ > 56) {
+            while (buf_len_ < 64) buf_[buf_len_++] = 0x00;
+            compress(buf_.data());
+            buf_len_ = 0;
+        }
+        while (buf_len_ < 56) buf_[buf_len_++] = 0x00;
+        for (int i = 7; i >= 0; --i) {
+            buf_[buf_len_++] = static_cast<std::uint8_t>((total_bits_ >> (i * 8)) & 0xFF);
+        }
+        compress(buf_.data());
+        std::string out;
+        out.reserve(64);
+        for (std::uint32_t h : state_) {
+            out += std::format("{:08x}", h);
+        }
+        return out;
+    }
+
+private:
+    std::array<std::uint32_t, 8> state_{
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    std::array<std::uint8_t, 64> buf_{};
+    std::size_t buf_len_{0};
+    std::uint64_t total_bits_{0};
+
+    static constexpr std::uint32_t rotr(std::uint32_t x, unsigned n) noexcept {
+        return (x >> n) | (x << (32u - n));
+    }
+
+    void compress(const std::uint8_t* block) {
+        static constexpr std::array<std::uint32_t, 64> k = {
+            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+            0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+            0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+            0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+            0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+            0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+            0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+            0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+        };
+
+        std::array<std::uint32_t, 64> w{};
+        for (std::size_t i = 0; i < 16; ++i) {
+            w[i] = (static_cast<std::uint32_t>(block[i * 4]) << 24) |
+                   (static_cast<std::uint32_t>(block[i * 4 + 1]) << 16) |
+                   (static_cast<std::uint32_t>(block[i * 4 + 2]) << 8) |
+                   static_cast<std::uint32_t>(block[i * 4 + 3]);
+        }
+        for (std::size_t i = 16; i < 64; ++i) {
+            const std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+
+        std::uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
+        std::uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
+        for (std::size_t i = 0; i < 64; ++i) {
+            const std::uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const std::uint32_t ch = (e & f) ^ ((~e) & g);
+            const std::uint32_t temp1 = h + S1 + ch + k[i] + w[i];
+            const std::uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const std::uint32_t temp2 = S0 + maj;
+            h = g; g = f; f = e; e = d + temp1;
+            d = c; c = b; b = a; a = temp1 + temp2;
+        }
+        state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
+        state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+    }
+};
 
 std::string lower_ascii(std::string_view s) {
     std::string out;
@@ -108,14 +200,64 @@ std::string detect_host_name() {
     return "VELOX-PC";
 }
 
+std::string make_backup_stamp() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_local{};
+#ifdef _WIN32
+    localtime_s(&tm_local, &tt);
+#else
+    localtime_r(&tt, &tm_local);
+#endif
+    return std::format("{:04}{:02}{:02}_{:02}{:02}{:02}",
+                       tm_local.tm_year + 1900, tm_local.tm_mon + 1, tm_local.tm_mday,
+                       tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec);
+}
+
+void create_rolling_backup(const std::filesystem::path& target_file) {
+    std::error_code ec;
+    if (!std::filesystem::exists(target_file, ec)) return;
+    const auto backup_dir = target_file.parent_path() / ".velox_backups";
+    std::filesystem::create_directories(backup_dir, ec);
+    const std::string base = path_to_utf8(target_file.filename());
+    const auto bak_path = backup_dir / utf8_to_path(base + ".bak_" + make_backup_stamp());
+    std::filesystem::copy_file(target_file, bak_path, std::filesystem::copy_options::overwrite_existing, ec);
+
+    // Keep at most 5 most recent backups per filename to avoid disk bloat
+    std::vector<std::filesystem::path> same_baks;
+    const std::string prefix = base + ".bak_";
+    for (const auto& entry : std::filesystem::directory_iterator(backup_dir, ec)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string en = path_to_utf8(entry.path().filename());
+        if (en.starts_with(prefix)) same_baks.push_back(entry.path());
+    }
+    if (same_baks.size() > 5) {
+        std::sort(same_baks.begin(), same_baks.end());
+        for (std::size_t i = 0; i + 5 < same_baks.size(); ++i) {
+            std::filesystem::remove(same_baks[i], ec);
+        }
+    }
+}
+
+std::int64_t file_mtime_ms(const std::filesystem::path& p) {
+    std::error_code ec;
+    const auto ftime = std::filesystem::last_write_time(p, ec);
+    if (ec) return 0;
+    const auto sys_tp = std::chrono::clock_cast<std::chrono::system_clock>(ftime);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(sys_tp.time_since_epoch()).count();
+}
+
 } // namespace
 
 LanSyncServer::LanSyncServer(MusicLibrary& library, std::filesystem::path download_dir)
-    : library_(library), download_dir_(std::move(download_dir)) {
+    : library_(library),
+      download_dir_(std::move(download_dir)),
+      transfer_dir_(download_dir_ / "VELOX Transfer") {
 #ifdef _WIN32
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
+    status_.transfer_dir = transfer_dir_;
 }
 
 LanSyncServer::~LanSyncServer() {
@@ -125,6 +267,26 @@ LanSyncServer::~LanSyncServer() {
 void LanSyncServer::set_download_dir(std::filesystem::path dir) {
     std::scoped_lock lk(mutex_);
     download_dir_ = std::move(dir);
+    if (transfer_dir_.empty()) {
+        transfer_dir_ = download_dir_ / "VELOX Transfer";
+        status_.transfer_dir = transfer_dir_;
+    }
+}
+
+void LanSyncServer::set_transfer_dir(std::filesystem::path dir) {
+    std::scoped_lock lk(mutex_);
+    transfer_dir_ = std::move(dir);
+    status_.transfer_dir = transfer_dir_;
+}
+
+void LanSyncServer::set_file_transfer_enabled(bool enabled) {
+    file_transfer_enabled_.store(enabled);
+    std::scoped_lock lk(mutex_);
+    status_.file_transfer_enabled = enabled;
+    if (enabled && !transfer_dir_.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(transfer_dir_, ec);
+    }
 }
 
 std::string LanSyncServer::generate_pin() {
@@ -135,7 +297,6 @@ std::string LanSyncServer::generate_pin() {
 
 std::string LanSyncServer::sanitize_upload_filename(std::string_view raw) {
     std::string decoded = url_decode(raw);
-    // Strip any path separators to prevent path traversal
     for (char& c : decoded) {
         if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
             c == '"' || c == '<' || c == '>' || c == '|') {
@@ -143,13 +304,68 @@ std::string LanSyncServer::sanitize_upload_filename(std::string_view raw) {
         }
     }
     while (decoded.starts_with('.')) decoded.erase(decoded.begin());
-    if (decoded.empty()) decoded = "velox_sync_track.m4a";
-    if (decoded.size() > 140) decoded.resize(140);
+    if (decoded.empty()) decoded = "velox_transfer_file";
+    if (decoded.size() > 160) decoded.resize(160);
     return decoded;
 }
 
+std::string LanSyncServer::compute_bytes_sha256(std::string_view data) {
+    Sha256Hasher h;
+    h.update(reinterpret_cast<const std::uint8_t*>(data.data()), data.size());
+    return h.final_hex();
+}
+
+std::string LanSyncServer::compute_file_sha256(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    Sha256Hasher h;
+    std::array<char, 65536> buf{};
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const auto got = in.gcount();
+        if (got > 0) {
+            h.update(reinterpret_cast<const std::uint8_t*>(buf.data()), static_cast<std::size_t>(got));
+        }
+    }
+    return h.final_hex();
+}
+
+std::vector<SharedTransferFile> LanSyncServer::list_transfer_files() const {
+    std::filesystem::path tdir;
+    {
+        std::scoped_lock lk(mutex_);
+        tdir = transfer_dir_;
+    }
+    std::vector<SharedTransferFile> out;
+    std::error_code ec;
+    if (tdir.empty() || !std::filesystem::exists(tdir, ec)) return out;
+
+    for (const auto& entry : std::filesystem::directory_iterator(tdir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string name = path_to_utf8(entry.path().filename());
+        if (name.empty() || name.starts_with('.') || name.ends_with(".part")) continue;
+
+        SharedTransferFile sf;
+        sf.name = name;
+        std::string ext = path_to_utf8(entry.path().extension());
+        if (!ext.empty() && ext[0] == '.') ext.erase(ext.begin());
+        sf.extension = lower_ascii(ext);
+        sf.size_bytes = entry.file_size(ec);
+        sf.modified_ms = file_mtime_ms(entry.path());
+        // Hash files <= 100 MB on catalog listing; larger video files hash on transfer
+        if (sf.size_bytes <= 100ULL * 1024ULL * 1024ULL) {
+            sf.sha256 = compute_file_sha256(entry.path());
+        }
+        out.push_back(std::move(sf));
+    }
+
+    std::sort(out.begin(), out.end(), [](const SharedTransferFile& a, const SharedTransferFile& b) {
+        return a.modified_ms > b.modified_ms;
+    });
+    return out;
+}
+
 std::string LanSyncServer::detect_local_ipv4() {
-    // Route-table UDP trick: connect (no packet sent) to public IP to ask OS which LAN interface is primary
     NativeSocket s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s == kInvalidSock) return "127.0.0.1";
 
@@ -212,12 +428,14 @@ bool LanSyncServer::start(std::uint16_t port) {
     {
         std::scoped_lock lk(mutex_);
         status_.running = true;
+        status_.file_transfer_enabled = file_transfer_enabled_.load();
         status_.port = port;
         status_.local_ip = detect_local_ipv4();
         status_.pin = generate_pin();
         status_.host_name = detect_host_name();
+        status_.transfer_dir = transfer_dir_;
         status_.error.clear();
-        status_.last_event = std::format("Wi-Fi LAN Sync aktif ({}:{})", status_.local_ip, port);
+        status_.last_event = std::format("Yerel Transfer aktif ({}:{})", status_.local_ip, port);
     }
 
     http_thread_ = std::make_unique<std::thread>(&LanSyncServer::http_accept_loop, this);
@@ -306,6 +524,7 @@ void LanSyncServer::udp_discovery_loop() {
             reply["port"] = st.port;
             reply["version"] = std::string(kVeloxVersion);
             reply["tracks"] = library_.tracks().size();
+            reply["file_transfer"] = file_transfer_enabled_.load();
             const std::string payload = reply.dump();
             sendto(us, payload.data(), static_cast<int>(payload.size()), 0,
                    reinterpret_cast<sockaddr*>(&peer), peer_len);
@@ -334,7 +553,6 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
     const auto cs = static_cast<NativeSocket>(sock_raw);
     auto guard = [&]() { close_native_socket(cs); };
 
-    // Set 30s socket timeout for large HD/4K file transfers over Wi-Fi
 #ifdef _WIN32
     DWORD tv = 30000;
     setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
@@ -345,7 +563,6 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
     setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
 
-    // Read HTTP headers up to \r\n\r\n
     std::string req_buf;
     req_buf.reserve(4096);
     std::array<char, 4096> chunk{};
@@ -401,16 +618,18 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         j["version"] = std::string(kVeloxVersion);
         j["tracks"] = library_.tracks().size();
         j["playlists"] = library_.playlists().size();
+        j["file_transfer_enabled"] = file_transfer_enabled_.load();
         send_json_response(cs, 200, "OK", j.dump());
         guard();
         return;
     }
 
-    // 2. GET /api/catalog
+    // 2. GET /api/catalog (Music + Playlists + Likes + File Transfer capability flag)
     if (method == "GET" && target == "/api/catalog") {
         nlohmann::json j;
         j["ok"] = true;
         j["host"] = status().host_name;
+        j["file_transfer_enabled"] = file_transfer_enabled_.load();
         j["tracks"] = nlohmann::json::array();
         for (const auto& t : library_.tracks()) {
             if (t.local_media_path.empty()) continue;
@@ -442,7 +661,7 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         return;
     }
 
-    // 3. GET /api/file/<track_id>
+    // 3. GET /api/file/<track_id> (Music library track download)
     if (method == "GET" && target.starts_with("/api/file/")) {
         const std::string req_id = url_decode(target.substr(10));
         std::optional<LibraryTrack> found;
@@ -498,7 +717,7 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         return;
     }
 
-    // 4. POST /api/sync-meta (Phone -> PC liked songs & playlists sync!)
+    // 4. POST /api/sync-meta (Phone -> PC liked songs & playlists sync)
     if (method == "POST" && target == "/api/sync-meta") {
         std::uint64_t content_len = 0;
         if (auto it = headers.find("content-length"); it != headers.end()) {
@@ -531,7 +750,7 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         return;
     }
 
-    // 5. POST /api/upload (Phone -> PC wireless transfer!)
+    // 5. POST /api/upload (Phone -> PC music upload)
     if (method == "POST" && target.starts_with("/api/upload")) {
         std::uint64_t content_len = 0;
         if (auto it = headers.find("content-length"); it != headers.end()) {
@@ -621,6 +840,193 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw) {
         send_json_response(cs, 200, "OK", R"({"ok":true})");
         guard();
         return;
+    }
+
+    // =========================================================================
+    // 6. OPTIONAL LOCAL FILE TRANSFER (Photos, Videos, Documents, .kdbx Vaults)
+    //    Disabled by default unless user explicitly enables File Transfer on PC!
+    // =========================================================================
+
+    if (target == "/api/files" || target.starts_with("/api/files/")) {
+        if (!file_transfer_enabled_.load()) {
+            send_json_response(cs, 403, "Forbidden",
+                               R"({"ok":false,"error":"Dosya transferi PC'de kapali"})");
+            guard();
+            return;
+        }
+
+        // 6a. GET /api/files -> list shared transfer folder with SHA-256 & mtime
+        if (method == "GET" && target == "/api/files") {
+            const auto files = list_transfer_files();
+            nlohmann::json j;
+            j["ok"] = true;
+            j["host"] = status().host_name;
+            j["files"] = nlohmann::json::array();
+            for (const auto& f : files) {
+                j["files"].push_back({
+                    {"name", f.name},
+                    {"extension", f.extension},
+                    {"size_bytes", f.size_bytes},
+                    {"modified_ms", f.modified_ms},
+                    {"sha256", f.sha256}
+                });
+            }
+            send_json_response(cs, 200, "OK", j.dump());
+            guard();
+            return;
+        }
+
+        // 6b. GET /api/files/download/<name> -> stream file + X-Velox-Sha256 header
+        if (method == "GET" && target.starts_with("/api/files/download/")) {
+            const std::string safe_name = sanitize_upload_filename(target.substr(20));
+            std::filesystem::path tdir;
+            {
+                std::scoped_lock lk(mutex_);
+                tdir = transfer_dir_;
+            }
+            const auto fpath = tdir / utf8_to_path(safe_name);
+            std::error_code ec;
+            if (!std::filesystem::exists(fpath, ec) || !std::filesystem::is_regular_file(fpath, ec)) {
+                send_json_response(cs, 404, "Not Found", R"({"ok":false,"error":"File not found"})");
+                guard();
+                return;
+            }
+            const auto fsize = std::filesystem::file_size(fpath, ec);
+            const std::string sha = (fsize <= 250ULL * 1024ULL * 1024ULL) ? compute_file_sha256(fpath) : std::string{};
+            std::ifstream in(fpath, std::ios::binary);
+            if (!in) {
+                send_json_response(cs, 500, "Internal Server Error", R"({"ok":false,"error":"Read failed"})");
+                guard();
+                return;
+            }
+            const std::string hdr = std::format(
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Type: application/octet-stream\r\n"
+                "Content-Length: {}\r\n"
+                "X-Velox-Sha256: {}\r\n"
+                "Connection: close\r\n\r\n",
+                fsize, sha);
+            if (!send_all(cs, hdr.data(), hdr.size())) { guard(); return; }
+
+            std::vector<char> io_buf(65536);
+            std::uint64_t total_sent = 0;
+            while (in && running_.load()) {
+                in.read(io_buf.data(), static_cast<std::streamsize>(io_buf.size()));
+                const auto got = in.gcount();
+                if (got <= 0) break;
+                if (!send_all(cs, io_buf.data(), static_cast<std::size_t>(got))) break;
+                total_sent += static_cast<std::uint64_t>(got);
+            }
+            {
+                std::scoped_lock lk(mutex_);
+                status_.files_sent++;
+                status_.bytes_transferred += total_sent;
+                status_.last_event = std::format("Dosya gonderildi: {}", safe_name);
+            }
+            guard();
+            return;
+        }
+
+        // 6c. POST /api/files/upload -> SHA-256 verified atomic write + rolling .bak before overwrite!
+        if (method == "POST" && target == "/api/files/upload") {
+            std::uint64_t content_len = 0;
+            if (auto it = headers.find("content-length"); it != headers.end()) {
+                try { content_len = std::stoull(it->second); } catch (...) {}
+            }
+            if (content_len == 0 || content_len > 4ULL * 1024ULL * 1024ULL * 1024ULL) {
+                send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid Content-Length"})");
+                guard();
+                return;
+            }
+            auto get_hdr = [&](const char* k, std::string_view def = "") -> std::string {
+                auto it = headers.find(k);
+                return it != headers.end() ? url_decode(it->second) : std::string(def);
+            };
+            const std::string fname = sanitize_upload_filename(get_hdr("x-velox-filename", "shared_file.bin"));
+            const std::string expected_sha = lower_ascii(get_hdr("x-velox-sha256", ""));
+
+            std::filesystem::path tdir;
+            {
+                std::scoped_lock lk(mutex_);
+                tdir = transfer_dir_;
+            }
+            std::error_code ec;
+            std::filesystem::create_directories(tdir, ec);
+
+            const auto final_path = tdir / utf8_to_path(fname);
+            const auto part_path = tdir / utf8_to_path("." + fname + ".part");
+            std::ofstream out(part_path, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                send_json_response(cs, 500, "Internal Server Error", R"({"ok":false,"error":"Cannot write file"})");
+                guard();
+                return;
+            }
+
+            Sha256Hasher hasher;
+            std::uint64_t written = 0;
+            if (!body_prefix.empty()) {
+                const auto take = std::min<std::uint64_t>(body_prefix.size(), content_len);
+                out.write(body_prefix.data(), static_cast<std::streamsize>(take));
+                hasher.update(reinterpret_cast<const std::uint8_t*>(body_prefix.data()), static_cast<std::size_t>(take));
+                written += take;
+            }
+            std::vector<char> io_buf(65536);
+            while (written < content_len && running_.load()) {
+                const auto to_read = static_cast<int>(std::min<std::uint64_t>(io_buf.size(), content_len - written));
+                const int n = recv(cs, io_buf.data(), to_read, 0);
+                if (n <= 0) break;
+                out.write(io_buf.data(), n);
+                hasher.update(reinterpret_cast<const std::uint8_t*>(io_buf.data()), static_cast<std::size_t>(n));
+                written += static_cast<std::uint64_t>(n);
+            }
+            out.flush();
+            out.close();
+
+            const std::string actual_sha = hasher.final_hex();
+            if (written != content_len) {
+                std::filesystem::remove(part_path, ec);
+                send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Incomplete transfer"})");
+                guard();
+                return;
+            }
+            if (!expected_sha.empty() && actual_sha != expected_sha) {
+                std::filesystem::remove(part_path, ec);
+                send_json_response(cs, 422, "Unprocessable Entity",
+                                   R"({"ok":false,"error":"SHA-256 mismatch - transfer rejected safely"})");
+                guard();
+                return;
+            }
+
+            // Automatic rolling backup before overwriting any existing file (.kdbx, doc, photo, etc.)
+            bool backed_up = false;
+            if (std::filesystem::exists(final_path, ec)) {
+                create_rolling_backup(final_path);
+                backed_up = true;
+            }
+            std::filesystem::rename(part_path, final_path, ec);
+            if (ec) {
+                std::filesystem::copy_file(part_path, final_path, std::filesystem::copy_options::overwrite_existing, ec);
+                std::filesystem::remove(part_path, ec);
+            }
+
+            {
+                std::scoped_lock lk(mutex_);
+                status_.files_received++;
+                status_.bytes_transferred += written;
+                status_.last_event = backed_up
+                    ? std::format("Guncellendi (.bak alindi): {}", fname)
+                    : std::format("Dosya alindi: {}", fname);
+            }
+            nlohmann::json okj;
+            okj["ok"] = true;
+            okj["name"] = fname;
+            okj["size_bytes"] = written;
+            okj["sha256"] = actual_sha;
+            okj["backed_up"] = backed_up;
+            send_json_response(cs, 200, "OK", okj.dump());
+            guard();
+            return;
+        }
     }
 
     send_json_response(cs, 404, "Not Found", R"({"ok":false,"error":"Unknown endpoint"})");
