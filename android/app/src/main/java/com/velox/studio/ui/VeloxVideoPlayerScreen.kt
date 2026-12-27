@@ -256,8 +256,13 @@ fun VeloxVideoPlayerScreen(
         VideoChaptersAndSponsor.activeChapterAt(chapters, positionMs)
     }
 
+    val hasLocalFile = remember(request.localFilePath, request.mediaStoreUri) {
+        (request.localFilePath.isNotBlank() && File(request.localFilePath).let { it.exists() && it.length() > 0L }) ||
+            request.mediaStoreUri.isNotBlank()
+    }
+
     // Fetch optional SponsorBlock segments asynchronously (never blocks startup!)
-    LaunchedEffect(request.videoId, settings.sponsorBlockEnabled) {
+    LaunchedEffect(request.videoId, settings.sponsorBlockEnabled, hasLocalFile) {
         if (settings.sponsorBlockEnabled && !hasLocalFile && request.videoId.length == 11) {
             sponsorSegments = VideoChaptersAndSponsor.fetchSponsorSegments(
                 viewModel.youtubeEngine.httpClient,
@@ -290,11 +295,6 @@ fun VeloxVideoPlayerScreen(
             delay(2500L)
             showUnlockPill = false
         }
-    }
-
-    val hasLocalFile = remember(request.localFilePath, request.mediaStoreUri) {
-        (request.localFilePath.isNotBlank() && File(request.localFilePath).let { it.exists() && it.length() > 0L }) ||
-            request.mediaStoreUri.isNotBlank()
     }
 
     val (cleanTitle, cleanArtist) = remember(request.title, request.artist) {
