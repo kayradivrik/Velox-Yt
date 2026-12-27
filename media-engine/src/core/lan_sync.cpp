@@ -185,6 +185,13 @@ bool LanSyncServer::start(std::uint16_t port) {
 
     int yes = 1;
     setsockopt(lsock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
+#ifdef _WIN32
+    DWORD accept_tv = 200;
+    setsockopt(lsock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&accept_tv), sizeof(accept_tv));
+#else
+    timeval accept_tv{0, 200000};
+    setsockopt(lsock, SOL_SOCKET, SO_RCVTIMEO, &accept_tv, sizeof(accept_tv));
+#endif
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -222,10 +229,24 @@ void LanSyncServer::stop() {
     if (!running_.exchange(false)) return;
 
     const auto ls = static_cast<NativeSocket>(listen_sock_.exchange(static_cast<std::intptr_t>(kInvalidSock)));
-    if (ls != kInvalidSock) close_native_socket(ls);
+    if (ls != kInvalidSock) {
+#ifdef _WIN32
+        shutdown(ls, SD_BOTH);
+#else
+        shutdown(ls, SHUT_RDWR);
+#endif
+        close_native_socket(ls);
+    }
 
     const auto us = static_cast<NativeSocket>(udp_sock_.exchange(static_cast<std::intptr_t>(kInvalidSock)));
-    if (us != kInvalidSock) close_native_socket(us);
+    if (us != kInvalidSock) {
+#ifdef _WIN32
+        shutdown(us, SD_BOTH);
+#else
+        shutdown(us, SHUT_RDWR);
+#endif
+        close_native_socket(us);
+    }
 
     if (http_thread_ && http_thread_->joinable()) http_thread_->join();
     if (udp_thread_ && udp_thread_->joinable()) udp_thread_->join();
@@ -247,6 +268,13 @@ void LanSyncServer::udp_discovery_loop() {
 
     int yes = 1;
     setsockopt(us, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
+#ifdef _WIN32
+    DWORD udp_tv = 200;
+    setsockopt(us, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&udp_tv), sizeof(udp_tv));
+#else
+    timeval udp_tv{0, 200000};
+    setsockopt(us, SOL_SOCKET, SO_RCVTIMEO, &udp_tv, sizeof(udp_tv));
+#endif
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
