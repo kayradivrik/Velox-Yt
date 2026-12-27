@@ -493,7 +493,7 @@ TEST_CASE("Logger exports a structured diagnostics report", "[logger]") {
 TEST_CASE("YouTube self-healing profile parser and live ytcfg discovery work", "[extractor]") {
     const auto defaults = YouTubeExtractor::builtin_client_profiles();
     REQUIRE(defaults.size() >= 4);
-    REQUIRE(defaults[0].client_name == "VISIONOS");
+    REQUIRE(defaults[0].client_name == "IOS_PRODUCER");
 
     const std::string sample_json = R"json({
         "schema_version": 1,
