@@ -1622,7 +1622,7 @@ Result<MediaInfo> YouTubeExtractor::extract(std::string_view url, std::stop_toke
     auto probe_media_playable = [&](const MediaInfo& info) -> bool {
         const MediaFormat* best_audio = nullptr;
         for (const auto& f : info.formats) {
-            if (!f.has_audio || f.url.empty() || f.manifest_kind != ManifestKind::Direct) continue;
+            if (!f.has_audio || f.url.empty() || f.manifest_kind != ManifestKind::None) continue;
             if (!best_audio || (!f.has_video && best_audio->has_video) ||
                 (f.has_video == best_audio->has_video && f.bitrate > best_audio->bitrate)) {
                 best_audio = &f;
@@ -1638,8 +1638,8 @@ Result<MediaInfo> YouTubeExtractor::extract(std::string_view url, std::stop_toke
         probe_req.byte_range = std::pair<std::uint64_t, std::uint64_t>{offset, offset};
         probe_req.send_cookies = false;
         probe_req.send_cookie_file = false;
-        if (best_audio->user_agent.has_value() && !best_audio->user_agent->empty()) {
-            probe_req.user_agent_override = best_audio->user_agent;
+        if (best_audio->user_agent_override.has_value() && !best_audio->user_agent_override->empty()) {
+            probe_req.user_agent_override = best_audio->user_agent_override;
         }
         auto pr = http_.request(probe_req, stop);
         if (!pr) return true; // Do not falsely reject on transient probe timeout
