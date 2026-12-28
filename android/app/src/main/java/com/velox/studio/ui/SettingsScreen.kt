@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -614,11 +615,11 @@ fun SettingsScreen(
             )
             SettingsInsetDivider()
 
-            // Bidirectional PC <-> Phone Local App & File Transfer
+            // VELOX Connect (PC Remote Control, 1-Tap Handoff & Local File Transfer)
             SettingsNavRow(
-                icon = Icons.Rounded.Wifi,
-                title = if (isTr) "Uygulama & Dosya Transferi" else "Device & File Transfer",
-                trailing = if (isTr) "Wi-Fi / BT" else "Wi-Fi / BT",
+                icon = Icons.Rounded.Devices,
+                title = if (isTr) "VELOX Connect & Dosya Transferi" else "VELOX Connect & File Transfer",
+                trailing = settings.lastConnectPcName.ifBlank { if (isTr) "Wi-Fi / BT" else "Wi-Fi / BT" },
                 onClick = {
                     VeloxHaptics.tick(view)
                     showLanSyncSheet = true

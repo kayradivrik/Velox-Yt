@@ -3,9 +3,9 @@
 ; Installs velox_gui.exe, velox.exe CLI, FFmpeg LGPL runtime DLLs, PATH entry
 ; =============================================================================
 
-#define MyAppName      "VELOX Media Engine"
+#define MyAppName      "VELOX Studio"
 #ifndef MyAppVersion
-#define MyAppVersion   "1.0.0"
+#define MyAppVersion   "6.2.0"
 #endif
 #define MyAppPublisher "VELOX Media Labs"
 #define MyAppURL       "https://github.com/kayradivrik/Velox-Yt"
@@ -57,7 +57,7 @@ Name: "{group}\Uninstall {#MyAppName}";   Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}";       Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\velox.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "VELOXMediaEngine"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "VELOXStudio"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

@@ -3697,6 +3697,20 @@ void VeloxApp::render_command_palette() {
         std::vector<PaletteCmd> all_cmds;
         all_cmds.reserve(32);
 
+        all_cmds.push_back({"Connect", "VELOX Connect (Phone Remote, Handoff & File Transfer)", "Wi-Fi", "connect phone remote handoff lan sync kdbx transfer pin", [this]() {
+            if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+            refresh_transfer_file_cache();
+            show_lan_sync_modal_ = true;
+        }});
+        all_cmds.push_back({"Studio", "Open Discover / Music Home", "", "discover home music radio", [this]() {
+            active_page_ = StudioPage::Discover;
+        }});
+        all_cmds.push_back({"Studio", "Open Search & Universal Extractor", "", "search find youtube soundcloud", [this]() {
+            active_page_ = StudioPage::Search;
+        }});
+        all_cmds.push_back({"Studio", "Open Library & Playlists", "", "library playlists liked offline", [this]() {
+            active_page_ = StudioPage::Library;
+        }});
         all_cmds.push_back({"Action", "Batch Link Import (Multi-URL / .txt)", "Ctrl+B", "batch import txt links multi", [this]() {
             open_batch_modal();
         }});
