@@ -275,6 +275,58 @@ void StudioAudioPlayer::start_load_index(int index, std::uint64_t initial_seek_m
     fetch_sidecar_async(gen, target);
 }
 
+std::optional<StudioAudioPlayer::PrefetchedStream> StudioAudioPlayer::lookup_prefetched_stream(
+    const std::string& video_id) {
+    if (video_id.empty()) return std::nullopt;
+    std::lock_guard lk(prefetch_mutex_);
+    auto it = prefetch_cache_.find(video_id);
+    if (it == prefetch_cache_.end()) return std::nullopt;
+    if (now_monotonic_sec() >= it->second.expires_at_sec) {
+        prefetch_cache_.erase(it);
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+void StudioAudioPlayer::store_prefetched_stream(const std::string& video_id, PrefetchedStream entry) {
+    if (video_id.empty() || entry.url.empty()) return;
+    std::lock_guard lk(prefetch_mutex_);
+    if (prefetch_cache_.size() >= 32) {
+        prefetch_cache_.erase(prefetch_cache_.begin());
+    }
+    prefetch_cache_[video_id] = std::move(entry);
+}
+
+void StudioAudioPlayer::invalidate_prefetched_stream(const std::string& video_id) {
+    if (video_id.empty()) return;
+    std::lock_guard lk(prefetch_mutex_);
+    prefetch_cache_.erase(video_id);
+}
+
+void StudioAudioPlayer::prefetch_video_stream(core::HttpClient& local_http, const std::string& video_id) {
+    if (video_id.empty() || !alive_->load()) return;
+    if (library_.find_offline_audio(video_id).has_value()) return; // already offline 0ms!
+    if (lookup_prefetched_stream(video_id).has_value()) return;    // already prefetched & fresh!
+
+    core::ExtractorRegistry registry(local_http);
+    const std::string src = (video_id.size() == 11)
+        ? ("https://www.youtube.com/watch?v=" + video_id)
+        : video_id;
+    auto ext = registry.extract(src);
+    if (!ext || !alive_->load()) return;
+    auto sel = ext->select_streams(core::QualityPreference::AudioOnly);
+    if (!sel || !sel->audio.has_value()) return;
+
+    PrefetchedStream entry;
+    entry.url = sel->audio->url;
+    if (sel->audio->user_agent_override.has_value()) {
+        entry.user_agent = *sel->audio->user_agent_override;
+    }
+    entry.duration_seconds = ext->duration_seconds;
+    entry.expires_at_sec = now_monotonic_sec() + 1080.0; // 18-min safe CDN TTL
+    store_prefetched_stream(video_id, std::move(entry));
+}
+
 void StudioAudioPlayer::fetch_sidecar_async(std::uint64_t gen, core::LibraryTrack track) {
     if (sidecar_thread_ && sidecar_thread_->joinable()) sidecar_thread_->detach();
     auto alive = alive_;
@@ -301,12 +353,28 @@ void StudioAudioPlayer::fetch_sidecar_async(std::uint64_t gen, core::LibraryTrac
                 }
             }
             if (!alive->load()) return;
-            std::lock_guard lock(state_mutex_);
-            if (load_gen_.load() != gen) return;
-            if (lyr) state_.lyrics = std::move(*lyr);
-            state_.lyrics_loading = false;
-            if (!related.empty()) state_.similar_tracks = std::move(related);
-            active_sponsors_ = std::move(sponsors);
+            std::string next_video_id;
+            {
+                std::lock_guard lock(state_mutex_);
+                if (load_gen_.load() != gen) return;
+                if (lyr) state_.lyrics = std::move(*lyr);
+                state_.lyrics_loading = false;
+                if (!related.empty()) state_.similar_tracks = std::move(related);
+                active_sponsors_ = std::move(sponsors);
+
+                // Pick next upcoming track to pre-resolve in background (0ms Next-track transition!)
+                if (!state_.queue.empty() && state_.current_index >= 0) {
+                    const int next_i = state_.current_index + 1;
+                    if (next_i < static_cast<int>(state_.queue.size())) {
+                        next_video_id = state_.queue[static_cast<std::size_t>(next_i)].video_id;
+                    } else if (state_.autoplay_radio && !state_.similar_tracks.empty()) {
+                        next_video_id = state_.similar_tracks[0].video_id;
+                    }
+                }
+            }
+            if (!next_video_id.empty() && alive->load() && load_gen_.load() == gen) {
+                prefetch_video_stream(local_http, next_video_id);
+            }
         } catch (const std::exception& e) {
             core::Logger::instance().warn("AudioSidecar", "Suppressed sidecar exception: {}", e.what());
         } catch (...) {
@@ -332,13 +400,14 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
         }
     }
 
-    if (media_url.empty()) {
+    bool used_prefetch = false;
+    auto resolve_fresh_stream = [&]() -> bool {
         core::ExtractorRegistry registry(http_);
         std::string src = (track.video_id.size() == 11)
             ? ("https://www.youtube.com/watch?v=" + track.video_id)
             : track.video_id;
         auto ext = registry.extract(src);
-        if (load_gen_.load() != gen || stop_worker_.load()) return;
+        if (load_gen_.load() != gen || stop_worker_.load()) return false;
         if (!ext) {
             std::lock_guard lock(state_mutex_);
             if (load_gen_.load() == gen) {
@@ -346,7 +415,7 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
                 state_.is_playing = false;
                 state_.status_error = ext.error().message;
             }
-            return;
+            return false;
         }
         auto sel = ext->select_streams(core::QualityPreference::AudioOnly);
         if (!sel || !sel->audio.has_value()) {
@@ -356,42 +425,79 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
                 state_.is_playing = false;
                 state_.status_error = "No playable audio stream found";
             }
-            return;
+            return false;
         }
         media_url = sel->audio->url;
-        if (sel->audio->user_agent_override.has_value()) {
-            user_agent = *sel->audio->user_agent_override;
-        }
+        user_agent = sel->audio->user_agent_override.value_or(std::string{});
         if (ext->duration_seconds > 0) {
             std::lock_guard lock(state_mutex_);
             if (load_gen_.load() == gen && state_.duration_ms == 0) {
                 state_.duration_ms = ext->duration_seconds * 1000ULL;
             }
         }
+        store_prefetched_stream(track.video_id, PrefetchedStream{
+            media_url, user_agent, ext->duration_seconds, now_monotonic_sec() + 1080.0
+        });
+        return true;
+    };
+
+    if (media_url.empty()) {
+        if (auto cached = lookup_prefetched_stream(track.video_id)) {
+            media_url = cached->url;
+            user_agent = cached->user_agent;
+            used_prefetch = true;
+            if (cached->duration_seconds > 0) {
+                std::lock_guard lock(state_mutex_);
+                if (load_gen_.load() == gen && state_.duration_ms == 0) {
+                    state_.duration_ms = cached->duration_seconds * 1000ULL;
+                }
+            }
+        } else if (!resolve_fresh_stream()) {
+            return;
+        }
     }
 
     if (load_gen_.load() != gen || stop_worker_.load()) return;
 
     AVFormatContext* fmt_ctx = nullptr;
-    AVDictionary* opts = nullptr;
-    if (media_url.starts_with("http://") || media_url.starts_with("https://")) {
-        if (!user_agent.empty()) av_dict_set(&opts, "user_agent", user_agent.c_str(), 0);
-        av_dict_set(&opts, "reconnect", "1", 0);
-        av_dict_set(&opts, "reconnect_streamed", "1", 0);
-        av_dict_set(&opts, "reconnect_delay_max", "4", 0);
-    }
-
-    if (avformat_open_input(&fmt_ctx, media_url.c_str(), nullptr, &opts) < 0) {
-        av_dict_free(&opts);
-        std::lock_guard lock(state_mutex_);
-        if (load_gen_.load() == gen) {
-            state_.is_buffering = false;
-            state_.is_playing = false;
-            state_.status_error = "Could not open audio stream";
+    auto open_input_url = [&]() -> bool {
+        AVDictionary* opts = nullptr;
+        if (media_url.starts_with("http://") || media_url.starts_with("https://")) {
+            if (!user_agent.empty()) av_dict_set(&opts, "user_agent", user_agent.c_str(), 0);
+            av_dict_set(&opts, "reconnect", "1", 0);
+            av_dict_set(&opts, "reconnect_streamed", "1", 0);
+            av_dict_set(&opts, "reconnect_delay_max", "4", 0);
         }
-        return;
+        const int rc = avformat_open_input(&fmt_ctx, media_url.c_str(), nullptr, &opts);
+        av_dict_free(&opts);
+        return rc >= 0;
+    };
+
+    if (!open_input_url()) {
+        // If a prefetched URL expired or was rejected, transparently refresh once!
+        if (used_prefetch && !stop_worker_.load() && load_gen_.load() == gen) {
+            invalidate_prefetched_stream(track.video_id);
+            media_url.clear();
+            user_agent.clear();
+            if (!resolve_fresh_stream() || !open_input_url()) {
+                std::lock_guard lock(state_mutex_);
+                if (load_gen_.load() == gen) {
+                    state_.is_buffering = false;
+                    state_.is_playing = false;
+                    state_.status_error = "Could not open audio stream";
+                }
+                return;
+            }
+        } else {
+            std::lock_guard lock(state_mutex_);
+            if (load_gen_.load() == gen) {
+                state_.is_buffering = false;
+                state_.is_playing = false;
+                state_.status_error = "Could not open audio stream";
+            }
+            return;
+        }
     }
-    av_dict_free(&opts);
 
     if (avformat_find_stream_info(fmt_ctx, nullptr) < 0) {
         avformat_close_input(&fmt_ctx);

@@ -77,6 +77,7 @@ public:
     [[nodiscard]] bool is_liked(std::string_view video_id) const;
 
     UserPlaylist create_playlist(std::string_view name);
+    bool rename_playlist(std::string_view playlist_id, std::string_view new_name);
     void delete_playlist(std::string_view playlist_id);
     void add_track_to_playlist(std::string_view playlist_id, std::string_view track_id);
     void remove_track_from_playlist(std::string_view playlist_id, std::string_view track_id);

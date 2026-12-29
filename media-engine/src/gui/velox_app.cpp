@@ -227,7 +227,7 @@ bool VeloxApp::needs_high_fps() const {
            show_batch_modal_ || show_cmd_palette_ || show_power_countdown_ ||
            show_lyrics_modal_ || show_eq_modal_ || show_player_queue_modal_ ||
            show_bulk_playlist_modal_ || show_profile_modal_ || show_lan_sync_modal_ ||
-           show_new_playlist_modal_;
+           show_new_playlist_modal_ || show_rename_playlist_modal_;
 }
 
 void VeloxApp::apply_visual_settings() {
@@ -1177,6 +1177,9 @@ void VeloxApp::render() {
             cmd_selected_idx_ = 0;
         }
     }
+    if (!show_power_countdown_ && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+        focus_search_omnibar_ = true;
+    }
     if (!io.WantTextInput && !show_power_countdown_ && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B, false)) {
         open_batch_modal();
     }
@@ -1196,13 +1199,38 @@ void VeloxApp::render() {
     prune_stale_job_textures(jobs);
     poll_studio_background_work(jobs);
 
-    // Spacebar toggles music playback; Escape collapses Now Playing
+    // Desktop Player Hotkeys: Space (Play/Pause), Left/Right (±5s Seek), Up/Down (Vol), M (Mute), Esc (Close Now Playing)
     if (!io.WantTextInput && !show_cmd_palette_ && !show_batch_modal_ &&
         !show_bulk_playlist_modal_ && !show_profile_modal_ && !show_new_playlist_modal_ &&
-        !show_settings_modal_ && !show_inspector_modal_ && !show_lan_sync_modal_) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && audio_player_) {
+        !show_rename_playlist_modal_ && !show_settings_modal_ && !show_inspector_modal_ && !show_lan_sync_modal_) {
+        if (audio_player_) {
             const auto s = audio_player_->snapshot();
-            if (s.has_track) audio_player_->toggle_play_pause();
+            if (s.has_track) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+                    audio_player_->toggle_play_pause();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
+                    const std::uint64_t next_pos = std::min(s.duration_ms, s.position_ms + 5000ULL);
+                    audio_player_->seek_to_ms(next_pos);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
+                    const std::uint64_t prev_pos = (s.position_ms > 5000ULL) ? (s.position_ms - 5000ULL) : 0ULL;
+                    audio_player_->seek_to_ms(prev_pos);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) {
+                    audio_player_->set_volume(std::clamp(s.volume + 0.05f, 0.0f, 1.0f));
+                } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) {
+                    audio_player_->set_volume(std::clamp(s.volume - 0.05f, 0.0f, 1.0f));
+                } else if (ImGui::IsKeyPressed(ImGuiKey_M, false)) {
+                    if (s.volume > 0.01f) {
+                        pre_mute_volume_ = s.volume;
+                        audio_player_->set_volume(0.0f);
+                    } else {
+                        audio_player_->set_volume(pre_mute_volume_ > 0.05f ? pre_mute_volume_ : 0.85f);
+                    }
+                } else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+                    audio_player_->skip_next();
+                } else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+                    audio_player_->skip_previous();
+                }
+            }
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && active_page_ == StudioPage::NowPlaying) {
             active_page_ = prev_page_before_now_playing_;
@@ -1372,6 +1400,9 @@ void VeloxApp::render() {
     }
     if (show_new_playlist_modal_) {
         render_new_playlist_modal();
+    }
+    if (show_rename_playlist_modal_) {
+        render_rename_playlist_modal();
     }
     if (show_lan_sync_modal_) {
         render_lan_sync_modal();
@@ -1739,8 +1770,12 @@ void VeloxApp::render_top_bar(float width) {
                           ImVec4(pal_.text_primary.x, pal_.text_primary.y, pal_.text_primary.z,
                                  pal_.is_dark ? 0.14f : 0.12f));
     const char* omni_hint = is_tr
-        ? "Şarkı, albüm, sanatçı ara veya link yapıştır"
-        : "Search songs, albums, artists, or paste URL";
+        ? "Şarkı, albüm, sanatçı ara veya link yapıştır (Ctrl+F)"
+        : "Search songs, albums, artists, or paste URL (Ctrl+F)";
+    if (focus_search_omnibar_) {
+        ImGui::SetKeyboardFocusHere();
+        focus_search_omnibar_ = false;
+    }
     if (ImGui::InputTextWithHint("##quick_url", omni_hint,
                                  quick_url_buf_, sizeof(quick_url_buf_),
                                  ImGuiInputTextFlags_EnterReturnsTrue)) {

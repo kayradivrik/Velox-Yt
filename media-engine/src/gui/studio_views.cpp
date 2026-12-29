@@ -56,7 +56,8 @@ enum class StudioIcon : std::uint8_t {
     ChevronLeft,
     ChevronRight,
     Volume,
-    Trash
+    Trash,
+    Edit
 };
 
 void draw_studio_glyph(ImDrawList* dl, ImVec2 c, StudioIcon icon, ImU32 col, float s = 1.0f) {
@@ -81,15 +82,15 @@ void draw_studio_glyph(ImDrawList* dl, ImVec2 c, StudioIcon icon, ImU32 col, flo
         case StudioIcon::HeartFilled:
         case StudioIcon::HeartOutline: {
             const bool fill = (icon == StudioIcon::HeartFilled);
-            const float r = 3.1f * s;
-            const ImVec2 l(c.x - 2.6f * s, c.y - 1.5f * s);
-            const ImVec2 rr(c.x + 2.6f * s, c.y - 1.5f * s);
-            const ImVec2 tip(c.x, c.y + 5.4f * s);
+            const float r = 3.0f * s;
+            const ImVec2 l(c.x - 2.8f * s, c.y - 1.6f * s);
+            const ImVec2 rr(c.x + 2.8f * s, c.y - 1.6f * s);
+            const ImVec2 tip(c.x, c.y + 5.2f * s);
             if (fill) {
-                dl->AddCircleFilled(l, r, col, 14);
-                dl->AddCircleFilled(rr, r, col, 14);
-                dl->AddTriangleFilled(ImVec2(c.x - 5.3f * s, c.y - 0.5f * s),
-                                      ImVec2(c.x + 5.3f * s, c.y - 0.5f * s), tip, col);
+                dl->AddCircleFilled(l, r, col, 20);
+                dl->AddCircleFilled(rr, r, col, 20);
+                dl->AddTriangleFilled(ImVec2(c.x - 5.65f * s, c.y - 0.6f * s),
+                                      ImVec2(c.x + 5.65f * s, c.y - 0.6f * s), tip, col);
             } else {
                 const ImVec2 pts[7] = {
                     ImVec2(c.x, c.y - 2.4f * s),
@@ -224,6 +225,16 @@ void draw_studio_glyph(ImDrawList* dl, ImVec2 c, StudioIcon icon, ImU32 col, flo
             dl->AddLine(ImVec2(c.x - 5.4f * s, c.y - 4.0f * s), ImVec2(c.x + 5.4f * s, c.y - 4.0f * s), col, t);
             dl->AddLine(ImVec2(c.x - 2.2f * s, c.y - 5.6f * s), ImVec2(c.x + 2.2f * s, c.y - 5.6f * s), col, t);
             dl->AddRect(ImVec2(c.x - 4.2f * s, c.y - 4.0f * s), ImVec2(c.x + 4.2f * s, c.y + 5.4f * s), col, 1.2f, 0, t);
+            break;
+        }
+        case StudioIcon::Edit: {
+            // Crisp diagonal pencil icon
+            dl->AddLine(ImVec2(c.x - 4.5f * s, c.y + 4.5f * s), ImVec2(c.x + 3.8f * s, c.y - 3.8f * s), col, t * 1.15f);
+            dl->AddLine(ImVec2(c.x + 1.8f * s, c.y - 5.2f * s), ImVec2(c.x + 5.2f * s, c.y - 1.8f * s), col, t);
+            dl->AddTriangleFilled(
+                ImVec2(c.x - 5.4f * s, c.y + 5.4f * s),
+                ImVec2(c.x - 4.8f * s, c.y + 2.0f * s),
+                ImVec2(c.x - 2.0f * s, c.y + 4.8f * s), col);
             break;
         }
     }
@@ -1212,13 +1223,15 @@ void VeloxApp::render_discover_view(float width, float height) {
         ImGui::PopFont();
         ImGui::EndGroup();
 
-        // Right-aligned Refresh + Circular < > Carousel Buttons
-        ImGui::SameLine(std::max(260.0f, inner_w - 154.0f));
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 12.0f);
+        // Right-aligned Refresh + Circular < > Carousel Buttons (pixel-aligned on same baseline!)
+        const float ctrl_y = ImGui::GetCursorPosY() - 36.0f;
+        const float ctrl_x = std::max(260.0f, inner_w - 154.0f);
+        ImGui::SetCursorPos(ImVec2(ctrl_x, ctrl_y));
         if (draw_borderless_chip(tr ? "Yenile" : "Refresh", false, pal_, 32.0f)) {
             start_async_discover(discover_mood_idx_.load());
         }
         ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetCursorPosY(ctrl_y);
         const ImVec2 lp = ImGui::GetCursorScreenPos();
         if (draw_studio_icon_btn("##la_prev", StudioIcon::ChevronLeft, 32.0f, pal_, false, false,
                                  tr ? "Önceki" : "Previous")) {
@@ -1226,6 +1239,7 @@ void VeloxApp::render_discover_view(float width, float height) {
         }
         bg_dl->AddCircle(ImVec2(lp.x + 16.0f, lp.y + 16.0f), 15.5f, to_u32(pal_.border_strong), 24, 1.0f);
         ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SetCursorPosY(ctrl_y);
         const ImVec2 rp_btn = ImGui::GetCursorScreenPos();
         if (draw_studio_icon_btn("##la_next", StudioIcon::ChevronRight, 32.0f, pal_, false, false,
                                  tr ? "Sonraki" : "Next")) {
@@ -1233,7 +1247,7 @@ void VeloxApp::render_discover_view(float width, float height) {
         }
         bg_dl->AddCircle(ImVec2(rp_btn.x + 16.0f, rp_btn.y + 16.0f), 15.5f, to_u32(pal_.border_strong), 24, 1.0f);
 
-        ImGui::Dummy(ImVec2(0.0f, 16.0f));
+        ImGui::Dummy(ImVec2(0.0f, 18.0f));
 
         // Borderless Square Album-Art Carousel Cards (184x184 covers, zero boxy card border!)
         const float gap = 20.0f;
@@ -1260,15 +1274,17 @@ void VeloxApp::render_discover_view(float width, float height) {
             const bool clicked = ImGui::IsItemClicked();
 
             if (card.is_liked_card) {
-                // Iconic violet-to-pink gradient Liked Music artwork
+                // Iconic violet-to-pink rounded Liked Music artwork
+                bg_dl->AddRectFilled(cp, a1, IM_COL32(154, 108, 255, 255), 8.0f);
                 bg_dl->AddRectFilledMultiColor(
-                    cp, a1,
-                    IM_COL32(138, 124, 255, 255), IM_COL32(194, 98, 255, 255),
-                    IM_COL32(255, 82, 168, 255), IM_COL32(236, 72, 153, 255));
+                    ImVec2(cp.x + 1.0f, cp.y + 1.0f), ImVec2(a1.x - 1.0f, a1.y - 1.0f),
+                    IM_COL32(124, 114, 255, 255), IM_COL32(188, 92, 255, 255),
+                    IM_COL32(252, 78, 162, 255), IM_COL32(232, 68, 148, 255));
+                bg_dl->AddRect(cp, a1, to_u32(pal_.bg_canvas), 8.0f, 0, 3.0f);
                 const ImVec2 cc(cp.x + art_s * 0.5f, cp.y + art_s * 0.5f);
-                draw_studio_glyph(bg_dl, cc, StudioIcon::HeartFilled, IM_COL32(255, 255, 255, 250), 4.8f);
+                draw_studio_glyph(bg_dl, cc, StudioIcon::HeartFilled, IM_COL32(255, 255, 255, 248), 4.0f);
                 if (hov) {
-                    bg_dl->AddRectFilled(cp, a1, IM_COL32(0, 0, 0, 48), 6.0f);
+                    bg_dl->AddRectFilled(cp, a1, IM_COL32(0, 0, 0, 48), 8.0f);
                 }
             } else {
                 if (auto* srv = get_url_thumbnail(card.thumb_url)) {
@@ -2494,7 +2510,10 @@ void VeloxApp::render_now_playing_view(float width, float height) {
                 ImGui::SetCursorPos(ImVec2(60.0f, 30.0f));
                 ImGui::PushFont(fonts_.small);
                 ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
-                ImGui::TextUnformatted(sv_truncate(qt.artist, 34).c_str());
+                if (ImGui::Selectable(std::format("{}##npqa", sv_truncate(qt.artist, 34)).c_str(),
+                                      false, 0, ImVec2(tw, 18.0f))) {
+                    open_artist_profile(qt.artist);
+                }
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
 
@@ -2603,7 +2622,10 @@ void VeloxApp::render_now_playing_view(float width, float height) {
                     ImGui::SetCursorPos(ImVec2(60.0f, 30.0f));
                     ImGui::PushFont(fonts_.small);
                     ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
-                    ImGui::TextUnformatted(sv_truncate(st.artist, 34).c_str());
+                    if (ImGui::Selectable(std::format("{}##nprela", sv_truncate(st.artist, 34)).c_str(),
+                                          false, 0, ImVec2(tw, 18.0f))) {
+                        open_artist_profile(st.artist);
+                    }
                     ImGui::PopStyleColor();
                     ImGui::PopFont();
 
@@ -2781,10 +2803,10 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
         ImGui::PopStyleColor();
         ImGui::PopFont();
 
-        // Circular Editorial Action Row: Shuffle | Giant 58px White Play Circle | Import | Delete
+        // Circular Editorial Action Row: [Edit] | Shuffle | Giant 58px White Play Circle | Import | Delete
         const float btn_row_y = cy + cov_s + 122.0f;
         const float row_total_w = playlist_detail_is_liked_ ? (42.0f + 14.0f + 58.0f + 14.0f + 42.0f)
-                                                            : (42.0f + 14.0f + 58.0f + 14.0f + 42.0f + 14.0f + 42.0f);
+                                                            : (42.0f + 10.0f + 42.0f + 12.0f + 58.0f + 12.0f + 42.0f + 10.0f + 42.0f);
         float bx = (left_col_w - row_total_w) * 0.5f;
 
         auto circ_btn = [&](const char* id, StudioIcon ic, float x, float y, float sz,
@@ -2806,6 +2828,16 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
             return clk;
         };
 
+        if (!playlist_detail_is_liked_) {
+            if (circ_btn("##pl_rename", StudioIcon::Edit, bx, btn_row_y + 8.0f, 42.0f, false,
+                         tr ? "Liste Adını Değiştir" : "Rename Playlist")) {
+                std::strncpy(rename_playlist_buf_, title.c_str(), sizeof(rename_playlist_buf_) - 1);
+                rename_playlist_buf_[sizeof(rename_playlist_buf_) - 1] = '\0';
+                show_rename_playlist_modal_ = true;
+            }
+            bx += 42.0f + 10.0f;
+        }
+
         if (circ_btn("##pl_shf", StudioIcon::Shuffle, bx, btn_row_y + 8.0f, 42.0f, false,
                      tr ? "Karışık Çal" : "Shuffle Play")) {
             if (!items.empty() && audio_player_) {
@@ -2813,7 +2845,7 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
                 audio_player_->play_track(items[0], items);
             }
         }
-        bx += 42.0f + 14.0f;
+        bx += 42.0f + (playlist_detail_is_liked_ ? 14.0f : 12.0f);
 
         if (circ_btn("##pl_play_big", StudioIcon::Play, bx, btn_row_y, 58.0f, true,
                      tr ? "Listeyi Çal" : "Play Playlist")) {
@@ -2821,13 +2853,13 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
                 audio_player_->play_track(items[0], items);
             }
         }
-        bx += 58.0f + 14.0f;
+        bx += 58.0f + (playlist_detail_is_liked_ ? 14.0f : 12.0f);
 
         if (circ_btn("##pl_imp", StudioIcon::QueueAdd, bx, btn_row_y + 8.0f, 42.0f, false,
                      tr ? "Spotify / .m3u Aktar" : "Import Spotify / .m3u")) {
             show_bulk_playlist_modal_ = true;
         }
-        bx += 42.0f + 14.0f;
+        bx += 42.0f + 10.0f;
 
         if (!playlist_detail_is_liked_) {
             if (circ_btn("##pl_del", StudioIcon::Trash, bx, btn_row_y + 8.0f, 42.0f, false,
@@ -2892,7 +2924,7 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
                                       IM_COL32(255, 255, 255, 245), 1.2f);
                 }
 
-                const float right_meta_w = 152.0f;
+                const float right_meta_w = playlist_detail_is_liked_ ? 152.0f : 188.0f;
                 const float tw = std::max(120.0f, list_w - 72.0f - right_meta_w);
 
                 ImGui::SetCursorPos(ImVec2(70.0f, 10.0f));
@@ -2918,8 +2950,8 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
 
-                // Right-aligned Heart + Download/Remove + Mono Duration
-                ImGui::SetCursorPos(ImVec2(list_w - 144.0f, 14.0f));
+                // Right-aligned Heart + Download + Remove from Playlist + Mono Duration
+                ImGui::SetCursorPos(ImVec2(list_w - (playlist_detail_is_liked_ ? 144.0f : 180.0f), 14.0f));
                 if (draw_studio_icon_btn("##pld_like",
                                          liked ? StudioIcon::HeartFilled : StudioIcon::HeartOutline,
                                          32.0f, pal_, false, liked, tr ? "Beğen" : "Like")) {
@@ -2933,6 +2965,13 @@ void VeloxApp::render_playlist_detail_view(float width, float height) {
                     st.title = t.title;
                     st.artist = t.artist;
                     enqueue_track_audio_download(st);
+                }
+                if (!playlist_detail_is_liked_) {
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (draw_studio_icon_btn("##pld_rm", StudioIcon::Close, 32.0f, pal_, false, false,
+                                             tr ? "Listeden Çıkar" : "Remove from Playlist")) {
+                        music_library_.remove_track_from_playlist(active_playlist_id_, t.id);
+                    }
                 }
 
                 ImGui::SetCursorPos(ImVec2(list_w - 58.0f, 22.0f));
@@ -3015,6 +3054,62 @@ void VeloxApp::render_new_playlist_modal() {
                 active_playlist_id_ = pl.id;
                 active_page_ = StudioPage::PlaylistDetail;
                 show_new_playlist_modal_ = false;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
+
+void VeloxApp::render_rename_playlist_modal() {
+    const bool tr = is_tr_lang();
+    ImGui::OpenPopup("##velox_rename_pl_modal");
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 sz(420.0f, 198.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f,
+                                   vp->Pos.y + (vp->Size.y - sz.y) * 0.5f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 22.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, pal_.bg_surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, pal_.border_strong);
+
+    if (ImGui::BeginPopupModal("##velox_rename_pl_modal", nullptr,
+                               ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            show_rename_playlist_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        const float inner_w = sz.x - 48.0f;
+
+        ImGui::PushFont(fonts_.title);
+        ImGui::TextUnformatted(tr ? "Çalma listesini yeniden adlandır" : "Rename playlist");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+        ImGui::SetNextItemWidth(inner_w);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
+        const bool enter = ImGui::InputTextWithHint(
+            "##modal_rename_pl", tr ? "Yeni liste adı..." : "New playlist title...",
+            rename_playlist_buf_, sizeof(rename_playlist_buf_),
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleVar();
+
+        ImGui::Dummy(ImVec2(0.0f, 16.0f));
+        const float bw = (inner_w - 10.0f) * 0.5f;
+        if (draw_ghost_button(tr ? "Vazgeç" : "Cancel", ImVec2(bw, 36.0f))) {
+            show_rename_playlist_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        if (draw_primary_button(tr ? "Kaydet" : "Save", ImVec2(bw, 36.0f)) || enter) {
+            if (std::strlen(rename_playlist_buf_) > 0 && !active_playlist_id_.empty()) {
+                music_library_.rename_playlist(active_playlist_id_, rename_playlist_buf_);
+                show_rename_playlist_modal_ = false;
                 ImGui::CloseCurrentPopup();
             }
         }

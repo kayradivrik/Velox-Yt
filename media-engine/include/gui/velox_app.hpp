@@ -206,6 +206,10 @@ private:
     char library_filter_buf_[256]{};
     std::string active_playlist_id_;
     char new_playlist_name_buf_[128]{};
+    bool show_rename_playlist_modal_{false};
+    char rename_playlist_buf_[128]{};
+    bool focus_search_omnibar_{false};
+    float pre_mute_volume_{0.90f};
     std::string add_to_pl_track_id_;
     std::string library_status_toast_;
     double library_toast_until_{0.0};
@@ -375,6 +379,7 @@ private:
     void render_now_playing_view(float width, float height);
     void render_playlist_detail_view(float width, float height);
     void render_new_playlist_modal();
+    void render_rename_playlist_modal();
     void render_wrapped_section(float inner_w);
     void render_player_dock(float width);
     void render_undo_delete_banner(float width);

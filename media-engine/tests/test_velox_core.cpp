@@ -966,3 +966,37 @@ TEST_CASE("LanSyncServer PIN security, VELOX Connect remote/handoff, filename sa
     srv.stop();
     REQUIRE_FALSE(srv.is_running());
 }
+
+TEST_CASE("MusicLibrary playlist rename and single-track removal persist atomically", "[music_library]") {
+    ScopedTempDir tmp("playlist_rename");
+    const auto lib_path = tmp.path / "music_library.json";
+    {
+        MusicLibrary lib(lib_path);
+        LibraryTrack t1;
+        t1.id = "t_1";
+        t1.video_id = "dQw4w9WgXcQ";
+        t1.title = "Track One";
+        t1.artist = "Artist A";
+        LibraryTrack t2;
+        t2.id = "t_2";
+        t2.video_id = "jNQXAC9IVRw";
+        t2.title = "Track Two";
+        t2.artist = "Artist B";
+        lib.upsert_track(t1);
+        lib.upsert_track(t2);
+
+        auto pl = lib.create_playlist("Morning");
+        lib.add_track_to_playlist(pl.id, "t_1");
+        lib.add_track_to_playlist(pl.id, "t_2");
+        REQUIRE(lib.rename_playlist(pl.id, "Night Drive"));
+        REQUIRE_FALSE(lib.rename_playlist(pl.id, ""));
+        lib.remove_track_from_playlist(pl.id, "t_1");
+    }
+
+    MusicLibrary reloaded(lib_path);
+    const auto pls = reloaded.playlists();
+    REQUIRE(pls.size() == 1);
+    REQUIRE(pls[0].name == "Night Drive");
+    REQUIRE(pls[0].track_ids.size() == 1);
+    REQUIRE(pls[0].track_ids[0] == "t_2");
+}

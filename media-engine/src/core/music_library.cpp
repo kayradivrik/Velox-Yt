@@ -309,6 +309,19 @@ UserPlaylist MusicLibrary::create_playlist(std::string_view name) {
     return pl;
 }
 
+bool MusicLibrary::rename_playlist(std::string_view playlist_id, std::string_view new_name) {
+    if (new_name.empty()) return false;
+    std::lock_guard lock(mutex_);
+    for (auto& pl : playlists_) {
+        if (pl.id == playlist_id) {
+            pl.name = std::string(new_name);
+            save_locked();
+            return true;
+        }
+    }
+    return false;
+}
+
 void MusicLibrary::delete_playlist(std::string_view playlist_id) {
     std::lock_guard lock(mutex_);
     playlists_.erase(std::remove_if(playlists_.begin(), playlists_.end(), [&](const UserPlaylist& p) {

@@ -10,8 +10,10 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace media::gui {
@@ -151,11 +153,25 @@ private:
     double sleep_accum_sec_{0.0};
     double sponsor_toast_until_{0.0};
 
+    struct PrefetchedStream {
+        std::string url;
+        std::string user_agent;
+        std::uint64_t duration_seconds{0};
+        double expires_at_sec{0.0};
+    };
+
+    mutable std::mutex prefetch_mutex_;
+    std::unordered_map<std::string, PrefetchedStream> prefetch_cache_;
+
     std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
     std::mutex worker_lifecycle_mutex_;
     std::unique_ptr<std::thread> worker_thread_;
     std::unique_ptr<std::thread> sidecar_thread_;
 
+    [[nodiscard]] std::optional<PrefetchedStream> lookup_prefetched_stream(const std::string& video_id);
+    void store_prefetched_stream(const std::string& video_id, PrefetchedStream entry);
+    void invalidate_prefetched_stream(const std::string& video_id);
+    void prefetch_video_stream(core::HttpClient& local_http, const std::string& video_id);
     void start_load_index(int index, std::uint64_t initial_seek_ms = 0, bool start_paused = false);
     void stop_worker_safe();
     void playback_worker(std::uint64_t gen, core::LibraryTrack track, std::uint64_t initial_seek_ms, bool start_paused);

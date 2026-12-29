@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v6.3.0-dc2626?style=flat-square" alt="Release v6.3.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v6.4.0-dc2626?style=flat-square" alt="Release v6.4.0" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20FFmpeg%208.1-18181b?style=flat-square" alt="C++20" />
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Downloads (`v6.3.0`)
+## Downloads (`v6.4.0`)
 
 | Platform | Package | What's Included | Download |
 |---|---|---|---|
-| **Windows x64** | `VELOX-Setup-v6.3.0-win64.exe` | Full DirectX 11 Music & Video Studio, CLI, VELOX Connect & Inno Setup installer | [**Installer (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.3.0/VELOX-Setup-v6.3.0-win64.exe) |
-| **Windows x64** | `VELOX-v6.3.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`, self-contained TLS) | [**Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.3.0/VELOX-v6.3.0-win64-portable.zip) |
-| **Android 8.0+** | `VELOX-v6.3.0-android.apk` | Personal Music Studio, 1080p/4K PiP Video, VELOX Connect, Android Auto & 5-Band EQ | [**Android (.apk)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.3.0/VELOX-v6.3.0-android.apk) |
-| **Linux x64** | `VELOX-v6.3.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg muxing | [**Linux CLI (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.3.0/VELOX-v6.3.0-linux-x64.tar.gz) |
+| **Windows x64** | `VELOX-Setup-v6.4.0-win64.exe` | Full DirectX 11 Music & Video Studio, CLI, VELOX Connect & Inno Setup installer | [**Installer (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.4.0/VELOX-Setup-v6.4.0-win64.exe) |
+| **Windows x64** | `VELOX-v6.4.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`, self-contained TLS) | [**Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.4.0/VELOX-v6.4.0-win64-portable.zip) |
+| **Android 8.0+** | `VELOX-v6.4.0-android.apk` | Personal Music Studio, 1080p/4K PiP Video, VELOX Connect, Android Auto & 5-Band EQ | [**Android (.apk)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.4.0/VELOX-v6.4.0-android.apk) |
+| **Linux x64** | `VELOX-v6.4.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg muxing | [**Linux CLI (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v6.4.0/VELOX-v6.4.0-linux-x64.tar.gz) |
 
 ---
 
@@ -56,7 +56,7 @@
 ### Desktop Studio (`C++20 · DirectX 11 · Dear ImGui · FFmpeg 8.1`)
 
 <p align="center">
-  <img src="media-engine/assets/screenshot_desktop_v5.png" alt="VELOX Studio Desktop — Discover, Music Player & VELOX Connect" width="94%" />
+  <img src="media-engine/assets/screenshot_desktop_v6.png" alt="VELOX Studio Desktop v6.4.0 — Listen Again, Quick Picks & Live Playlists" width="94%" />
 </p>
 
 <table>
@@ -88,11 +88,11 @@
 | Capability | Desktop (`C++20 / DX11`) | Android (`Kotlin / Compose`) |
 |---|---|---|
 | **Music Discovery & Search** | Discover moods, live search, Artist profiles, Spotify/`.m3u` bulk import | 3D Coverflow Discover, voice & live search, progressive cached Artist profiles, playlist import |
-| **Audio Engine & DSP** | Native FFmpeg + Win32 `waveOut`, 5-band RBJ EQ, Slowed/Nightcore, Crossfade, Hardware Media Keys | Media3 `MediaLibraryService`, 200ms instant start, native 5-band EQ + BassBoost, Loudness, Crossfade, Android Auto |
+| **Audio Engine & DSP** | Native FFmpeg + Win32 `waveOut`, next-track stream prefetch, 5-band RBJ EQ, Slowed/Nightcore, Crossfade, Media Keys | Media3 `MediaLibraryService`, 200ms instant start, native 5-band EQ + BassBoost, Loudness, Crossfade, Android Auto |
 | **Video & Lyrics** | DirectX 11 + FFmpeg in-app video preview, synced LRCLIB lyrics + SVG share card | Ad-free 1080p/4K Media3 player with PiP, Chapters, SponsorBlock, synced karaoke lyrics + Story card |
 | **VELOX Connect (LAN)** | Auto-start local HTTP + UDP discovery server, persistent 4-digit PIN, SHA-256 file vault sync | Auto-discover & 0.3s auto-reconnect PC remote, 1-tap **Play on Phone / Play on PC** Handoff, Bluetooth share |
 | **Downloader & Muxer** | Segmented HTTP/2 Range pool, resume, HLS/DASH, 4K remux (`+faststart`), MP3/FLAC/Opus | Chunked HTTP/2 engine, native `MediaMuxer` 1080p/4K MP4, Wi-Fi-only guard, `MediaStore` export |
-| **Personalization & UX** | 216px Studio sidebar, 8 themes + Adaptive Cover Accent, Command Palette (`Ctrl+K`), VELOX Wrapped | 8 themes + Adaptive Cover Accent, Car Mode, 4×1 Home Widget, 6s Undo delete, VELOX Wrapped |
+| **Personalization & UX** | 232px sidebar with live playlists, Split Now Playing, 2×2 Mosaic playlists, 8 themes, `Ctrl+F`/`Ctrl+K`/player hotkeys, Wrapped | 8 themes + Adaptive Cover Accent, Car Mode, 4×1 Home Widget, 6s Undo delete, VELOX Wrapped |
 
 ---
 

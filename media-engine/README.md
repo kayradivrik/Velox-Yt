@@ -21,7 +21,7 @@
 | **Segmented Downloader** | `std::jthread` HTTP Range pool, atomic `.velox.part`/`.velox.meta` resume, `TokenBucketLimiter`, duplicate & disk guards |
 | **Audio & Video Pipeline** | Direct FFmpeg 8.1 RAII wrappers: 4K/1080p lossless remux (`+faststart`), cover art, chapters, MP3/FLAC/Opus transcoding, native Win32 `waveOut` 5-band RBJ EQ player & DX11 in-app video preview |
 | **VELOX Connect (LAN)** | Embedded local Wi-Fi HTTP + UDP discovery server (`RFC 1918` guard, 4-digit persistent PIN, 5-try lockout) for phone remote control, millisecond Handoff & SHA-256 verified file transfer |
-| **Desktop GUI** | `velox_gui.exe` — DirectX 11 + Dear ImGui, YouTube Music-style 232px sidebar with live playlists, Split Now Playing (`UP NEXT / LYRICS / RELATED`), 2-column Mosaic Playlist View, 76px edge-to-edge player bar, 8 themes + Adaptive Cover Accent & `Ctrl+K` Command Palette |
+| **Desktop GUI** | `velox_gui.exe` — DirectX 11 + Dear ImGui, YouTube Music-style 232px sidebar with live playlists, Split Now Playing (`UP NEXT / LYRICS / RELATED`), 2-column Mosaic Playlist View, 76px edge-to-edge player bar, next-track stream prefetch, 8 themes + Adaptive Cover Accent & `Ctrl+F` / `Ctrl+K` / playback hotkeys |
 
 ---
 
