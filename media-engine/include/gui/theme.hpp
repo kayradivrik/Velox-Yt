@@ -203,28 +203,28 @@ inline MonochromePalette get_palette(ThemeId id) {
             return MonochromePalette{
                 "Obsidian",
                 true,
-                0x0D0D10,
-                ImVec4(0.035f, 0.035f, 0.043f, 1.00f), // bg_canvas #09090B
-                ImVec4(0.051f, 0.051f, 0.063f, 1.00f), // bg_header #0D0D10
-                ImVec4(0.078f, 0.078f, 0.094f, 1.00f), // bg_surface #141418
-                ImVec4(0.114f, 0.114f, 0.137f, 1.00f), // bg_surface_hover #1D1D23
-                ImVec4(0.059f, 0.059f, 0.071f, 1.00f), // bg_input #0F0F12
-                ImVec4(0.145f, 0.145f, 0.169f, 1.00f), // border #25252B
-                ImVec4(0.245f, 0.245f, 0.278f, 1.00f), // border_strong
-                ImVec4(0.980f, 0.980f, 0.984f, 1.00f), // text_primary #FAFAFB
-                ImVec4(0.631f, 0.631f, 0.667f, 1.00f), // text_secondary #A1A1AA
-                ImVec4(0.400f, 0.400f, 0.439f, 1.00f), // text_muted #666670
-                ImVec4(0.980f, 0.980f, 0.984f, 1.00f), // accent_bg #FAFAFB
-                ImVec4(0.878f, 0.878f, 0.894f, 1.00f), // accent_bg_hover #E0E0E4
-                ImVec4(0.035f, 0.035f, 0.043f, 1.00f), // accent_fg #09090B
-                ImVec4(0.145f, 0.145f, 0.169f, 1.00f), // progress_track
-                ImVec4(0.980f, 0.980f, 0.984f, 1.00f), // progress_fill
-                ImVec4(0.980f, 0.980f, 0.984f, 0.95f), // sparkline_stroke
-                ImVec4(0.980f, 0.980f, 0.984f, 0.12f), // sparkline_fill
-                ImVec4(0.135f, 0.135f, 0.160f, 1.00f), // badge_bg
-                ImVec4(0.860f, 0.860f, 0.880f, 1.00f), // badge_fg
-                ImVec4(0.000f, 0.000f, 0.000f, 0.68f), // backdrop
-                ImVec4(0.900f, 0.340f, 0.340f, 1.00f)  // danger_fg
+                0x030303,
+                ImVec4(0.012f, 0.012f, 0.014f, 1.00f), // bg_canvas #030304 (YouTube Music pitch black)
+                ImVec4(0.012f, 0.012f, 0.014f, 1.00f), // bg_header #030304 (seamless black sidebar/header)
+                ImVec4(0.118f, 0.118f, 0.125f, 1.00f), // bg_surface #1E1E20 (elevated dock / pill surface)
+                ImVec4(0.165f, 0.165f, 0.176f, 1.00f), // bg_surface_hover #2A2A2D
+                ImVec4(0.094f, 0.094f, 0.102f, 1.00f), // bg_input #18181A (frosted search input)
+                ImVec4(0.125f, 0.125f, 0.137f, 1.00f), // border #202023 (whisper-thin hairline)
+                ImVec4(0.220f, 0.220f, 0.240f, 1.00f), // border_strong
+                ImVec4(1.000f, 1.000f, 1.000f, 1.00f), // text_primary #FFFFFF
+                ImVec4(0.667f, 0.667f, 0.678f, 1.00f), // text_secondary #AAAAAD
+                ImVec4(0.450f, 0.450f, 0.470f, 1.00f), // text_muted #737378
+                ImVec4(1.000f, 1.000f, 1.000f, 1.00f), // accent_bg #FFFFFF (crisp white active pill & play)
+                ImVec4(0.890f, 0.890f, 0.900f, 1.00f), // accent_bg_hover #E3E3E6
+                ImVec4(0.020f, 0.020f, 0.024f, 1.00f), // accent_fg #050506
+                ImVec4(0.200f, 0.200f, 0.215f, 1.00f), // progress_track
+                ImVec4(0.937f, 0.145f, 0.227f, 1.00f), // progress_fill #EF253A (YouTube Music red seek bar)
+                ImVec4(1.000f, 1.000f, 1.000f, 0.95f), // sparkline_stroke
+                ImVec4(1.000f, 1.000f, 1.000f, 0.12f), // sparkline_fill
+                ImVec4(0.145f, 0.145f, 0.160f, 1.00f), // badge_bg
+                ImVec4(0.900f, 0.900f, 0.920f, 1.00f), // badge_fg
+                ImVec4(0.000f, 0.000f, 0.000f, 0.72f), // backdrop
+                ImVec4(0.937f, 0.267f, 0.267f, 1.00f)  // danger_fg
             };
     }
 }

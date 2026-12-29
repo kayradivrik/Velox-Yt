@@ -226,7 +226,8 @@ bool VeloxApp::needs_high_fps() const {
            show_inspector_modal_ || show_settings_modal_ ||
            show_batch_modal_ || show_cmd_palette_ || show_power_countdown_ ||
            show_lyrics_modal_ || show_eq_modal_ || show_player_queue_modal_ ||
-           show_bulk_playlist_modal_ || show_profile_modal_ || show_lan_sync_modal_;
+           show_bulk_playlist_modal_ || show_profile_modal_ || show_lan_sync_modal_ ||
+           show_new_playlist_modal_;
 }
 
 void VeloxApp::apply_visual_settings() {
@@ -1195,12 +1196,17 @@ void VeloxApp::render() {
     prune_stale_job_textures(jobs);
     poll_studio_background_work(jobs);
 
-    // Spacebar toggles music playback when not typing into a text box
+    // Spacebar toggles music playback; Escape collapses Now Playing
     if (!io.WantTextInput && !show_cmd_palette_ && !show_batch_modal_ &&
-        !show_bulk_playlist_modal_ && !show_profile_modal_ &&
-        ImGui::IsKeyPressed(ImGuiKey_Space, false) && audio_player_) {
-        const auto s = audio_player_->snapshot();
-        if (s.has_track) audio_player_->toggle_play_pause();
+        !show_bulk_playlist_modal_ && !show_profile_modal_ && !show_new_playlist_modal_ &&
+        !show_settings_modal_ && !show_inspector_modal_ && !show_lan_sync_modal_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && audio_player_) {
+            const auto s = audio_player_->snapshot();
+            if (s.has_track) audio_player_->toggle_play_pause();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && active_page_ == StudioPage::NowPlaying) {
+            active_page_ = prev_page_before_now_playing_;
+        }
     }
 
     // Lazily upload thumbnails to GPU textures for new jobs
@@ -1252,48 +1258,55 @@ void VeloxApp::render() {
 
     const float W = vp->Size.x;
     const float H = vp->Size.y;
-    const float rail_w = (W >= 920.0f) ? 216.0f : 68.0f;
+    const float rail_w = (W >= 920.0f) ? 232.0f : 68.0f;
     const float main_w = std::max(320.0f, W - rail_w);
 
-    // 1. Left VELOX Studio Sidebar (216px labeled navigation + live Connect card)
-    render_side_rail(rail_w, H, jobs);
+    const float top_h = 64.0f;
+    const bool show_telemetry = (active_page_ == StudioPage::Queue ||
+                                 active_page_ == StudioPage::Stats ||
+                                 manager_.has_active_work());
+    const float dock_h = show_telemetry ? 44.0f : 0.0f;
+    const bool has_player = audio_player_ && audio_player_->snapshot().has_track;
+    const float player_h = has_player ? 76.0f : 0.0f;
+    const float undo_h = pending_undo_delete_.has_value() ? 40.0f : 0.0f;
+    const float bottom_total_h = dock_h + player_h + undo_h;
+    const float workspace_h = std::max(180.0f, H - bottom_total_h);
 
-    // 2. Main Studio Column (exact height sum == H to 0.0px precision)
+    // Upper Split: Left YouTube Music Sidebar + Main Viewport Column
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+    ImGui::BeginChild("##velox_workspace", ImVec2(W, workspace_h), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    render_side_rail(rail_w, workspace_h, jobs);
+
     ImGui::SameLine(0.0f, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::BeginChild("##studio_main", ImVec2(main_w, H), false,
+    ImGui::BeginChild("##studio_main", ImVec2(main_w, workspace_h), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-
-    const float top_h = 66.0f;
-    const bool show_telemetry = (active_page_ == StudioPage::Queue ||
-                                 active_page_ == StudioPage::Stats ||
-                                 manager_.has_active_work());
-    const float dock_h = show_telemetry ? 48.0f : 0.0f;
-    const bool has_player = audio_player_ && audio_player_->snapshot().has_track;
-    const float player_h = has_player ? 90.0f : 0.0f;
-    const float undo_h = pending_undo_delete_.has_value() ? 40.0f : 0.0f;
-    const float bottom_total_h = dock_h + player_h + undo_h;
 
     render_top_bar(main_w);
 
+    const float body_h = std::max(100.0f, workspace_h - top_h);
     if (active_page_ == StudioPage::Discover) {
-        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
         render_discover_view(main_w, body_h);
     } else if (active_page_ == StudioPage::Search) {
-        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
         render_search_view(main_w, body_h);
     } else if (active_page_ == StudioPage::Library) {
-        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
         render_library_view(main_w, body_h);
     } else if (active_page_ == StudioPage::Artist) {
-        const float body_h = std::max(100.0f, H - top_h - bottom_total_h);
         render_artist_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::NowPlaying) {
+        render_now_playing_view(main_w, body_h);
+    } else if (active_page_ == StudioPage::PlaylistDetail) {
+        render_playlist_detail_view(main_w, body_h);
     } else if (active_page_ == StudioPage::Queue) {
         const float filter_h = 44.0f;
         const float banner_h = show_clipboard_banner_ ? 50.0f : 0.0f;
-        const float queue_h = std::max(100.0f, H - top_h - filter_h - banner_h - bottom_total_h);
+        const float queue_h = std::max(100.0f, body_h - filter_h - banner_h);
 
         render_filter_strip(main_w, jobs);
         if (show_clipboard_banner_) {
@@ -1301,23 +1314,27 @@ void VeloxApp::render() {
         }
         render_queue_area(main_w, queue_h, jobs);
     } else {
-        const float stats_h = std::max(100.0f, H - top_h - bottom_total_h);
-        render_stats_view(main_w, stats_h);
-    }
-
-    if (pending_undo_delete_.has_value()) {
-        render_undo_delete_banner(main_w);
-    }
-    if (has_player) {
-        render_player_dock(main_w);
-    }
-    if (show_telemetry) {
-        render_telemetry_dock(main_w);
+        render_stats_view(main_w, body_h);
     }
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    // Full-Width Edge-to-Edge Bottom Bars (Undo Banner + YouTube Music 76px Player Bar + Telemetry Dock)
+    if (pending_undo_delete_.has_value()) {
+        render_undo_delete_banner(W);
+    }
+    if (has_player) {
+        render_player_dock(W);
+    }
+    if (show_telemetry) {
+        render_telemetry_dock(W);
+    }
 
     // Restore normal modal spacing before rendering popups
     ImGui::PopStyleVar(2);
@@ -1353,6 +1370,9 @@ void VeloxApp::render() {
     if (show_profile_modal_) {
         render_profile_modal();
     }
+    if (show_new_playlist_modal_) {
+        render_new_playlist_modal();
+    }
     if (show_lan_sync_modal_) {
         render_lan_sync_modal();
     }
@@ -1366,13 +1386,13 @@ void VeloxApp::render() {
 }
 
 // ============================================================================
-// Left Studio Navigation Sidebar (216px wide / 68px compact responsive)
+// Left YouTube Music-Style Navigation Sidebar (232px wide / 68px compact)
 // ============================================================================
 
 void VeloxApp::render_side_rail(float width,
                                 float height,
                                 const std::vector<DownloadJobSnapshot>& jobs) {
-    const bool expanded = (width >= 160.0f);
+    const bool expanded = (width >= 170.0f);
     const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
     const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
 
@@ -1386,25 +1406,21 @@ void VeloxApp::render_side_rail(float width,
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
 
-    // Brand Header (Logo + VELOX Wordmark + version pill)
-    draw_velox_mark(dl, ImVec2(wp.x + (expanded ? 18.0f : 17.0f), wp.y + 16.0f), 34.0f);
+    // Brand Header (YouTube Music-style crisp icon + bold wordmark)
+    draw_velox_mark(dl, ImVec2(wp.x + (expanded ? 20.0f : 18.0f), wp.y + 16.0f), 30.0f);
     if (expanded) {
-        ImGui::SetCursorPos(ImVec2(62.0f, 15.0f));
+        ImGui::SetCursorPos(ImVec2(58.0f, 18.0f));
         ImGui::PushFont(fonts_.title);
         ImGui::TextUnformatted("VELOX");
         ImGui::PopFont();
-
-        ImGui::SetCursorPos(ImVec2(62.0f, 38.0f));
-        ImGui::PushFont(fonts_.small);
-        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-        const std::string sub = std::format("Studio · v{}", core::kVeloxVersion);
-        ImGui::TextUnformatted(sub.c_str());
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetCursorPosY(21.0f);
+        ImGui::PushFont(fonts_.regular);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::TextUnformatted("Music");
         ImGui::PopStyleColor();
         ImGui::PopFont();
     }
-
-    dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + 65.0f), ImVec2(wp.x + width - 14.0f, wp.y + 65.0f),
-                to_u32(pal_.border), 1.0f);
 
     std::size_t active_jobs = 0;
     for (const auto& j : jobs) {
@@ -1418,8 +1434,8 @@ void VeloxApp::render_side_rail(float width,
     auto nav_row = [&](const char* id, int icon_kind, const char* label,
                        float y, bool active, std::size_t badge_count = 0) -> bool {
         const float row_h = 42.0f;
-        const float px = expanded ? 12.0f : (width - 44.0f) * 0.5f;
-        const float rw = expanded ? (width - 24.0f) : 44.0f;
+        const float px = expanded ? 10.0f : (width - 44.0f) * 0.5f;
+        const float rw = expanded ? (width - 20.0f) : 44.0f;
         ImGui::SetCursorPos(ImVec2(px, y));
         ImGui::InvisibleButton(id, ImVec2(rw, row_h));
         const bool hovered = ImGui::IsItemHovered();
@@ -1428,16 +1444,14 @@ void VeloxApp::render_side_rail(float width,
         const ImVec2 p0(wp.x + px, wp.y + y);
         const ImVec2 p1(p0.x + rw, p0.y + row_h);
         if (active) {
-            dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface_hover), 10.0f);
-            dl->AddRectFilled(ImVec2(p0.x, p0.y + 9.0f), ImVec2(p0.x + 3.5f, p1.y - 9.0f),
-                              to_u32(pal_.accent_bg), 2.0f);
+            dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 8.0f);
         } else if (hovered) {
-            dl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 10.0f);
+            dl->AddRectFilled(p0, p1, to_u32(ImVec4(pal_.text_primary.x, pal_.text_primary.y, pal_.text_primary.z, 0.06f)), 8.0f);
         }
 
         const ImU32 icon_col = active
-            ? to_u32(pal_.accent_bg)
-            : to_u32(hovered ? pal_.text_primary : pal_.text_muted);
+            ? to_u32(pal_.text_primary)
+            : to_u32(hovered ? pal_.text_primary : pal_.text_secondary);
         const float icon_cx = expanded ? (p0.x + 22.0f) : (p0.x + rw * 0.5f);
         draw_rail_icon(dl, ImVec2(icon_cx, p0.y + row_h * 0.5f), icon_kind, icon_col);
 
@@ -1445,7 +1459,7 @@ void VeloxApp::render_side_rail(float width,
             ImGui::PushFont(active ? fonts_.semibold : fonts_.regular);
             const ImVec2 tsz = ImGui::CalcTextSize(label);
             const ImU32 tcol = to_u32(active ? pal_.text_primary : (hovered ? pal_.text_primary : pal_.text_secondary));
-            dl->AddText(ImVec2(p0.x + 42.0f, p0.y + (row_h - tsz.y) * 0.5f), tcol, label);
+            dl->AddText(ImVec2(p0.x + 48.0f, p0.y + (row_h - tsz.y) * 0.5f), tcol, label);
             ImGui::PopFont();
         } else if (hovered && label) {
             ImGui::SetTooltip("%s", label);
@@ -1458,117 +1472,179 @@ void VeloxApp::render_side_rail(float width,
             const ImVec2 c = expanded
                 ? ImVec2(p1.x - 16.0f, p0.y + row_h * 0.5f)
                 : ImVec2(p1.x - 6.0f, p0.y + 7.0f);
-            dl->AddCircleFilled(c, 9.5f, to_u32(pal_.accent_bg), 16);
+            dl->AddCircleFilled(c, 9.0f, to_u32(pal_.progress_fill), 16);
             dl->AddText(ImVec2(c.x - bsz.x * 0.5f, c.y - bsz.y * 0.5f),
-                        to_u32(pal_.accent_fg), btxt.c_str());
+                        IM_COL32(255, 255, 255, 255), btxt.c_str());
             ImGui::PopFont();
         }
         return clicked;
     };
 
-    float ny = 78.0f;
-    if (expanded) {
-        ImGui::SetCursorPos(ImVec2(20.0f, ny));
-        ImGui::PushFont(fonts_.small);
-        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-        ImGui::TextUnformatted(is_tr ? "MÜZİK" : "MUSIC");
-        ImGui::PopStyleColor();
-        ImGui::PopFont();
-        ny += 22.0f;
-    }
-
-    if (nav_row("##rail_discover", 4, is_tr ? "Keşfet" : "Discover", ny,
+    float ny = 68.0f;
+    if (nav_row("##rail_discover", 4, is_tr ? "Ana Sayfa" : "Home", ny,
                 active_page_ == StudioPage::Discover || active_page_ == StudioPage::Artist)) {
         active_page_ = StudioPage::Discover;
     }
-    ny += 46.0f;
-    if (nav_row("##rail_search", 5, is_tr ? "Ara" : "Search", ny,
+    ny += 44.0f;
+    if (nav_row("##rail_search", 5, is_tr ? "Keşfet & Ara" : "Explore", ny,
                 active_page_ == StudioPage::Search)) {
         active_page_ = StudioPage::Search;
     }
-    ny += 46.0f;
+    ny += 44.0f;
     if (nav_row("##rail_library", 6, is_tr ? "Kitaplık" : "Library", ny,
                 active_page_ == StudioPage::Library)) {
         active_page_ = StudioPage::Library;
     }
-    ny += 46.0f;
-    if (nav_row("##rail_stats", 2, is_tr ? "Wrapped" : "Wrapped", ny,
-                active_page_ == StudioPage::Stats)) {
-        active_page_ = StudioPage::Stats;
-    }
-    ny += 54.0f;
-
-    if (expanded) {
-        ImGui::SetCursorPos(ImVec2(20.0f, ny));
-        ImGui::PushFont(fonts_.small);
-        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
-        ImGui::TextUnformatted(is_tr ? "ARAÇLAR" : "TOOLS");
-        ImGui::PopStyleColor();
-        ImGui::PopFont();
-        ny += 22.0f;
-    }
-
+    ny += 44.0f;
     if (nav_row("##rail_queue", 0, is_tr ? "İndirmeler" : "Downloads", ny,
                 active_page_ == StudioPage::Queue, active_jobs)) {
         active_page_ = StudioPage::Queue;
     }
-    ny += 46.0f;
-    if (nav_row("##rail_batch", 1, is_tr ? "Toplu Link" : "Batch Links", ny,
-                show_batch_modal_)) {
-        open_batch_modal();
+    ny += 44.0f;
+    if (nav_row("##rail_stats", 2, "Wrapped", ny,
+                active_page_ == StudioPage::Stats)) {
+        active_page_ = StudioPage::Stats;
     }
-    ny += 48.0f;
+    ny += 52.0f;
 
-    // Bottom Cluster: Live VELOX Connect Card + Theme & Settings
-    const float connect_h = expanded ? 72.0f : 44.0f;
-    const float footer_h = expanded ? 48.0f : 96.0f;
-    const float connect_y = std::max(ny + 8.0f, height - footer_h - connect_h - 16.0f);
-    const auto lan_st = lan_sync_ ? lan_sync_->status() : core::LanSyncStatus{};
+    // Footer heights reserved cleanly at bottom
+    const float footer_total_h = expanded ? 86.0f : 138.0f;
+    const float footer_top_y = std::max(ny + 8.0f, height - footer_total_h);
 
     if (expanded) {
-        const ImVec2 cp0(wp.x + 12.0f, wp.y + connect_y);
-        const ImVec2 cp1(wp.x + width - 12.0f, cp0.y + connect_h);
-        ImGui::SetCursorPos(ImVec2(12.0f, connect_y));
-        ImGui::InvisibleButton("##rail_connect_card", ImVec2(width - 24.0f, connect_h));
+        // Subtle hairline divider + YouTube Music pill "+ New playlist" button
+        dl->AddLine(ImVec2(wp.x + 18.0f, wp.y + ny), ImVec2(wp.x + width - 18.0f, wp.y + ny),
+                    to_u32(pal_.border), 1.0f);
+        ny += 14.0f;
+
+        const float pill_w = width - 28.0f;
+        const float pill_h = 36.0f;
+        ImGui::SetCursorPos(ImVec2(14.0f, ny));
+        ImGui::InvisibleButton("##rail_new_pl", ImVec2(pill_w, pill_h));
+        const bool phov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            new_playlist_name_buf_[0] = '\0';
+            show_new_playlist_modal_ = true;
+        }
+        const ImVec2 pp0(wp.x + 14.0f, wp.y + ny);
+        const ImVec2 pp1(pp0.x + pill_w, pp0.y + pill_h);
+        dl->AddRectFilled(pp0, pp1, to_u32(phov ? pal_.bg_surface_hover : pal_.bg_surface), 18.0f);
+        const char* pl_btn_txt = is_tr ? "+  Yeni liste" : "+  New playlist";
+        ImGui::PushFont(fonts_.semibold);
+        const ImVec2 ptsz = ImGui::CalcTextSize(pl_btn_txt);
+        dl->AddText(ImVec2(pp0.x + (pill_w - ptsz.x) * 0.5f, pp0.y + (pill_h - ptsz.y) * 0.5f),
+                    to_u32(pal_.text_primary), pl_btn_txt);
+        ImGui::PopFont();
+        ny += pill_h + 12.0f;
+
+        // Scrollable Live Sidebar Playlists (Liked Music + User Playlists — matches YouTube Music 1:1!)
+        const float pl_list_h = std::max(0.0f, footer_top_y - ny - 8.0f);
+        if (pl_list_h >= 48.0f) {
+            ImGui::SetCursorPos(ImVec2(6.0f, ny));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+            ImGui::BeginChild("##rail_playlists", ImVec2(width - 12.0f, pl_list_h), false);
+
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            const auto prof = music_library_.profile();
+            const std::string owner = prof.name.empty() ? "VELOX" : prof.name;
+            const auto liked_cnt = music_library_.liked_ids().size();
+            const auto playlists = music_library_.playlists();
+
+            auto pl_sidebar_row = [&](const char* id, const std::string& title,
+                                      const std::string& subtitle, bool selected) -> bool {
+                const float rw = width - 20.0f;
+                const float rh = 48.0f;
+                const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton(id, ImVec2(rw, rh));
+                const bool hov = ImGui::IsItemHovered();
+                const bool clk = ImGui::IsItemClicked();
+                const ImVec2 p1(p0.x + rw, p0.y + rh);
+                if (selected) {
+                    pdl->AddRectFilled(p0, p1, to_u32(pal_.bg_surface), 8.0f);
+                } else if (hov) {
+                    pdl->AddRectFilled(p0, p1, to_u32(ImVec4(pal_.text_primary.x, pal_.text_primary.y, pal_.text_primary.z, 0.05f)), 8.0f);
+                }
+                ImGui::PushFont(fonts_.semibold);
+                pdl->AddText(ImVec2(p0.x + 12.0f, p0.y + 6.0f),
+                             to_u32(selected || hov ? pal_.text_primary : pal_.text_primary),
+                             title.c_str());
+                ImGui::PopFont();
+                ImGui::PushFont(fonts_.small);
+                pdl->AddText(ImVec2(p0.x + 12.0f, p0.y + 26.0f),
+                             to_u32(pal_.text_muted),
+                             subtitle.c_str());
+                ImGui::PopFont();
+                return clk;
+            };
+
+            const bool liked_sel = (active_page_ == StudioPage::PlaylistDetail && playlist_detail_is_liked_);
+            if (pl_sidebar_row("##sb_liked",
+                               is_tr ? "Beğenilen Müzikler" : "Liked Music",
+                               std::format("{} · {}", is_tr ? "Otomatik liste" : "Auto playlist", liked_cnt),
+                               liked_sel)) {
+                playlist_detail_is_liked_ = true;
+                active_playlist_id_.clear();
+                active_page_ = StudioPage::PlaylistDetail;
+            }
+
+            for (std::size_t i = 0; i < playlists.size(); ++i) {
+                const auto& pl = playlists[i];
+                const bool sel = (active_page_ == StudioPage::PlaylistDetail &&
+                                  !playlist_detail_is_liked_ && active_playlist_id_ == pl.id);
+                std::string short_name = pl.name;
+                if (short_name.size() > 22) short_name = short_name.substr(0, 20) + "...";
+                const std::string sub = std::format("{} · {}", owner, pl.track_ids.size());
+                ImGui::PushID(static_cast<int>(i));
+                if (pl_sidebar_row("##sb_pl", short_name, sub, sel)) {
+                    playlist_detail_is_liked_ = false;
+                    active_playlist_id_ = pl.id;
+                    active_page_ = StudioPage::PlaylistDetail;
+                }
+                ImGui::PopID();
+            }
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor();
+        }
+    }
+
+    // Bottom Compact Footer: Live VELOX Connect Strip + Theme & Settings
+    const auto lan_st = lan_sync_ ? lan_sync_->status() : core::LanSyncStatus{};
+    if (expanded) {
+        dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + footer_top_y),
+                    ImVec2(wp.x + width - 14.0f, wp.y + footer_top_y),
+                    to_u32(pal_.border), 1.0f);
+
+        const float cy = footer_top_y + 8.0f;
+        const ImVec2 cp0(wp.x + 10.0f, wp.y + cy);
+        const ImVec2 cp1(wp.x + width - 10.0f, cp0.y + 32.0f);
+        ImGui::SetCursorPos(ImVec2(10.0f, cy));
+        ImGui::InvisibleButton("##rail_connect_pill", ImVec2(width - 20.0f, 32.0f));
         const bool chov = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) {
             if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
             refresh_transfer_file_cache();
             show_lan_sync_modal_ = true;
         }
-        dl->AddRectFilled(cp0, cp1, to_u32(chov ? pal_.bg_surface_hover : pal_.bg_surface), 12.0f);
-        dl->AddRect(cp0, cp1, to_u32(lan_st.running ? pal_.border_strong : pal_.border), 12.0f, 0, 1.0f);
-
-        // Status pulse dot
+        if (chov) dl->AddRectFilled(cp0, cp1, to_u32(pal_.bg_surface), 8.0f);
         const ImU32 dot_col = lan_st.running ? IM_COL32(34, 197, 94, 255) : to_u32(pal_.text_muted);
-        dl->AddCircleFilled(ImVec2(cp0.x + 16.0f, cp0.y + 22.0f), 4.5f, dot_col, 14);
-        ImGui::PushFont(fonts_.semibold);
-        dl->AddText(ImVec2(cp0.x + 28.0f, cp0.y + 13.0f), to_u32(pal_.text_primary), "VELOX Connect");
+        dl->AddCircleFilled(ImVec2(cp0.x + 12.0f, cp0.y + 16.0f), 4.0f, dot_col, 12);
+        ImGui::PushFont(fonts_.small);
+        const std::string ctxt = lan_st.running
+            ? std::format("Connect · PIN {}", lan_st.pin)
+            : (is_tr ? "Connect · Kapalı" : "Connect · Off");
+        dl->AddText(ImVec2(cp0.x + 24.0f, cp0.y + 8.0f),
+                    to_u32(chov ? pal_.text_primary : pal_.text_secondary),
+                    ctxt.c_str());
         ImGui::PopFont();
 
-        ImGui::PushFont(fonts_.mono);
-        const std::string sub = lan_st.running
-            ? std::format("PIN: {}  ·  Wi-Fi", lan_st.pin)
-            : (is_tr ? "Kapalı · Başlat" : "Off · Click to enable");
-        dl->AddText(ImVec2(cp0.x + 14.0f, cp0.y + 42.0f),
-                    lan_st.running ? to_u32(pal_.accent_bg) : to_u32(pal_.text_muted),
-                    sub.c_str());
-        ImGui::PopFont();
-    } else {
-        if (nav_row("##rail_lan_sync", 7, "VELOX Connect", connect_y,
-                    show_lan_sync_modal_ || lan_st.running)) {
-            if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
-            refresh_transfer_file_cache();
-            show_lan_sync_modal_ = true;
-        }
-    }
-
-    // Bottom Settings & Theme Controls (Guaranteed non-overlapping)
-    const float bottom_y = std::max(connect_y + connect_h + 10.0f, height - footer_h - 6.0f);
-    if (expanded) {
-        const float half_w = (width - 30.0f) * 0.5f;
-        ImGui::SetCursorPos(ImVec2(12.0f, bottom_y));
-        if (draw_ghost_button(pal_.name, ImVec2(half_w, 36.0f))) {
+        const float by = cy + 36.0f;
+        const float half_w = (width - 26.0f) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(10.0f, by));
+        if (draw_ghost_button(pal_.name, ImVec2(half_w, 30.0f))) {
             const int next = (static_cast<int>(theme_) + 1) % 8;
             set_theme(static_cast<ThemeId>(next));
             save_persistent_config();
@@ -1577,11 +1653,17 @@ void VeloxApp::render_side_rail(float width,
             ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
         }
         ImGui::SameLine(0.0f, 6.0f);
-        if (draw_ghost_button(is_tr ? "Ayarlar" : "Settings", ImVec2(half_w, 36.0f))) {
+        if (draw_ghost_button(is_tr ? "Ayarlar" : "Settings", ImVec2(half_w, 30.0f))) {
             show_settings_modal_ = true;
         }
     } else {
-        const float theme_y = bottom_y;
+        if (nav_row("##rail_lan_sync", 7, "VELOX Connect", footer_top_y,
+                    show_lan_sync_modal_ || lan_st.running)) {
+            if (lan_sync_) lan_sync_->set_download_dir(output_dir_);
+            refresh_transfer_file_cache();
+            show_lan_sync_modal_ = true;
+        }
+        const float theme_y = footer_top_y + 46.0f;
         const float btn_s = 40.0f;
         const float bx = (width - btn_s) * 0.5f;
         ImGui::SetCursorPos(ImVec2(bx, theme_y));
@@ -1601,12 +1683,12 @@ void VeloxApp::render_side_rail(float width,
         if (hovered) ImGui::SetTooltip("%s: %s", core::tr(core::StrKey::ThemePrefix), pal_.name);
 
         if (nav_row("##rail_settings", 3, core::tr(core::StrKey::NavSettings),
-                    theme_y + 46.0f, show_settings_modal_)) {
+                    theme_y + 44.0f, show_settings_modal_)) {
             show_settings_modal_ = true;
         }
     }
 
-    // Right architectural hairline divider
+    // Ultra-subtle right divider
     dl->AddLine(ImVec2(wp.x + width - 1.0f, wp.y), ImVec2(wp.x + width - 1.0f, wp.y + height),
                 to_u32(pal_.border), 1.0f);
 
@@ -1616,63 +1698,49 @@ void VeloxApp::render_side_rail(float width,
 }
 
 // ============================================================================
-// Top Studio Omnibar (66px — Universal Search + Smart Link Paste)
+// Top Minimalist YouTube Music Search Header (64px)
 // ============================================================================
 
 void VeloxApp::render_top_bar(float width) {
     const bool is_tr = (core::I18n::instance().language() == core::Language::Tr);
     const float glass_a = bg_wallpaper_tex_.srv ? surface_opacity_ : 1.0f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
-                          ImVec4(pal_.bg_header.x, pal_.bg_header.y, pal_.bg_header.z, glass_a));
+                          ImVec4(pal_.bg_canvas.x, pal_.bg_canvas.y, pal_.bg_canvas.z, glass_a));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::BeginChild("##top_bar", ImVec2(width, 66.0f), false,
+    ImGui::BeginChild("##top_bar", ImVec2(width, 64.0f), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
 
-    // Primary Paste Link CTA (clean pill button)
-    const float paste_x = 24.0f;
-    const float paste_w = 136.0f;
-    ImGui::SetCursorPos(ImVec2(paste_x, 14.0f));
-    if (draw_primary_button(core::tr(core::StrKey::PasteLink), ImVec2(paste_w, 38.0f))) {
-        if (std::strlen(quick_url_buf_) > 0) {
-            auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
-            if (urls.size() >= 2) {
-                open_batch_modal(urls);
-                quick_url_buf_[0] = '\0';
-            } else if (urls.size() == 1) {
-                open_inspector_for_url(std::move(urls[0]));
-                quick_url_buf_[0] = '\0';
-            } else {
-                std::strncpy(music_search_buf_, quick_url_buf_, sizeof(music_search_buf_) - 1);
-                music_search_buf_[sizeof(music_search_buf_) - 1] = '\0';
-                active_page_ = StudioPage::Search;
-                start_async_music_search(quick_url_buf_);
-                quick_url_buf_[0] = '\0';
-            }
-        } else if (auto clip = Win32Platform::read_clipboard_text()) {
-            auto urls = Win32Platform::extract_all_urls(*clip);
-            if (urls.size() >= 2) {
-                open_batch_modal(urls);
-            } else if (urls.size() == 1) {
-                open_inspector_for_url(std::move(urls[0]));
-            }
-        }
+    // Subtle ambient top wash matching Discover page
+    if (pal_.is_dark && (active_page_ == StudioPage::Discover || active_page_ == StudioPage::PlaylistDetail)) {
+        const ImVec4 tint = has_adaptive_accent_
+            ? ImVec4(adaptive_accent_rgb_[0], adaptive_accent_rgb_[1], adaptive_accent_rgb_[2], 0.14f)
+            : ImVec4(0.16f, 0.30f, 0.24f, 0.16f);
+        dl->AddRectFilledMultiColor(
+            wp, ImVec2(wp.x + width, wp.y + 64.0f),
+            to_u32(tint), to_u32(ImVec4(tint.x, tint.y, tint.z, 0.04f)),
+            to_u32(ImVec4(tint.x, tint.y, tint.z, 0.02f)), to_u32(ImVec4(tint.x, tint.y, tint.z, 0.08f)));
     }
 
-    // Wide Universal Omnibar (Search songs/artists OR paste any video/music URL + Enter)
-    const float right_cluster_w = 220.0f;
-    const float input_x = paste_x + paste_w + 12.0f;
-    const float input_w = std::max(180.0f, width - input_x - right_cluster_w);
-
-    ImGui::SetCursorPos(ImVec2(input_x, 14.0f));
-    ImGui::SetNextItemWidth(input_w);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 10.0f));
+    // Left-aligned sleek YouTube Music frosted search pill (max 480px)
+    const float search_x = 36.0f;
+    const float search_w = std::clamp(width * 0.44f, 240.0f, 480.0f);
+    ImGui::SetCursorPos(ImVec2(search_x, 12.0f));
+    ImGui::SetNextItemWidth(search_w);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(38.0f, 10.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                          ImVec4(pal_.text_primary.x, pal_.text_primary.y, pal_.text_primary.z,
+                                 pal_.is_dark ? 0.08f : 0.07f));
+    ImGui::PushStyleColor(ImGuiCol_Border,
+                          ImVec4(pal_.text_primary.x, pal_.text_primary.y, pal_.text_primary.z,
+                                 pal_.is_dark ? 0.14f : 0.12f));
     const char* omni_hint = is_tr
-        ? "Şarkı veya sanatçı ara, ya da YouTube / SoundCloud / X / TikTok linki yapıştır..."
-        : "Search songs & artists, or paste any YouTube / SoundCloud / X / TikTok URL...";
+        ? "Şarkı, albüm, sanatçı ara veya link yapıştır"
+        : "Search songs, albums, artists, or paste URL";
     if (ImGui::InputTextWithHint("##quick_url", omni_hint,
                                  quick_url_buf_, sizeof(quick_url_buf_),
                                  ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -1691,24 +1759,38 @@ void VeloxApp::render_top_bar(float width) {
             quick_url_buf_[0] = '\0';
         }
     }
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
 
-    // Right cluster: Clipboard Watch toggle + Ctrl+K Command Palette
-    const float rx = width - right_cluster_w + 16.0f;
-    ImGui::SetCursorPos(ImVec2(rx, 22.0f));
-    draw_pill_toggle("##clip_watch", &clipboard_watch_);
+    // Magnifying glass glyph inside the left of search pill
+    const ImVec2 mg(wp.x + search_x + 19.0f, wp.y + 31.0f);
+    dl->AddCircle(ImVec2(mg.x - 1.5f, mg.y - 1.5f), 5.0f, to_u32(pal_.text_muted), 18, 1.6f);
+    dl->AddLine(ImVec2(mg.x + 2.2f, mg.y + 2.2f), ImVec2(mg.x + 6.0f, mg.y + 6.0f), to_u32(pal_.text_muted), 1.8f);
+
+    // Right Cluster: Compact + Link Paste | Ctrl+K | Circular Profile Avatar
+    const float avatar_s = 34.0f;
+    const float avatar_x = width - 28.0f - avatar_s;
+
+    ImGui::SetCursorPos(ImVec2(avatar_x - 180.0f, 15.0f));
+    if (draw_ghost_button(is_tr ? "+ Link" : "+ Link", ImVec2(82.0f, 34.0f))) {
+        if (std::strlen(quick_url_buf_) > 0) {
+            auto urls = Win32Platform::extract_all_urls(quick_url_buf_);
+            if (urls.size() >= 2) { open_batch_modal(urls); quick_url_buf_[0] = '\0'; }
+            else if (urls.size() == 1) { open_inspector_for_url(std::move(urls[0])); quick_url_buf_[0] = '\0'; }
+        } else if (auto clip = Win32Platform::read_clipboard_text()) {
+            auto urls = Win32Platform::extract_all_urls(*clip);
+            if (urls.size() >= 2) open_batch_modal(urls);
+            else if (urls.size() == 1) open_inspector_for_url(std::move(urls[0]));
+            else open_batch_modal();
+        } else {
+            open_batch_modal();
+        }
+    }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", core::tr(core::StrKey::WatchTooltip));
+        ImGui::SetTooltip("%s", core::tr(core::StrKey::PasteLink));
     }
 
-    ImGui::SetCursorPos(ImVec2(rx + 46.0f, 24.0f));
-    ImGui::PushFont(fonts_.small);
-    ImGui::PushStyleColor(ImGuiCol_Text, clipboard_watch_ ? pal_.text_primary : pal_.text_muted);
-    ImGui::TextUnformatted(core::tr(core::StrKey::WatchLabel));
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
-
-    ImGui::SetCursorPos(ImVec2(width - 96.0f, 16.0f));
+    ImGui::SetCursorPos(ImVec2(avatar_x - 90.0f, 15.0f));
     ImGui::PushFont(fonts_.mono);
     if (draw_ghost_button("Ctrl+K", ImVec2(76.0f, 34.0f))) {
         show_cmd_palette_ = true;
@@ -1721,9 +1803,42 @@ void VeloxApp::render_top_bar(float width) {
         ImGui::SetTooltip("%s", core::tr(core::StrKey::CmdPaletteHint));
     }
 
-    // Bottom hairline rule
-    dl->AddLine(ImVec2(wp.x, wp.y + 65.0f), ImVec2(wp.x + width, wp.y + 65.0f),
-                to_u32(pal_.border), 1.0f);
+    // Circular User Avatar (matches YouTube Music top-right avatar!)
+    const auto prof = music_library_.profile();
+    ImGui::SetCursorPos(ImVec2(avatar_x, 15.0f));
+    ImGui::InvisibleButton("##top_avatar_btn", ImVec2(avatar_s, avatar_s));
+    const bool ahov = ImGui::IsItemHovered();
+    if (ImGui::IsItemClicked()) {
+        std::strncpy(profile_name_buf_, prof.name.c_str(), sizeof(profile_name_buf_) - 1);
+        profile_name_buf_[sizeof(profile_name_buf_) - 1] = '\0';
+        std::strncpy(profile_bio_buf_, prof.bio.c_str(), sizeof(profile_bio_buf_) - 1);
+        profile_bio_buf_[sizeof(profile_bio_buf_) - 1] = '\0';
+        profile_avatar_path_ = prof.avatar_path;
+        load_profile_avatar_texture(profile_avatar_path_);
+        show_profile_modal_ = true;
+    }
+    const ImVec2 av0(wp.x + avatar_x, wp.y + 15.0f);
+    const ImVec2 av1(av0.x + avatar_s, av0.y + avatar_s);
+    const ImVec2 avc(av0.x + avatar_s * 0.5f, av0.y + avatar_s * 0.5f);
+    if (profile_avatar_tex_.srv) {
+        dl->AddImageRounded(reinterpret_cast<ImTextureID>(profile_avatar_tex_.srv), av0, av1,
+                            ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, avatar_s * 0.5f);
+    } else {
+        dl->AddCircleFilled(avc, avatar_s * 0.5f, to_u32(pal_.bg_surface_hover), 24);
+        const char ch[2] = {
+            prof.name.empty() ? 'V' : static_cast<char>(std::toupper(static_cast<unsigned char>(prof.name[0]))),
+            '\0'
+        };
+        ImGui::PushFont(fonts_.semibold);
+        const ImVec2 tsz = ImGui::CalcTextSize(ch);
+        dl->AddText(ImVec2(avc.x - tsz.x * 0.5f, avc.y - tsz.y * 0.5f),
+                    to_u32(pal_.text_primary), ch);
+        ImGui::PopFont();
+    }
+    dl->AddCircle(avc, avatar_s * 0.5f, to_u32(ahov ? pal_.text_primary : pal_.border_strong), 24, ahov ? 1.5f : 1.0f);
+    if (ahov) {
+        ImGui::SetTooltip("%s", prof.name.empty() ? (is_tr ? "Profilini Düzenle" : "Edit Profile") : prof.name.c_str());
+    }
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);

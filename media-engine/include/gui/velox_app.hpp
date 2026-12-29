@@ -100,7 +100,9 @@ private:
         Library = 2,
         Queue = 3,
         Stats = 4,
-        Artist = 5
+        Artist = 5,
+        NowPlaying = 6,
+        PlaylistDetail = 7
     };
 
     ID3D11Device* device_{nullptr};
@@ -163,6 +165,11 @@ private:
     int settings_tab_{0}; // 0=Appearance, 1=Engine & Network, 2=Behavior & Updates
     StudioPage active_page_{StudioPage::Discover};
     StudioPage prev_page_before_artist_{StudioPage::Discover};
+    StudioPage prev_page_before_now_playing_{StudioPage::Discover};
+    int now_playing_tab_{0}; // 0=UP NEXT, 1=LYRICS, 2=RELATED
+    bool playlist_detail_is_liked_{false};
+    bool show_new_playlist_modal_{false};
+    int listen_again_offset_{0};
 
     // v5.0.0 Unified Desktop Music Studio State (100% parity with Android v4.2.0)
     bool dynamic_cover_accent_{false};
@@ -365,6 +372,9 @@ private:
     void render_search_view(float width, float height);
     void render_artist_view(float width, float height);
     void render_library_view(float width, float height);
+    void render_now_playing_view(float width, float height);
+    void render_playlist_detail_view(float width, float height);
+    void render_new_playlist_modal();
     void render_wrapped_section(float inner_w);
     void render_player_dock(float width);
     void render_undo_delete_banner(float width);
