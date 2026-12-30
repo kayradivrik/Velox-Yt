@@ -11,7 +11,7 @@
 
 namespace media::core {
 
-inline constexpr std::string_view kVeloxVersion = "6.4.0";
+inline constexpr std::string_view kVeloxVersion = "6.5.0";
 
 enum class PostQueueAction : std::uint8_t {
     None = 0,
@@ -56,8 +56,10 @@ struct VeloxConfig {
     std::uint64_t total_downloads_completed{0};
     std::uint64_t total_bytes_downloaded{0};
     std::string github_repo{"kayradivrik/Velox-Yt"};
-    std::string connect_pin;       // Persistent 4-digit VELOX Connect PIN (auto-generated once)
-    bool connect_auto_start{true}; // Auto-start local Wi-Fi Connect server for 1-tap phone pairing
+    std::string connect_pin;         // Persistent 4-digit VELOX Connect PIN (auto-generated once)
+    bool connect_auto_start{true};   // Auto-start local Wi-Fi Connect server for 1-tap phone pairing
+    std::string together_server_url; // User-provided private Listen Together server URL (empty by default)
+    std::string together_access_key; // User-provided private 32-char ACCESS_KEY (stored locally only)
 
     [[nodiscard]] static std::filesystem::path default_config_path();
     [[nodiscard]] static Result<VeloxConfig> load(const std::filesystem::path& path = {});

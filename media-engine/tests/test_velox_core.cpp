@@ -8,6 +8,7 @@
 #include "core/http_client.hpp"
 #include "core/i18n.hpp"
 #include "core/lan_sync.hpp"
+#include "core/together_sync.hpp"
 #include "core/logger.hpp"
 #include "core/music_library.hpp"
 #include "core/music_services.hpp"
@@ -999,4 +1000,26 @@ TEST_CASE("MusicLibrary playlist rename and single-track removal persist atomica
     REQUIRE(pls[0].name == "Night Drive");
     REQUIRE(pls[0].track_ids.size() == 1);
     REQUIRE(pls[0].track_ids[0] == "t_2");
+}
+
+TEST_CASE("TogetherSyncClient URL normalization, NTP clock offset & drift math", "[together_sync]") {
+    REQUIRE(TogetherSyncClient::normalize_http_base_url("wss://sync.example.com/velox-sync/") ==
+            "https://sync.example.com/velox-sync");
+    REQUIRE(TogetherSyncClient::normalize_http_base_url("ws://192.0.2.10:8765/") ==
+            "http://192.0.2.10:8765");
+    REQUIRE(TogetherSyncClient::normalize_http_base_url("sync.example.com/velox-sync") ==
+            "https://sync.example.com/velox-sync");
+    REQUIRE(TogetherSyncClient::normalize_http_base_url("192.0.2.10:8765") ==
+            "http://192.0.2.10:8765");
+
+    const auto [rtt, off] = TogetherSyncClient::compute_clock_offset(1000, 1080, 2040);
+    REQUIRE(rtt == 80);
+    REQUIRE(off == 1000);
+
+    // Expected position advances while playing, stays fixed while paused
+    REQUIRE(TogetherSyncClient::compute_expected_position_ms(30000, true, 5000, 4500, 1000) == 30500);
+    REQUIRE(TogetherSyncClient::compute_expected_position_ms(30000, false, 5000, 4500, 1000) == 30000);
+
+    REQUIRE_FALSE(TogetherSyncClient::should_correct_drift(30250, 30500));
+    REQUIRE(TogetherSyncClient::should_correct_drift(29900, 30500));
 }

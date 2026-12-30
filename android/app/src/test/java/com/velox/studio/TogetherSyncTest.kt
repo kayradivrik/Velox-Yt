@@ -91,6 +91,7 @@ class TogetherSyncTest {
         assertEquals("wss://sync.example.com", TogetherSyncClient.normalizeServerUrl("https://sync.example.com/"))
         assertEquals("ws://10.0.0.2:8765", TogetherSyncClient.normalizeServerUrl("http://10.0.0.2:8765/"))
         assertEquals("wss://sync.example.com", TogetherSyncClient.normalizeServerUrl("wss://sync.example.com"))
+        assertEquals("wss://sync.example.com/velox-sync", TogetherSyncClient.normalizeServerUrl("sync.example.com/velox-sync"))
     }
 
     @Test

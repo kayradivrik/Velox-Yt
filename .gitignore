@@ -30,6 +30,10 @@ media-engine/dist/
 *.jks
 
 # Runtime user config, queues, logs, checkpoints & cookies
+.env
+*.env
+.env.*
+sync-server/node_modules/
 velox.json
 queue.json
 *.velox.part

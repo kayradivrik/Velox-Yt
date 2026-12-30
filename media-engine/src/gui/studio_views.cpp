@@ -4400,4 +4400,292 @@ void VeloxApp::render_video_preview_modal() {
     ImGui::PopStyleVar(3);
 }
 
+// ============================================================================
+// 14. CROSS-INTERNET LISTEN TOGETHER (PC <-> ANDROID MILLISECOND SYNC)
+// ============================================================================
+
+void VeloxApp::tick_together_sync(double now_s) {
+    if (!audio_player_) return;
+    const auto tog = together_sync_.snapshot();
+    if (!tog.in_room) return;
+
+    // 1. Apply any incoming remote playback change immediately (NTP clock-synced!)
+    if (auto remote = together_sync_.take_pending_remote_state()) {
+        suppress_together_broadcast_until_ = now_s + 1.1;
+        const std::int64_t local_now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const std::uint64_t expected_pos = core::TogetherSyncClient::compute_expected_position_ms(
+            remote->position_ms, remote->is_playing, remote->updated_at_server_ms,
+            local_now_ms, tog.clock_offset_ms);
+
+        const auto ps = audio_player_->snapshot();
+        const bool same_track = ps.has_track && ps.current_track.video_id == remote->video_id;
+
+        if (!same_track) {
+            core::LibraryTrack lt;
+            if (auto off = music_library_.find_offline_audio(remote->video_id)) {
+                lt = *off;
+            } else {
+                lt.id = "together_" + remote->video_id;
+                lt.video_id = remote->video_id;
+                lt.title = remote->title;
+                lt.artist = remote->artist;
+                lt.duration_seconds = remote->duration_seconds;
+                lt.thumbnail_url = remote->thumbnail_url;
+                lt.is_video = false;
+                lt.quality_label = "Sync";
+            }
+            audio_player_->play_track_at(lt, expected_pos, !remote->is_playing);
+        } else {
+            if (ps.is_playing != remote->is_playing) {
+                audio_player_->set_paused(!remote->is_playing);
+            }
+            if (core::TogetherSyncClient::should_correct_drift(ps.position_ms, expected_pos)) {
+                audio_player_->seek_to_ms(expected_pos);
+            }
+        }
+        last_together_video_id_ = remote->video_id;
+        last_together_playing_ = remote->is_playing;
+        last_together_pos_ms_ = expected_pos;
+        last_together_heartbeat_sec_ = now_s;
+        return;
+    }
+
+    // 2. Broadcast local changes (track change, play/pause, seek jump, or 3s heartbeat) if allowed
+    if (!tog.can_control() || now_s < suppress_together_broadcast_until_) return;
+    const auto ps = audio_player_->snapshot();
+    if (!ps.has_track || ps.current_track.video_id.empty()) return;
+
+    const bool track_changed = (ps.current_track.video_id != last_together_video_id_);
+    const bool play_changed = (ps.is_playing != last_together_playing_);
+    const std::int64_t pos_diff = static_cast<std::int64_t>(ps.position_ms) -
+                                  static_cast<std::int64_t>(last_together_pos_ms_);
+    const bool seek_jumped = (std::llabs(pos_diff) > 1800 && (now_s - last_together_heartbeat_sec_) < 1.2);
+    const bool heartbeat_due = (now_s - last_together_heartbeat_sec_) >= 3.0;
+
+    if (track_changed || play_changed || seek_jumped || heartbeat_due) {
+        core::TogetherTrackState st;
+        st.video_id = ps.current_track.video_id;
+        st.title = ps.current_track.title;
+        st.artist = ps.current_track.artist;
+        st.duration_seconds = ps.current_track.duration_seconds > 0
+            ? ps.current_track.duration_seconds
+            : (ps.duration_ms / 1000ULL);
+        st.thumbnail_url = ps.current_track.thumbnail_url;
+        st.is_playing = ps.is_playing;
+        st.position_ms = ps.position_ms;
+        st.is_heartbeat = !(track_changed || play_changed || seek_jumped);
+
+        together_sync_.broadcast_state(st);
+        last_together_video_id_ = ps.current_track.video_id;
+        last_together_playing_ = ps.is_playing;
+        last_together_pos_ms_ = ps.position_ms;
+        last_together_heartbeat_sec_ = now_s;
+    }
+}
+
+void VeloxApp::render_together_modal() {
+    const bool tr = is_tr_lang();
+    const auto tog = together_sync_.snapshot();
+    const auto prof = music_library_.profile();
+    const std::string my_name = prof.name.empty() ? "VELOX PC" : prof.name;
+
+    ImGui::OpenPopup("##velox_together_modal");
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float modal_h = tog.in_room ? 390.0f : (together_show_server_drawer_ ? 470.0f : 310.0f);
+    const ImVec2 sz(480.0f, modal_h);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f,
+                                   vp->Pos.y + (vp->Size.y - sz.y) * 0.5f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 22.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, pal_.bg_surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, pal_.border_strong);
+
+    if (ImGui::BeginPopupModal("##velox_together_modal", nullptr,
+                               ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            show_together_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        const float inner_w = sz.x - 48.0f;
+
+        ImGui::PushFont(fonts_.title);
+        ImGui::TextUnformatted(tr ? "Birlikte Dinle" : "Listen Together");
+        ImGui::PopFont();
+        ImGui::SameLine(sz.x - 56.0f);
+        if (draw_studio_icon_btn("##tog_close", StudioIcon::Close, 30.0f, pal_, false, false)) {
+            show_together_modal_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::PushFont(fonts_.small);
+        ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+        ImGui::TextWrapped("%s", tr
+            ? "Farklı şehirlerde bile aynı şarkıyı aynı milisaniyede dinle (PC <-> Telefon, şifreli özel sunucunla)."
+            : "Listen to the exact same song at the exact same millisecond across the internet (PC <-> Phone).");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+
+        if (!tog.error_message.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.danger_fg);
+            ImGui::TextWrapped("%s", tog.error_message.c_str());
+            ImGui::PopStyleColor();
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+        if (tog.connecting) {
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+            ImGui::TextUnformatted(tr ? "Özel sunucuna bağlanılıyor ve saat eşitleniyor..." : "Connecting & calibrating clock...");
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0.0f, 14.0f));
+            if (draw_ghost_button(tr ? "İptal" : "Cancel", ImVec2(inner_w, 36.0f))) {
+                together_sync_.leave_room();
+            }
+        } else if (tog.in_room) {
+            // Giant 6-digit Room Code Card (click to copy!)
+            const std::string spaced = (tog.room_code.size() == 6)
+                ? (tog.room_code.substr(0, 3) + "  " + tog.room_code.substr(3))
+                : tog.room_code;
+
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, pal_.bg_input);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
+            ImGui::BeginChild("##tog_code_box", ImVec2(inner_w, 108.0f), false, ImGuiWindowFlags_NoScrollbar);
+            ImGui::SetCursorPos(ImVec2(18.0f, 12.0f));
+            ImGui::PushFont(fonts_.small);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_muted);
+            ImGui::TextUnformatted(tr ? "6 HANELİ ODA KODU (KOPYALAMAK İÇİN TIKLA)" : "6-DIGIT ROOM CODE (CLICK TO COPY)");
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(18.0f, 34.0f));
+            ImGui::PushFont(fonts_.display);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.progress_fill);
+            ImGui::TextUnformatted(spaced.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(18.0f, 78.0f));
+            ImGui::PushFont(fonts_.mono);
+            ImGui::PushStyleColor(ImGuiCol_Text, pal_.text_secondary);
+            const std::string meta = std::format("{} {}  ·  {} ms RTT",
+                tog.members.size(), tr ? "dinleyici" : "listening", tog.rtt_ms);
+            ImGui::TextUnformatted(meta.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(0, 0));
+            if (ImGui::InvisibleButton("##tog_copy_code", ImVec2(inner_w, 108.0f))) {
+                ImGui::SetClipboardText(tog.room_code.c_str());
+                library_status_toast_ = tr ? "Oda kodu kopyalandı: " + tog.room_code : "Room code copied: " + tog.room_code;
+                library_toast_until_ = ImGui::GetTime() + 3.0;
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+            // Members pills
+            for (std::size_t i = 0; i < tog.members.size(); ++i) {
+                if (i > 0) ImGui::SameLine(0.0f, 6.0f);
+                const auto& m = tog.members[i];
+                const std::string lbl = m.is_host ? (m.name + " · Host") : m.name;
+                (void)draw_borderless_chip(lbl.c_str(), m.is_host, pal_, 28.0f);
+            }
+
+            if (tog.is_host()) {
+                ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                bool host_only = tog.host_only_control;
+                if (draw_pill_toggle("##tog_host_only_live", &host_only)) {
+                    together_sync_.set_host_only_control(host_only);
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextUnformatted(tr ? "Sadece ben kontrol edeyim" : "Host-only playback control");
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 16.0f));
+            if (draw_ghost_button(tr ? "Odadan Ayrıl" : "Leave Room", ImVec2(inner_w, 38.0f))) {
+                together_sync_.leave_room();
+                last_together_video_id_.clear();
+            }
+        } else {
+            // Primary CTA: Create Room (1 click once server/key saved!)
+            if (draw_primary_button(tr ? "Oda Kur" : "Create Room", ImVec2(inner_w, 44.0f))) {
+                if (std::strlen(together_server_buf_) == 0 || std::strlen(together_key_buf_) == 0) {
+                    together_show_server_drawer_ = true;
+                } else {
+                    save_persistent_config();
+                    last_together_video_id_.clear();
+                    together_sync_.create_room(together_server_buf_, together_key_buf_, my_name, together_host_only_create_);
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+            // Join by 6-digit code
+            const float join_btn_w = 112.0f;
+            ImGui::SetNextItemWidth(inner_w - join_btn_w - 8.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
+            const bool enter_join = ImGui::InputTextWithHint(
+                "##tog_join_code", tr ? "6 haneli oda kodu..." : "6-digit room code...",
+                together_room_code_buf_, sizeof(together_room_code_buf_),
+                ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::PopStyleVar();
+            ImGui::SameLine(0.0f, 8.0f);
+            if (draw_ghost_button(tr ? "Katıl" : "Join", ImVec2(join_btn_w, 38.0f)) || enter_join) {
+                if (std::strlen(together_server_buf_) == 0 || std::strlen(together_key_buf_) == 0) {
+                    together_show_server_drawer_ = true;
+                } else {
+                    save_persistent_config();
+                    last_together_video_id_.clear();
+                    together_sync_.join_room(together_server_buf_, together_key_buf_, together_room_code_buf_, my_name);
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+            // Collapsible Private Server & 32-char Key Settings (saved locally in velox.json ONLY!)
+            const bool ready = (std::strlen(together_server_buf_) > 0 && std::strlen(together_key_buf_) > 0);
+            const std::string hdr = std::format("{}  ({})",
+                tr ? "Özel Sunucu & Şifre" : "Private Server & Password",
+                ready ? (tr ? "Hazır" : "Saved") : (tr ? "Ayarla" : "Setup"));
+            if (draw_ghost_button(hdr.c_str(), ImVec2(inner_w, 34.0f))) {
+                together_show_server_drawer_ = !together_show_server_drawer_;
+            }
+
+            if (together_show_server_drawer_) {
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 9.0f));
+                ImGui::SetNextItemWidth(inner_w);
+                if (ImGui::InputTextWithHint("##tog_srv_url", "wss://your-server.example/velox-sync",
+                                             together_server_buf_, sizeof(together_server_buf_))) {
+                    save_persistent_config();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                ImGui::SetNextItemWidth(inner_w);
+                if (ImGui::InputTextWithHint("##tog_srv_key",
+                                             tr ? "32 haneli gizli erişim şifresi..." : "32-char private access key...",
+                                             together_key_buf_, sizeof(together_key_buf_),
+                                             ImGuiInputTextFlags_Password)) {
+                    save_persistent_config();
+                }
+                ImGui::PopStyleVar();
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                draw_pill_toggle("##tog_host_create", &together_host_only_create_);
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextUnformatted(tr ? "Oda kurarken sadece ben kontrol edeyim" : "Host-only control on create");
+            }
+        }
+
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
+
 } // namespace media::gui

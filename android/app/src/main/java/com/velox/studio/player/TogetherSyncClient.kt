@@ -182,7 +182,8 @@ class TogetherSyncClient(
                     trimmed.startsWith("wss://", ignoreCase = true) -> trimmed
                 trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.removePrefix("https://")
                 trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.removePrefix("http://")
-                else -> "ws://$trimmed"
+                trimmed.firstOrNull()?.isDigit() == true -> "ws://$trimmed"
+                else -> "wss://$trimmed"
             }
         }
     }

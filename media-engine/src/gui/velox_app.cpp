@@ -227,7 +227,7 @@ bool VeloxApp::needs_high_fps() const {
            show_batch_modal_ || show_cmd_palette_ || show_power_countdown_ ||
            show_lyrics_modal_ || show_eq_modal_ || show_player_queue_modal_ ||
            show_bulk_playlist_modal_ || show_profile_modal_ || show_lan_sync_modal_ ||
-           show_new_playlist_modal_ || show_rename_playlist_modal_;
+           show_together_modal_ || show_new_playlist_modal_ || show_rename_playlist_modal_;
 }
 
 void VeloxApp::apply_visual_settings() {
@@ -354,6 +354,11 @@ void VeloxApp::load_persistent_config() {
     if (!c.github_repo.empty()) github_repo_ = c.github_repo;
     connect_pin_ = c.connect_pin;
     connect_auto_start_ = c.connect_auto_start;
+    std::strncpy(together_server_buf_, c.together_server_url.c_str(), sizeof(together_server_buf_) - 1);
+    together_server_buf_[sizeof(together_server_buf_) - 1] = '\0';
+    std::strncpy(together_key_buf_, c.together_access_key.c_str(), sizeof(together_key_buf_) - 1);
+    together_key_buf_[sizeof(together_key_buf_) - 1] = '\0';
+    together_show_server_drawer_ = (std::strlen(together_server_buf_) == 0 || std::strlen(together_key_buf_) == 0);
 }
 
 void VeloxApp::save_persistent_config() const {
@@ -408,6 +413,8 @@ void VeloxApp::save_persistent_config() const {
     c.github_repo = github_repo_;
     c.connect_pin = connect_pin_;
     c.connect_auto_start = connect_auto_start_;
+    c.together_server_url = together_server_buf_;
+    c.together_access_key = together_key_buf_;
     (void)c.save();
 }
 
@@ -1106,6 +1113,7 @@ void VeloxApp::tick_background() {
                 snap.position_ms,
                 snap.duration_ms);
         }
+        tick_together_sync(now_s);
     }
 
     // Poll Windows Tray notifications from worker threads
@@ -1202,7 +1210,8 @@ void VeloxApp::render() {
     // Desktop Player Hotkeys: Space (Play/Pause), Left/Right (±5s Seek), Up/Down (Vol), M (Mute), Esc (Close Now Playing)
     if (!io.WantTextInput && !show_cmd_palette_ && !show_batch_modal_ &&
         !show_bulk_playlist_modal_ && !show_profile_modal_ && !show_new_playlist_modal_ &&
-        !show_rename_playlist_modal_ && !show_settings_modal_ && !show_inspector_modal_ && !show_lan_sync_modal_) {
+        !show_rename_playlist_modal_ && !show_settings_modal_ && !show_inspector_modal_ &&
+        !show_lan_sync_modal_ && !show_together_modal_) {
         if (audio_player_) {
             const auto s = audio_player_->snapshot();
             if (s.has_track) {
@@ -1407,6 +1416,9 @@ void VeloxApp::render() {
     if (show_lan_sync_modal_) {
         render_lan_sync_modal();
     }
+    if (show_together_modal_) {
+        render_together_modal();
+    }
     if (video_player_ && video_player_->snapshot().is_open) {
         render_video_preview_modal();
     }
@@ -1538,8 +1550,8 @@ void VeloxApp::render_side_rail(float width,
     }
     ny += 52.0f;
 
-    // Footer heights reserved cleanly at bottom
-    const float footer_total_h = expanded ? 86.0f : 138.0f;
+    // Footer heights reserved cleanly at bottom (Together + Connect + Theme/Settings)
+    const float footer_total_h = expanded ? 122.0f : 138.0f;
     const float footer_top_y = std::max(ny + 8.0f, height - footer_total_h);
 
     if (expanded) {
@@ -1642,14 +1654,42 @@ void VeloxApp::render_side_rail(float width,
         }
     }
 
-    // Bottom Compact Footer: Live VELOX Connect Strip + Theme & Settings
+    // Bottom Compact Footer: Listen Together + VELOX Connect + Theme & Settings
     const auto lan_st = lan_sync_ ? lan_sync_->status() : core::LanSyncStatus{};
+    const auto tog_st = together_sync_.snapshot();
     if (expanded) {
         dl->AddLine(ImVec2(wp.x + 14.0f, wp.y + footer_top_y),
                     ImVec2(wp.x + width - 14.0f, wp.y + footer_top_y),
                     to_u32(pal_.border), 1.0f);
 
-        const float cy = footer_top_y + 8.0f;
+        // Row 1: Birlikte Dinle (Listen Together — Cross-Internet Sync)
+        const float ty = footer_top_y + 8.0f;
+        const ImVec2 tp0(wp.x + 10.0f, wp.y + ty);
+        const ImVec2 tp1(wp.x + width - 10.0f, tp0.y + 32.0f);
+        ImGui::SetCursorPos(ImVec2(10.0f, ty));
+        ImGui::InvisibleButton("##rail_together_pill", ImVec2(width - 20.0f, 32.0f));
+        const bool thov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            show_together_modal_ = true;
+        }
+        if (thov || tog_st.in_room) {
+            dl->AddRectFilled(tp0, tp1, to_u32(thov ? pal_.bg_surface_hover : pal_.bg_surface), 8.0f);
+        }
+        const ImU32 tdot = tog_st.in_room
+            ? to_u32(pal_.progress_fill)
+            : to_u32(pal_.text_muted);
+        dl->AddCircleFilled(ImVec2(tp0.x + 12.0f, tp0.y + 16.0f), 4.0f, tdot, 12);
+        ImGui::PushFont(fonts_.small);
+        const std::string ttxt = tog_st.in_room
+            ? std::format("{} · {}", is_tr ? "Oda" : "Room", tog_st.room_code)
+            : (is_tr ? "Birlikte Dinle" : "Listen Together");
+        dl->AddText(ImVec2(tp0.x + 24.0f, tp0.y + 8.0f),
+                    to_u32((thov || tog_st.in_room) ? pal_.text_primary : pal_.text_secondary),
+                    ttxt.c_str());
+        ImGui::PopFont();
+
+        // Row 2: Local Wi-Fi VELOX Connect
+        const float cy = ty + 34.0f;
         const ImVec2 cp0(wp.x + 10.0f, wp.y + cy);
         const ImVec2 cp1(wp.x + width - 10.0f, cp0.y + 32.0f);
         ImGui::SetCursorPos(ImVec2(10.0f, cy));

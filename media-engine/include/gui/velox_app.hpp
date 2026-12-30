@@ -7,6 +7,7 @@
 #include "core/logger.hpp"
 #include "core/music_library.hpp"
 #include "core/music_services.hpp"
+#include "core/together_sync.hpp"
 #include "core/updater.hpp"
 #include "gui/audio_player.hpp"
 #include "gui/download_manager.hpp"
@@ -236,6 +237,18 @@ private:
 
     bool show_profile_modal_{false};
     bool show_lan_sync_modal_{false};
+    bool show_together_modal_{false};
+    bool together_show_server_drawer_{false};
+    bool together_host_only_create_{true};
+    char together_server_buf_[256]{};
+    char together_key_buf_[128]{};
+    char together_room_code_buf_[16]{};
+    core::TogetherSyncClient together_sync_;
+    double suppress_together_broadcast_until_{0.0};
+    double last_together_heartbeat_sec_{0.0};
+    std::string last_together_video_id_;
+    bool last_together_playing_{false};
+    std::uint64_t last_together_pos_ms_{0};
     int connect_modal_tab_{0}; // 0=VELOX Connect, 1=File Transfer (.kdbx/Media)
     std::string connect_pin_;
     bool connect_auto_start_{true};
@@ -389,6 +402,8 @@ private:
     void render_bulk_playlist_modal();
     void render_profile_modal();
     void render_lan_sync_modal();
+    void render_together_modal();
+    void tick_together_sync(double now_s);
     void render_video_preview_modal();
     void open_video_preview(const std::filesystem::path& path, std::string title);
 

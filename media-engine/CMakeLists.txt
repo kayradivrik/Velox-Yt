@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(media_engine VERSION 6.4.0 LANGUAGES C CXX)
+project(media_engine VERSION 6.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -186,6 +186,7 @@ add_library(media_engine_core STATIC
     src/core/music_services.cpp
     src/core/music_library.cpp
     src/core/lan_sync.cpp
+    src/core/together_sync.cpp
     src/core/downloader.cpp
     src/core/stream_manifest.cpp
     src/core/muxer.cpp

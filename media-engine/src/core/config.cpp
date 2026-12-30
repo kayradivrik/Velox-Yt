@@ -142,6 +142,8 @@ Result<VeloxConfig> VeloxConfig::load(const std::filesystem::path& path) {
     cfg.github_repo = j.value("github_repo", cfg.github_repo);
     cfg.connect_pin = j.value("connect_pin", cfg.connect_pin);
     cfg.connect_auto_start = j.value("connect_auto_start", cfg.connect_auto_start);
+    cfg.together_server_url = j.value("together_server_url", cfg.together_server_url);
+    cfg.together_access_key = j.value("together_access_key", cfg.together_access_key);
     return cfg;
 }
 
@@ -194,7 +196,9 @@ Result<void> VeloxConfig::save(const std::filesystem::path& path) const {
         {"total_bytes_downloaded", total_bytes_downloaded},
         {"github_repo", github_repo},
         {"connect_pin", connect_pin},
-        {"connect_auto_start", connect_auto_start}
+        {"connect_auto_start", connect_auto_start},
+        {"together_server_url", together_server_url},
+        {"together_access_key", together_access_key}
     };
 
     auto tmp = target;
