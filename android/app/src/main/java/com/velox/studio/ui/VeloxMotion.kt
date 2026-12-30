@@ -361,13 +361,10 @@ fun VeloxCoverflowHeroCarousel(
                         if (item.durationText.isNotBlank()) {
                             Text(
                                 text = item.durationText,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.72f),
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.48f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.2.sp
                             )
                         }
                     }

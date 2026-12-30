@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -185,7 +186,56 @@ class VeloxPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, exo, VeloxAutoLibraryCallback())
+        // Wrap ExoPlayer in a ForwardingPlayer so Android Lock Screen, Notification Shade,
+        // Bluetooth headsets, and Android Auto ALWAYS display BOTH Previous (|<) AND Next (>|)
+        // buttons — even when a single track is loaded in ExoPlayer while PlayerController
+        // manages the queue & Autoplay Radio!
+        val sessionPlayer = object : ForwardingPlayer(exo) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasNextMediaItem()
+
+            override fun hasPreviousMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasPreviousMediaItem()
+
+            override fun seekToNext() {
+                val ctrl = (application as? VeloxApp)?.playerController
+                if (ctrl != null) ctrl.skipNext() else super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                val ctrl = (application as? VeloxApp)?.playerController
+                if (ctrl != null) ctrl.skipNext() else super.seekToNextMediaItem()
+            }
+
+            override fun seekToPrevious() {
+                val ctrl = (application as? VeloxApp)?.playerController
+                if (ctrl != null) ctrl.skipPrevious() else super.seekToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                val ctrl = (application as? VeloxApp)?.playerController
+                if (ctrl != null) ctrl.skipPrevious() else super.seekToPreviousMediaItem()
+            }
+        }
+
+        mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, VeloxAutoLibraryCallback())
             .setSessionActivity(sessionActivityIntent)
             .build()
     }
@@ -203,11 +253,9 @@ class VeloxPlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         VeloxAudioEffects.release()
-        mediaLibrarySession?.run {
-            player.release()
-            release()
-        }
+        mediaLibrarySession?.release()
         mediaLibrarySession = null
+        player?.release()
         player = null
         super.onDestroy()
     }

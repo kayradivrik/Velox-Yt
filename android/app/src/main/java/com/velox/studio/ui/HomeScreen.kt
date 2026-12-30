@@ -6,7 +6,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,20 +26,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -48,7 +46,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,9 +70,11 @@ import java.io.File
 import java.util.Calendar
 
 /**
- * Editorial VELOX Home / Discover screen:
- * Zero URL clutter — opens straight into Personalized Recommendations, Hero Spotlight,
- * Recently Played shelf, and 1-tap Mood Radio mixes.
+ * Pure Spotify-Grade VELOX Home Screen:
+ * - Clean avatar + mood pills top bar (zero downloader clutter)
+ * - Spotify 2x3 compact quick-access grid (Liked + Recent / Top Picks)
+ * - Borderless 144dp square-art horizontal shelves (zero video-style timestamp overlays!)
+ * - Sleek single-menu Spotify track rows (48dp art, clean artist + compact duration, single overflow menu)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +92,7 @@ fun HomeScreen(
     val playback by viewModel.playerController.state.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val likedIds by viewModel.libraryStore.likedIds.collectAsState()
     val activeVideoId = playback.currentTrack?.videoId.orEmpty()
     val rawRecentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
     val recentlyPlayed = remember(rawRecentlyPlayed) {
@@ -115,300 +118,315 @@ fun HomeScreen(
             .fillMaxSize()
             .background(pal.bgCanvas)
     ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp)
-    ) {
-        // 1. Clean Flagship Greeting Header (Pull down anywhere to refresh!)
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = displayGreeting,
-                    color = pal.textPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 104.dp)
+        ) {
+            // 1. Spotify-style Top Bar: Avatar + Greeting + Connect & Together pills
+            item {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // 1-Tap VELOX Connect (PC Remote & Continuity Handoff)
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (settings.lastConnectPcIp.isNotBlank()) Color(0x2222C55E) else pal.bgSurfaceElevated
-                            )
-                            .clickable { onOpenConnect() },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Devices,
-                            contentDescription = "VELOX Connect",
-                            tint = if (settings.lastConnectPcIp.isNotBlank()) Color(0xFF4ADE80) else pal.textSecondary,
-                            modifier = Modifier.size(19.dp)
+                        VeloxAvatar(
+                            avatarPath = settings.profileAvatarPath,
+                            displayName = settings.profileName,
+                            size = 34.dp,
+                            modifier = Modifier.clickable { onOpenProfile() }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = displayGreeting,
+                            color = pal.textPrimary,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (together.isInRoom) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0x2222C55E))
-                                .clickable { onOpenTogether() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "${together.members.size}",
-                                color = Color(0xFF4ADE80),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(pal.bgSurfaceElevated)
-                                .clickable { onOpenTogether() },
+                                .background(
+                                    if (settings.lastConnectPcIp.isNotBlank()) Color(0x2222C55E) else pal.bgSurfaceElevated
+                                )
+                                .clickable { onOpenConnect() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    VeloxAvatar(
-                        avatarPath = settings.profileAvatarPath,
-                        displayName = settings.profileName,
-                        size = 36.dp,
-                        modifier = Modifier.clickable { onOpenProfile() }
-                    )
-                }
-            }
-        }
-
-        // 2. Mood & Genre Tonal Pill Strip (borderless native feel)
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(VeloxViewModel.MOOD_PRESETS, key = { it.id }) { preset ->
-                    val active = selectedMoodId == preset.id
-                    val label = if (isEnglish) preset.labelEn else preset.labelTr
-                    Text(
-                        text = label,
-                        color = if (active) pal.accentFg else pal.textSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        modifier = Modifier
-                            .veloxSpringPress(0.93f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
-                            .clickable { viewModel.selectMood(preset.id) }
-                            .padding(horizontal = 15.dp, vertical = 8.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-        }
-
-        // 3. Swiper.js 3D Coverflow Hero Carousel (Top 6 Recommended Songs with parallax & morphing dots!)
-        if (discoverTracks.isNotEmpty() && !isLoadingDiscover) {
-            item(key = "coverflow_${selectedMoodId}_${discoverTracks.first().videoId}") {
-                VeloxCoverflowHeroCarousel(
-                    items = discoverTracks,
-                    eyebrow = if (selectedMoodId == "for_you") {
-                        strings.recommendedForYou.uppercase()
-                    } else {
-                        val p = VeloxViewModel.MOOD_PRESETS.firstOrNull { it.id == selectedMoodId }
-                        (if (isEnglish) p?.labelEn else p?.labelTr).orEmpty().uppercase()
-                    },
-                    downloadedIds = downloadedIds,
-                    activeVideoId = activeVideoId,
-                    isPlaying = playback.isPlaying,
-                    strings = strings,
-                    onPlay = { picked -> viewModel.playSearchItem(picked, discoverTracks) },
-                    onDownload = { picked -> viewModel.quickDownloadAudio(picked) },
-                    onAddQueue = { picked -> viewModel.addToQueueSearchItem(picked) }
-                )
-                Spacer(Modifier.height(22.dp))
-            }
-        }
-
-        // 4. Recently Played Horizontal Album-Art Shelf
-        if (recentlyPlayed.isNotEmpty()) {
-            item {
-                Column {
-                    Text(
-                        text = if (isEnglish) "Recently Played" else "Son Çalınanlar",
-                        color = pal.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        modifier = Modifier.padding(horizontal = 18.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(recentlyPlayed.take(12), key = { it.videoId }) { recent ->
-                            EditorialRecentCard(
-                                track = recent,
-                                onClick = { viewModel.playLibraryTrack(recent, recentlyPlayed) }
+                            Icon(
+                                imageVector = Icons.Rounded.Devices,
+                                contentDescription = "VELOX Connect",
+                                tint = if (settings.lastConnectPcIp.isNotBlank()) Color(0xFF4ADE80) else pal.textSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                        if (together.isInRoom) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x2222C55E))
+                                    .clickable { onOpenTogether() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "${together.members.size}",
+                                    color = Color(0xFF4ADE80),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.bgSurfaceElevated)
+                                    .clickable { onOpenTogether() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Group, contentDescription = strings.togetherTitle, tint = pal.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
-                Spacer(Modifier.height(22.dp))
             }
-        }
 
-        // 5. Recommended Songs Section Header + Play All / Download All
-        item {
-            Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+            // 2. Spotify Filter Chips (compact, crisp rounded-full pills)
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(VeloxViewModel.MOOD_PRESETS, key = { it.id }) { preset ->
+                        val active = selectedMoodId == preset.id
+                        val label = if (isEnglish) preset.labelEn else preset.labelTr
+                        Text(
+                            text = label,
+                            color = if (active) pal.accentFg else pal.textPrimary.copy(alpha = 0.85f),
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier
+                                .veloxSpringPress(0.94f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
+                                .clickable { viewModel.selectMood(preset.id) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+
+            // 3. Spotify Signature 2-Column Compact Quick-Access Grid (Liked + Recent / Top Picks)
+            if (recentlyPlayed.isNotEmpty() || discoverTracks.isNotEmpty()) {
+                item(key = "spotify_quick_grid_${selectedMoodId}_${recentlyPlayed.size}_${discoverTracks.size}") {
+                    SpotifyQuickAccessGrid(
+                        likedCount = likedIds.size,
+                        recent = recentlyPlayed,
+                        discover = discoverTracks,
+                        activeVideoId = activeVideoId,
+                        isEnglish = isEnglish,
+                        onOpenLiked = onOpenLibrary,
+                        onPlayRecent = { r -> viewModel.playLibraryTrack(r, recentlyPlayed) },
+                        onPlayDiscover = { s -> viewModel.playSearchItem(s, discoverTracks) }
+                    )
+                    Spacer(Modifier.height(22.dp))
+                }
+            }
+
+            // 4. Borderless Spotify Horizontal Square-Art Shelf ("Jump back in" / "Son Çalınanlar")
+            if (recentlyPlayed.isNotEmpty()) {
+                item {
+                    Column {
+                        Text(
+                            text = if (isEnglish) "Jump back in" else "Kaldığın yerden devam et",
+                            color = pal.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(recentlyPlayed.take(12), key = { it.videoId }) { recent ->
+                                SpotifyShelfCard(
+                                    track = recent,
+                                    isActive = activeVideoId.isNotBlank() && activeVideoId == recent.videoId,
+                                    onClick = { viewModel.playLibraryTrack(recent, recentlyPlayed) }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+
+            // 5. Editorial Featured Carousel (only when mood is active or no recents yet)
+            if (discoverTracks.isNotEmpty() && !isLoadingDiscover) {
+                item(key = "coverflow_${selectedMoodId}_${discoverTracks.first().videoId}") {
+                    VeloxCoverflowHeroCarousel(
+                        items = discoverTracks,
+                        eyebrow = if (selectedMoodId == "for_you") {
+                            strings.recommendedForYou.uppercase()
+                        } else {
+                            val p = VeloxViewModel.MOOD_PRESETS.firstOrNull { it.id == selectedMoodId }
+                            (if (isEnglish) p?.labelEn else p?.labelTr).orEmpty().uppercase()
+                        },
+                        downloadedIds = downloadedIds,
+                        activeVideoId = activeVideoId,
+                        isPlaying = playback.isPlaying,
+                        strings = strings,
+                        onPlay = { picked -> viewModel.playSearchItem(picked, discoverTracks) },
+                        onDownload = { picked -> viewModel.quickDownloadAudio(picked) },
+                        onAddQueue = { picked -> viewModel.addToQueueSearchItem(picked) }
+                    )
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+
+            // 6. Spotify-Style Section Header (Title + Compact Circular Play CTA + Subtle Offline Icon)
+            item {
                 val preset = VeloxViewModel.MOOD_PRESETS.firstOrNull { it.id == selectedMoodId }
                 val secTitle = if (selectedMoodId == "for_you") {
                     strings.recommendedForYou
                 } else {
                     if (isEnglish) preset?.labelEn.orEmpty() else preset?.labelTr.orEmpty()
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = secTitle,
-                        color = pal.textPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (selectedMoodId == "for_you" && discoverSubtitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "${strings.basedOnTrack}: $discoverSubtitle",
-                            color = pal.textMuted,
-                            fontSize = 12.sp,
+                            text = secTitle,
+                            color = pal.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (selectedMoodId == "for_you" && discoverSubtitle.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${strings.basedOnTrack}: $discoverSubtitle",
+                                color = pal.textMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     if (discoverTracks.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .veloxSpringPress()
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.bgSurfaceElevated)
+                                    .clickable { viewModel.downloadBatchAudio(discoverTracks, secTitle) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = strings.downloadAll, tint = pal.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .veloxSpringPress()
+                                    .size(38.dp)
+                                    .clip(CircleShape)
                                     .background(pal.accentBg)
                                     .clickable { viewModel.playSearchItem(discoverTracks.first(), discoverTracks) },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.playAll, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .veloxSpringPress()
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(pal.bgSurface)
-                                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                                    .clickable { viewModel.downloadBatchAudio(discoverTracks, secTitle) },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Rounded.Download, null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.downloadAll, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = strings.playAll, tint = pal.accentFg, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
             }
-        }
 
-        // 6. Loading / Offline / Borderless Editorial Track List
-        when {
-            isLoadingDiscover && discoverTracks.isEmpty() -> {
-                item {
-                    DiscoverSkeletonPlaceholder()
+            // 7. Loading / Offline / Pure Spotify Borderless Track Rows (Zero Dividers, Zero Clutter!)
+            when {
+                isLoadingDiscover && discoverTracks.isEmpty() -> {
+                    item {
+                        DiscoverSkeletonPlaceholder()
+                    }
                 }
-            }
-            discoverTracks.isEmpty() -> {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 20.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(pal.bgSurface)
-                            .border(1.dp, pal.border, RoundedCornerShape(14.dp))
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = discoverError.ifBlank { strings.offlineHomeHint },
-                            color = pal.textSecondary,
-                            fontSize = 13.sp
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                discoverTracks.isEmpty() -> {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 18.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pal.bgSurface)
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = strings.retryBtn,
-                                color = pal.accentFg,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(pal.accentBg)
-                                    .clickable { viewModel.refreshDiscover() }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                text = discoverError.ifBlank { strings.offlineHomeHint },
+                                color = pal.textSecondary,
+                                fontSize = 13.sp
                             )
-                            Text(
-                                text = strings.navLibrary,
-                                color = pal.textPrimary,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(pal.bgSurfaceElevated)
-                                    .clickable { onOpenLibrary() }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = strings.retryBtn,
+                                    color = pal.accentFg,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(pal.accentBg)
+                                        .clickable { viewModel.refreshDiscover() }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                                Text(
+                                    text = strings.navLibrary,
+                                    color = pal.textPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(pal.bgSurfaceElevated)
+                                        .clickable { onOpenLibrary() }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
-            else -> {
-                val listTracks = if (discoverTracks.size > 1) discoverTracks.drop(1) else discoverTracks
-                itemsIndexed(listTracks, key = { _, it -> it.videoId }) { idx, item ->
-                    VeloxStaggeredReveal(index = idx, key = "${selectedMoodId}_${item.videoId}") {
-                        Column {
+                else -> {
+                    val listTracks = if (discoverTracks.size > 1) discoverTracks.drop(1) else discoverTracks
+                    itemsIndexed(listTracks, key = { _, it -> it.videoId }) { idx, item ->
+                        VeloxStaggeredReveal(index = idx, key = "${selectedMoodId}_${item.videoId}") {
                             EditorialTrackRow(
                                 item = item,
                                 isOffline = downloadedIds.contains(item.videoId),
@@ -419,174 +437,162 @@ fun HomeScreen(
                                 onQuickAudio = { viewModel.quickDownloadAudio(item) },
                                 onInspect = { viewModel.inspectUrl(item.videoId) }
                             )
-                            HorizontalDivider(
-                                color = pal.border.copy(alpha = 0.45f),
-                                thickness = 0.5.dp,
-                                modifier = Modifier.padding(start = 82.dp, end = 18.dp)
-                            )
                         }
                     }
                 }
             }
         }
     }
-    }
 }
 
+private data class QuickTile(
+    val id: String,
+    val title: String,
+    val coverModel: Any?,
+    val isLikedTile: Boolean = false,
+    val isActive: Boolean = false,
+    val onClick: () -> Unit
+)
+
+/**
+ * Spotify's signature 2-column compact quick-access grid (54dp tall rounded-6dp tiles).
+ */
 @Composable
-private fun HeroSpotlightCard(
-    item: SearchItem,
-    eyebrow: String,
-    isOffline: Boolean,
-    strings: UiStrings,
-    onPlay: () -> Unit,
-    onDownload: () -> Unit,
-    onAddQueue: () -> Unit
+private fun SpotifyQuickAccessGrid(
+    likedCount: Int,
+    recent: List<LibraryTrack>,
+    discover: List<SearchItem>,
+    activeVideoId: String,
+    isEnglish: Boolean,
+    onOpenLiked: () -> Unit,
+    onPlayRecent: (LibraryTrack) -> Unit,
+    onPlayDiscover: (SearchItem) -> Unit
 ) {
     val pal = LocalVeloxPalette.current
-    val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
-        LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
+    val tiles = remember(likedCount, recent, discover, activeVideoId, isEnglish) {
+        val list = mutableListOf<QuickTile>()
+        list.add(
+            QuickTile(
+                id = "quick_liked",
+                title = if (isEnglish) "Liked Songs" else "Beğenilen Şarkılar",
+                coverModel = null,
+                isLikedTile = true,
+                onClick = onOpenLiked
+            )
+        )
+        val seen = mutableSetOf<String>()
+        for (r in recent) {
+            if (list.size >= 6) break
+            if (!seen.add(r.videoId)) continue
+            val (ct, _) = LyricsEngine.cleanDisplayMetadata(r.title, r.artist)
+            val model: Any = r.localCoverPath.takeIf { it.isNotBlank() && File(it).exists() }
+                ?.let { File(it) } ?: r.thumbnailUrl
+            list.add(
+                QuickTile(
+                    id = "qr_${r.videoId}",
+                    title = ct,
+                    coverModel = model,
+                    isActive = activeVideoId.isNotBlank() && activeVideoId == r.videoId,
+                    onClick = { onPlayRecent(r) }
+                )
+            )
+        }
+        for (d in discover) {
+            if (list.size >= 6) break
+            if (!seen.add(d.videoId)) continue
+            val (ct, _) = LyricsEngine.cleanDisplayMetadata(d.title, d.artist)
+            list.add(
+                QuickTile(
+                    id = "qd_${d.videoId}",
+                    title = ct,
+                    coverModel = d.thumbnailUrl,
+                    isActive = activeVideoId.isNotBlank() && activeVideoId == d.videoId,
+                    onClick = { onPlayDiscover(d) }
+                )
+            )
+        }
+        list
     }
-    Box(
+
+    val rows = tiles.chunked(2)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp)
-            .height(232.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(pal.bgSurface)
-            .clickable { onPlay() }
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AsyncImage(
-            model = item.thumbnailUrl,
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().scale(1.34f)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0x1F09090B),
-                            Color(0x8809090B),
-                            Color(0xF209090B)
-                        )
-                    )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        rows.forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = eyebrow,
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.5.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x8809090B))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                if (item.durationText.isNotBlank()) {
-                    Text(
-                        text = item.durationText,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            Column {
-                Text(
-                    text = cleanTitle,
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 22.sp
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = cleanArtist,
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                pair.forEach { tile ->
                     Row(
                         modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(pal.accentBg)
-                            .clickable { onPlay() }
-                            .padding(horizontal = 16.dp),
+                            .veloxSpringPress(0.96f)
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(pal.bgSurfaceElevated)
+                            .clickable { tile.onClick() },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = pal.accentFg, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.playNowBtn, color = pal.accentFg, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x55FFFFFF))
-                            .clickable { onDownload() }
-                            .padding(horizontal = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isOffline) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
+                        if (tile.isLikedTile) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF5B4BFF), Color(0xFFA855F7), Color(0xFFEC4899))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .background(pal.bgSurface)
+                            ) {
+                                AsyncImage(
+                                    model = tile.coverModel,
+                                    contentDescription = tile.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().scale(1.34f)
+                                )
+                            }
+                        }
                         Text(
-                            text = if (isOffline) strings.savedOfflineShort else "M4A",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
+                            text = tile.title,
+                            color = if (tile.isActive) pal.accentBg else pal.textPrimary,
                             fontSize = 12.sp,
-                            maxLines = 1,
-                            softWrap = false
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 10.dp)
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x44FFFFFF))
-                            .clickable { onAddQueue() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
+                }
+                if (pair.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
     }
 }
 
+/**
+ * Pure Spotify borderless 144dp square-art horizontal shelf card (zero play-button overlay clutter).
+ */
 @Composable
-private fun EditorialRecentCard(
+private fun SpotifyShelfCard(
     track: LibraryTrack,
+    isActive: Boolean,
     onClick: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
@@ -596,7 +602,7 @@ private fun EditorialRecentCard(
     Column(
         modifier = Modifier
             .veloxSpringPress(0.95f)
-            .width(124.dp)
+            .width(142.dp)
             .clickable { onClick() }
     ) {
         val coverModel: Any = remember(track.localCoverPath, track.thumbnailUrl) {
@@ -605,8 +611,8 @@ private fun EditorialRecentCard(
         }
         Box(
             modifier = Modifier
-                .size(124.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(142.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(pal.bgSurface)
         ) {
             AsyncImage(
@@ -617,31 +623,21 @@ private fun EditorialRecentCard(
                     .fillMaxSize()
                     .scale(1.34f)
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(7.dp)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(15.dp))
-            }
         }
         Spacer(Modifier.height(8.dp))
         Text(
             text = cleanTitle,
-            color = pal.textPrimary,
+            color = if (isActive) pal.accentBg else pal.textPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        Spacer(Modifier.height(1.dp))
         Text(
             text = cleanArtist,
             color = pal.textMuted,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -649,7 +645,10 @@ private fun EditorialRecentCard(
 }
 
 /**
- * Clean, borderless Apple-Music-grade track row used across Home, Search, and Similar sheets.
+ * Pure Spotify-Grade Track Row used across Home, Search, and Similar sheets:
+ * - Clean 48dp rounded-4dp square art (NO YouTube/MYT black duration box stamped over artwork!)
+ * - Crisp title + clean artist subtitle + subtle tiny duration (9.5sp) + green offline check icon
+ * - Single clean overflow (⋮) menu instead of clunky 3-icon MYT downloader bar
  */
 @Composable
 fun EditorialTrackRow(
@@ -667,18 +666,21 @@ fun EditorialTrackRow(
     val (cleanTitle, cleanArtist) = remember(item.title, item.artist) {
         LyricsEngine.cleanDisplayMetadata(item.title, item.artist)
     }
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .veloxSpringPress(0.985f)
             .fillMaxWidth()
             .clickable { onPlay() }
-            .padding(horizontal = 18.dp, vertical = 9.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Pure clean square album cover (48dp, subtle 4dp Spotify radius, ZERO timestamp overlay!)
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(48.dp)
+                .clip(RoundedCornerShape(5.dp))
                 .background(pal.bgSurface)
         ) {
             AsyncImage(
@@ -693,77 +695,133 @@ fun EditorialTrackRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.52f)),
+                        .background(Color.Black.copy(alpha = 0.50f)),
                     contentAlignment = Alignment.Center
                 ) {
                     VeloxLiveEqualizerBars(
                         isPlaying = isAudioActive,
                         color = pal.accentBg,
-                        modifier = Modifier.size(width = 20.dp, height = 16.dp)
+                        modifier = Modifier.size(width = 18.dp, height = 14.dp)
                     )
                 }
             }
             if (showVideoBadge) {
                 Text(
-                    text = "VIDEO",
+                    text = "VID",
                     color = Color.White,
-                    fontSize = 8.sp,
+                    fontSize = 6.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(3.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .background(pal.accentBg.copy(alpha = 0.90f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                )
-            }
-            if (item.durationText.isNotBlank()) {
-                Text(
-                    text = item.durationText,
-                    color = Color.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 8.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(3.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xCC09090B))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .padding(horizontal = 3.5.dp, vertical = 0.5.dp)
                 )
             }
         }
+
         Spacer(Modifier.width(12.dp))
+
+        // Crisp Spotify Title + Clean Artist & Subtle Compact Duration
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = cleanTitle,
                 color = if (isPlayingNow) pal.accentBg else pal.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.5.sp,
+                letterSpacing = (-0.15).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = if (item.viewCountText.isNotBlank()) "$cleanArtist · ${item.viewCountText}" else cleanArtist,
-                color = pal.textSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isOffline) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = Color(0xFF22C55E),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = cleanArtist,
+                    color = pal.textSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (item.durationText.isNotBlank()) {
+                    Text(
+                        text = " · ${item.durationText}",
+                        color = pal.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
-        IconButton(onClick = onAddQueue, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.QueueMusic, null, tint = pal.textMuted, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onQuickAudio, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = if (isOffline) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                contentDescription = null,
-                tint = if (isOffline) pal.accentBg else pal.textSecondary,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        IconButton(onClick = onInspect, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Rounded.MoreVert, null, tint = pal.textMuted, modifier = Modifier.size(18.dp))
+
+        // Single sleek Spotify-style Overflow Menu (⋮) — keeps the row ultra-clean & readable!
+        Box {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = null,
+                    tint = pal.textMuted,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = pal.bgSurfaceElevated
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Sıraya Ekle / Add to Queue", color = pal.textPrimary, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Rounded.QueueMusic, null, tint = pal.textSecondary, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        menuExpanded = false
+                        onAddQueue()
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (isOffline) "Çevrimdışı Hazır" else "Çevrimdışı İndir (M4A)",
+                            color = if (isOffline) Color(0xFF4ADE80) else pal.textPrimary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isOffline) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = if (isOffline) Color(0xFF4ADE80) else pal.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onQuickAudio()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Format / Video Seç", color = pal.textPrimary, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Rounded.Tune, null, tint = pal.textSecondary, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        menuExpanded = false
+                        onInspect()
+                    }
+                )
+            }
         }
     }
 }
@@ -786,41 +844,48 @@ private fun DiscoverSkeletonPlaceholder() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(210.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(blockColor)
-        )
-        repeat(4) {
+        repeat(2) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(2) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(blockColor)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        repeat(5) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(5.dp))
                         .background(blockColor)
                 )
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.72f)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .fillMaxWidth(0.68f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(5.dp))
                             .background(blockColor)
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.44f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .fillMaxWidth(0.40f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
                             .background(blockColor.copy(alpha = alpha * 0.75f))
                     )
                 }
