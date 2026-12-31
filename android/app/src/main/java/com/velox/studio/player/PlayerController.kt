@@ -552,7 +552,7 @@ class PlayerController(
         flushListeningSeconds()
         fadeInJob?.cancel()
         crossfadeTriggeredForTrackId = ""
-        loadingVideoId = activeTrack.videoId
+        loadingVideoId = ""
         _state.value = _state.value.copy(
             queue = listOf(track),
             currentIndex = 0,
