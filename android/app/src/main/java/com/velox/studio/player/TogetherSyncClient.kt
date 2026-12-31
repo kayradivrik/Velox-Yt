@@ -27,6 +27,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 enum class TogetherConnectionState {
@@ -74,6 +75,7 @@ data class RemoteSyncState(
 
 data class TogetherUiState(
     val connectionState: TogetherConnectionState = TogetherConnectionState.DISCONNECTED,
+    val isReconnecting: Boolean = false,
     val serverUrl: String = "",
     val roomCode: String = "",
     val myClientId: String = "",
@@ -90,7 +92,7 @@ data class TogetherUiState(
     val isOnline: Boolean get() = connectionState == TogetherConnectionState.ONLINE || connectionState == TogetherConnectionState.IN_ROOM
     val isInRoom: Boolean get() = connectionState == TogetherConnectionState.IN_ROOM && roomCode.isNotBlank()
     val isHost: Boolean get() = isInRoom && myClientId.isNotBlank() && myClientId == hostId
-    val canControlPlayback: Boolean get() = isInRoom && (isHost || !hostOnlyControl)
+    val canControlPlayback: Boolean get() = isInRoom && !isReconnecting && (isHost || !hostOnlyControl)
 }
 
 /**
@@ -100,8 +102,16 @@ data class TogetherUiState(
  * - NTP clock offset calibration + >400ms drift correction + auto-reconnect.
  */
 class TogetherSyncClient(
-    private val httpClient: OkHttpClient
+    httpClient: OkHttpClient
 ) {
+    // Dedicated WebSocket client: 15s protocol PING keepalive + infinite read timeout
+    // so mobile NAT/4G and background transitions never hit a 35s SocketTimeoutException!
+    private val wsHttpClient: OkHttpClient = httpClient.newBuilder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -124,11 +134,17 @@ class TogetherSyncClient(
     private var activeFriendIds: List<String> = emptyList()
 
     @Volatile
-    private var pendingAfterAuthAction: String = "" // "", "CREATE", "JOIN"
+    private var pendingAfterAuthAction: String = "" // "", "CREATE", "JOIN", "REJOIN"
     @Volatile
     private var pendingRoomCode: String = ""
     @Volatile
     private var pendingHostOnly: Boolean = true
+    @Volatile
+    private var wasHostInRoom: Boolean = false
+    @Volatile
+    private var lastHostOnlyControl: Boolean = true
+    @Volatile
+    private var lastActivityMs: Long = 0L
 
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
@@ -139,6 +155,12 @@ class TogetherSyncClient(
     var onRemoteStateReceived: ((RemoteSyncState, Long) -> Unit)? = null
 
     @Volatile
+    var onRoomJoined: ((isHost: Boolean) -> Unit)? = null
+
+    @Volatile
+    var onStateRequested: (() -> Unit)? = null
+
+    @Volatile
     var onReactionReceived: ((String) -> Unit)? = null
 
     @Volatile
@@ -146,6 +168,17 @@ class TogetherSyncClient(
 
     companion object {
         const val DRIFT_THRESHOLD_MS = 400L
+
+        fun computeReconnectDelayMs(attempt: Int): Long {
+            return when {
+                attempt <= 1 -> 1_000L
+                attempt == 2 -> 2_000L
+                attempt == 3 -> 4_000L
+                attempt == 4 -> 8_000L
+                attempt == 5 -> 12_000L
+                else -> 15_000L
+            }
+        }
 
         fun computeClockOffset(t0Ms: Long, t1Ms: Long, serverTimeMs: Long): Pair<Long, Long> {
             val rtt = (t1Ms - t0Ms).coerceAtLeast(0L)
@@ -358,15 +391,27 @@ class TogetherSyncClient(
     }
 
     fun leaveRoom() {
-        if (_state.value.isInRoom) {
+        val hadRoom = _state.value.roomCode.isNotBlank()
+        pendingRoomCode = ""
+        pendingAfterAuthAction = ""
+        wasHostInRoom = false
+        if (hadRoom) {
             sendJson("""{"type":"LEAVE_ROOM"}""")
-            pendingRoomCode = ""
             _state.value = _state.value.copy(
-                connectionState = TogetherConnectionState.ONLINE,
+                connectionState = if (webSocket != null && !_state.value.isReconnecting) {
+                    TogetherConnectionState.ONLINE
+                } else {
+                    TogetherConnectionState.DISCONNECTED
+                },
+                isReconnecting = false,
                 roomCode = "",
                 hostId = "",
-                members = emptyList()
+                members = emptyList(),
+                errorMessage = ""
             )
+            if (webSocket == null) {
+                disconnectAll()
+            }
         } else {
             disconnectAll()
         }
@@ -385,7 +430,59 @@ class TogetherSyncClient(
         bestRttMs = Long.MAX_VALUE
         pendingRoomCode = ""
         pendingAfterAuthAction = ""
+        wasHostInRoom = false
+        reconnectAttempts = 0
         _state.value = TogetherUiState(serverUrl = activeServerUrl)
+    }
+
+    /**
+     * Called from MainActivity.onResume(): snaps an interrupted or background-paused
+     * WebSocket straight back into the active room in <300ms.
+     */
+    fun onAppForegrounded() {
+        if (manualDisconnect || activeServerUrl.isBlank()) return
+        val st = _state.value
+        val staleMs = System.currentTimeMillis() - lastActivityMs
+        if (webSocket == null || st.isReconnecting || st.connectionState == TogetherConnectionState.DISCONNECTED) {
+            VeloxLog.info("Together", "Foreground resume -> immediate reconnect", "WS_FG_RECONN")
+            reconnectAttempts = 0
+            reconnectJob?.cancel()
+            val room = st.roomCode.ifBlank { pendingRoomCode }
+            if (room.length == 6) {
+                pendingAfterAuthAction = "REJOIN"
+                pendingRoomCode = room
+            }
+            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
+        } else if (staleMs > 20_000L) {
+            // Android Doze may have silently frozen TCP socket without firing onFailure yet
+            VeloxLog.info("Together", "Foreground resume after ${staleMs}ms silence -> verifying/reconnecting", "WS_FG_STALE")
+            reconnectAttempts = 0
+            val room = st.roomCode.ifBlank { pendingRoomCode }
+            if (room.length == 6) {
+                pendingAfterAuthAction = "REJOIN"
+                pendingRoomCode = room
+            }
+            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
+        } else {
+            sendPing()
+        }
+    }
+
+    /** Called when ConnectivityManager reports Wi-Fi <-> 4G handoff or internet restored. */
+    fun onNetworkAvailable() {
+        if (manualDisconnect || activeServerUrl.isBlank()) return
+        val st = _state.value
+        if (webSocket == null || st.isReconnecting || st.connectionState == TogetherConnectionState.DISCONNECTED) {
+            VeloxLog.info("Together", "Network restored -> reconnecting Together", "WS_NET_RECONN")
+            reconnectAttempts = 0
+            reconnectJob?.cancel()
+            val room = st.roomCode.ifBlank { pendingRoomCode }
+            if (room.length == 6) {
+                pendingAfterAuthAction = "REJOIN"
+                pendingRoomCode = room
+            }
+            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
+        }
     }
 
     private fun sendCreateRoomFrame() {
@@ -408,7 +505,19 @@ class TogetherSyncClient(
         }.toString())
     }
 
-    private fun connectInternal(url: String) {
+    private fun sendRejoinRoomFrame(code: String) {
+        sendJson(buildJsonObject {
+            put("type", "REJOIN_ROOM")
+            put("roomCode", code)
+            put("displayName", activeDisplayName)
+            put("accessKey", activeAccessKey)
+            put("veloxId", activeVeloxId)
+            put("preferHost", wasHostInRoom)
+            put("hostOnlyControl", lastHostOnlyControl)
+        }.toString())
+    }
+
+    private fun connectInternal(url: String, preserveRoomUi: Boolean = false) {
         manualDisconnect = false
         reconnectJob?.cancel()
         pingJob?.cancel()
@@ -420,8 +529,11 @@ class TogetherSyncClient(
 
         activeServerUrl = url
         bestRttMs = Long.MAX_VALUE
-        _state.value = _state.value.copy(
-            connectionState = TogetherConnectionState.CONNECTING,
+        val cur = _state.value
+        val keepRoom = preserveRoomUi && cur.roomCode.length == 6
+        _state.value = cur.copy(
+            connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
+            isReconnecting = keepRoom || reconnectAttempts > 0,
             serverUrl = url,
             errorMessage = ""
         )
@@ -432,15 +544,17 @@ class TogetherSyncClient(
             VeloxLog.error("Together", "Invalid WebSocket URL: $url", "WS_URL_ERR", t)
             _state.value = _state.value.copy(
                 connectionState = TogetherConnectionState.DISCONNECTED,
+                isReconnecting = false,
                 errorMessage = "Invalid URL: ${t.message}"
             )
             return
         }
 
-        webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
+        webSocket = wsHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== this@TogetherSyncClient.webSocket) return
                 reconnectAttempts = 0
+                lastActivityMs = System.currentTimeMillis()
                 VeloxLog.info("Together", "Connected to private server", "WS_OPEN")
                 // Authenticate immediately within the 5s fail-closed server deadline
                 val authFrame = buildJsonObject {
@@ -457,11 +571,13 @@ class TogetherSyncClient(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (webSocket !== this@TogetherSyncClient.webSocket) return
+                lastActivityMs = System.currentTimeMillis()
                 handleIncomingMessage(text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket !== this@TogetherSyncClient.webSocket) return
+                this@TogetherSyncClient.webSocket = null
                 VeloxLog.warn("Together", "WebSocket drop: ${t.message}", "WS_DROP", t)
                 pingJob?.cancel()
                 if (!manualDisconnect) {
@@ -471,12 +587,17 @@ class TogetherSyncClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (webSocket !== this@TogetherSyncClient.webSocket) return
+                this@TogetherSyncClient.webSocket = null
                 pingJob?.cancel()
                 if (code == 1008) {
                     // Explicit auth rejection — do NOT spam reconnect and trigger IP ban!
                     manualDisconnect = true
+                    wasHostInRoom = false
+                    pendingRoomCode = ""
                     _state.value = _state.value.copy(
                         connectionState = TogetherConnectionState.DISCONNECTED,
+                        isReconnecting = false,
+                        roomCode = "",
                         errorMessage = reason.ifBlank { "Unauthorized (check ACCESS_KEY)" }
                     )
                     return
@@ -511,29 +632,32 @@ class TogetherSyncClient(
     }
 
     private fun scheduleReconnect(reason: String) {
-        if (activeServerUrl.isBlank() || reconnectAttempts >= 5) {
+        if (activeServerUrl.isBlank() || manualDisconnect) {
             _state.value = _state.value.copy(
                 connectionState = TogetherConnectionState.DISCONNECTED,
+                isReconnecting = false,
                 errorMessage = reason
             )
             return
         }
         val existingRoom = _state.value.roomCode.ifBlank { pendingRoomCode }
-        if (existingRoom.isNotBlank()) {
-            pendingAfterAuthAction = "JOIN"
+        if (existingRoom.length == 6) {
+            pendingAfterAuthAction = "REJOIN"
             pendingRoomCode = existingRoom
         }
         reconnectAttempts++
-        val waitMs = (1000L * reconnectAttempts).coerceAtMost(5000L)
+        val waitMs = computeReconnectDelayMs(reconnectAttempts)
+        val keepRoom = existingRoom.length == 6
         _state.value = _state.value.copy(
-            connectionState = TogetherConnectionState.CONNECTING,
-            errorMessage = "Reconnecting ($reconnectAttempts/5)..."
+            connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
+            isReconnecting = true,
+            errorMessage = ""
         )
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             delay(waitMs)
             if (!manualDisconnect) {
-                connectInternal(activeServerUrl)
+                connectInternal(activeServerUrl, preserveRoomUi = keepRoom)
             }
         }
     }
@@ -544,8 +668,14 @@ class TogetherSyncClient(
             when (root["type"]?.jsonPrimitive?.contentOrNull.orEmpty()) {
                 "AUTH_OK" -> {
                     val myId = root["clientId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val willRejoin = pendingAfterAuthAction == "REJOIN" && pendingRoomCode.length == 6
                     _state.value = _state.value.copy(
-                        connectionState = TogetherConnectionState.ONLINE,
+                        connectionState = if (willRejoin && _state.value.roomCode.length == 6) {
+                            TogetherConnectionState.IN_ROOM
+                        } else {
+                            TogetherConnectionState.ONLINE
+                        },
+                        isReconnecting = willRejoin,
                         myClientId = myId,
                         errorMessage = ""
                     )
@@ -559,6 +689,11 @@ class TogetherSyncClient(
                             val code = pendingRoomCode
                             pendingAfterAuthAction = ""
                             if (code.length == 6) sendJoinRoomFrame(code)
+                        }
+                        "REJOIN" -> {
+                            val code = pendingRoomCode
+                            pendingAfterAuthAction = ""
+                            if (code.length == 6) sendRejoinRoomFrame(code)
                         }
                     }
                 }
@@ -609,9 +744,13 @@ class TogetherSyncClient(
                     val hostId = root["hostId"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val hostOnly = root["hostOnlyControl"]?.jsonPrimitive?.booleanOrNull ?: true
                     val members = parseMembers(root["members"] as? JsonArray)
+                    val amHost = myId.isNotBlank() && myId == hostId
                     pendingRoomCode = code
+                    wasHostInRoom = amHost
+                    lastHostOnlyControl = hostOnly
                     _state.value = _state.value.copy(
                         connectionState = TogetherConnectionState.IN_ROOM,
+                        isReconnecting = false,
                         roomCode = code,
                         myClientId = myId,
                         hostId = hostId,
@@ -620,9 +759,13 @@ class TogetherSyncClient(
                         pendingInvite = null,
                         errorMessage = ""
                     )
-                    (root["state"] as? JsonObject)?.let { stateObj ->
-                        parseRemoteState(stateObj)?.let { remote ->
-                            onRemoteStateReceived?.invoke(remote, _state.value.clockOffsetMs)
+                    onRoomJoined?.invoke(amHost)
+                    // Only apply stored room state as a Guest (Host pushes its own fresh live state!)
+                    if (!amHost) {
+                        (root["state"] as? JsonObject)?.let { stateObj ->
+                            parseRemoteState(stateObj)?.let { remote ->
+                                onRemoteStateReceived?.invoke(remote, _state.value.clockOffsetMs)
+                            }
                         }
                     }
                 }
@@ -630,11 +773,19 @@ class TogetherSyncClient(
                     val hostId = root["hostId"]?.jsonPrimitive?.contentOrNull ?: _state.value.hostId
                     val hostOnly = root["hostOnlyControl"]?.jsonPrimitive?.booleanOrNull ?: _state.value.hostOnlyControl
                     val members = parseMembers(root["members"] as? JsonArray)
+                    val myId = _state.value.myClientId
+                    if (myId.isNotBlank() && hostId.isNotBlank()) {
+                        wasHostInRoom = (myId == hostId)
+                    }
+                    lastHostOnlyControl = hostOnly
                     _state.value = _state.value.copy(
                         hostId = hostId,
                         hostOnlyControl = hostOnly,
                         members = members
                     )
+                }
+                "REQUEST_STATE" -> {
+                    onStateRequested?.invoke()
                 }
                 "STATE" -> {
                     val stateObj = root["state"] as? JsonObject ?: return
@@ -651,7 +802,21 @@ class TogetherSyncClient(
                 "ERROR" -> {
                     val msg = root["message"]?.jsonPrimitive?.contentOrNull ?: "Sync error"
                     VeloxLog.warn("Together", "Server error: $msg", "WS_SRV_ERR")
-                    _state.value = _state.value.copy(errorMessage = msg)
+                    val roomGone = msg.contains("not found", ignoreCase = true)
+                    if (roomGone && _state.value.isReconnecting) {
+                        pendingRoomCode = ""
+                        wasHostInRoom = false
+                        _state.value = _state.value.copy(
+                            connectionState = TogetherConnectionState.ONLINE,
+                            isReconnecting = false,
+                            roomCode = "",
+                            hostId = "",
+                            members = emptyList(),
+                            errorMessage = msg
+                        )
+                    } else {
+                        _state.value = _state.value.copy(isReconnecting = false, errorMessage = msg)
+                    }
                 }
                 else -> Unit
             }

@@ -93,6 +93,8 @@ class PlayerController(
     private var suppressSyncBroadcastUntilMs: Long = 0L
     @Volatile
     private var pendingAutoPlayAfterLoad: Boolean = true
+    @Volatile
+    private var pendingSyncTarget: Pair<RemoteSyncState, Long>? = null
     private var accumulatedListenMs: Long = 0L
     private var lastTickMs: Long = 0L
     private var consecutiveFailures: Int = 0
@@ -175,6 +177,20 @@ class PlayerController(
                 applyRemoteSyncState(remote, clockOffset)
             }
         }
+        togetherClient?.onRoomJoined = { isHost ->
+            if (isHost) {
+                scope.launch {
+                    // Immediately share the Host's active song upon creating/rejoining a room!
+                    broadcastTogetherStateIfAllowed(isHeartbeat = false)
+                }
+            }
+        }
+        togetherClient?.onStateRequested = {
+            scope.launch {
+                // Partner just joined -> push exact live position & play state right away!
+                broadcastTogetherStateIfAllowed(isHeartbeat = false)
+            }
+        }
     }
 
     private fun restoreSavedSession() {
@@ -230,6 +246,28 @@ class PlayerController(
             if (playbackState == Player.STATE_READY) {
                 consecutiveFailures = 0
                 streamRefreshRetryTrackId = ""
+                // Compensate for stream extraction + ExoPlayer buffering latency in Listen Together!
+                val syncTarget = pendingSyncTarget
+                if (syncTarget != null) {
+                    val (remote, offsetMs) = syncTarget
+                    if (remote.videoId == _state.value.currentTrack?.videoId) {
+                        pendingSyncTarget = null
+                        val freshPos = TogetherSyncClient.computeExpectedPositionMs(
+                            basePosMs = remote.positionMs,
+                            isPlaying = remote.isPlaying,
+                            updatedAtServerTimeMs = remote.updatedAtServerTimeMs,
+                            localNowMs = System.currentTimeMillis(),
+                            clockOffsetMs = offsetMs
+                        )
+                        val ctrl = controller
+                        if (ctrl != null && kotlin.math.abs(ctrl.currentPosition - freshPos) > 250L) {
+                            suppressSyncBroadcastUntilMs = System.currentTimeMillis() + 900L
+                            ctrl.seekTo(freshPos)
+                            _state.value = _state.value.copy(positionMs = freshPos)
+                            VeloxLog.info("Together", "Post-buffer latency sync -> ${freshPos}ms", "SYNC_BUFFER_COMP")
+                        }
+                    }
+                }
                 if (pendingFadeIn) {
                     pendingFadeIn = false
                     startSmoothFadeIn()
@@ -425,6 +463,7 @@ class PlayerController(
         consecutiveFailures = 0
         restoredPendingSeekMs = 0L
         pendingAutoPlayAfterLoad = true
+        pendingSyncTarget = null
         val q = if (queueContext.isEmpty()) listOf(track) else queueContext
         val idx = q.indexOfFirst { it.id == track.id || it.videoId == track.videoId }.coerceAtLeast(0)
         _state.value = _state.value.copy(
@@ -796,6 +835,7 @@ class PlayerController(
     }
 
     fun seekTo(positionMs: Long) {
+        pendingSyncTarget = null
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)
         _state.value = _state.value.copy(positionMs = clamped)
@@ -812,8 +852,16 @@ class PlayerController(
         if (!client.state.value.canControlPlayback) return
         if (System.currentTimeMillis() < suppressSyncBroadcastUntilMs) return
         val cur = _state.value.currentTrack ?: return
-        val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
-        val playing = controller?.isPlaying ?: _state.value.isPlaying
+        val pos = if (loadedMediaOnce) {
+            controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+        } else {
+            _state.value.positionMs
+        }
+        val playing = if (loadedMediaOnce) {
+            controller?.isPlaying ?: _state.value.isPlaying
+        } else {
+            false
+        }
         client.broadcastPlaybackState(
             videoId = cur.videoId,
             title = cur.title,
@@ -857,6 +905,7 @@ class PlayerController(
                 thumbnailUrl = remote.thumbnailUrl
             )
             pendingAutoPlayAfterLoad = remote.isPlaying
+            pendingSyncTarget = remote to clockOffsetMs
             val q = listOf(track)
             _state.value = _state.value.copy(
                 queue = q,

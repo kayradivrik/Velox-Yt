@@ -73,6 +73,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppForegrounded()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 8–11 automatic PiP trigger when user presses Home during video playback

@@ -562,4 +562,31 @@ class TogetherSyncTest {
         assertEquals(30_500L, segs[1].startMs)
         assertEquals(75_000L, segs[1].endMs)
     }
+
+    @Test
+    fun togetherReconnectBackoffCapsSmoothlyAndGuardsReconnectingControl() {
+        assertEquals(1_000L, TogetherSyncClient.computeReconnectDelayMs(1))
+        assertEquals(2_000L, TogetherSyncClient.computeReconnectDelayMs(2))
+        assertEquals(4_000L, TogetherSyncClient.computeReconnectDelayMs(3))
+        assertEquals(8_000L, TogetherSyncClient.computeReconnectDelayMs(4))
+        assertEquals(12_000L, TogetherSyncClient.computeReconnectDelayMs(5))
+        assertEquals(15_000L, TogetherSyncClient.computeReconnectDelayMs(6))
+        assertEquals(15_000L, TogetherSyncClient.computeReconnectDelayMs(20))
+
+        val activeHost = com.velox.studio.player.TogetherUiState(
+            connectionState = com.velox.studio.player.TogetherConnectionState.IN_ROOM,
+            isReconnecting = false,
+            roomCode = "482910",
+            myClientId = "c1",
+            hostId = "c1"
+        )
+        assertTrue(activeHost.isInRoom)
+        assertTrue(activeHost.isHost)
+        assertTrue(activeHost.canControlPlayback)
+
+        // While socket is reconnecting, UI stays in room but playback broadcast pauses until REJOIN finishes
+        val reconnectingHost = activeHost.copy(isReconnecting = true)
+        assertTrue(reconnectingHost.isInRoom)
+        assertFalse(reconnectingHost.canControlPlayback)
+    }
 }

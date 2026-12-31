@@ -222,6 +222,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onAvailable(network: Network) {
                     val wasOffline = !_isOnline.value
                     _isOnline.value = true
+                    togetherClient.onNetworkAvailable()
                     // Auto-heal Discover if it previously failed while offline
                     if (wasOffline && _discoverTracks.value.isEmpty()) {
                         viewModelScope.launch { refreshDiscover() }
@@ -823,6 +824,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             delay(650L)
             playerController.broadcastTogetherStateIfAllowed(isHeartbeat = false)
         }
+    }
+
+    fun onAppForegrounded() {
+        togetherClient.onAppForegrounded()
     }
 
     fun leaveTogetherRoom() {

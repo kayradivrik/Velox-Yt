@@ -3,6 +3,7 @@ package com.velox.studio.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -264,9 +266,32 @@ fun TogetherSheet(
                                 }
                                 viewModel.notifyUser(if (isTr) "Oda kodu kopyalandı" else "Room code copied")
                             }
-                            .padding(vertical = 22.dp, horizontal = 16.dp),
+                            .padding(vertical = 20.dp, horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        if (together.isReconnecting) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFFF59E0B),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = if (isTr) "Bağlantı yenileniyor..." else "Reconnecting...",
+                                    color = Color(0xFFF59E0B),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
                         Text(
                             text = formattedCode,
                             color = pal.textPrimary,
@@ -281,20 +306,77 @@ fun TogetherSheet(
                             color = pal.textMuted,
                             fontSize = 12.sp
                         )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    together.isHost -> if (isTr) "Sen yönetiyorsun · Açtığın şarkı herkeste başlar" else "You're hosting · Tracks you play sync to everyone"
+                                    else -> if (isTr) "Odaya bağlısın · Host şarkı açınca başlar" else "Synced · Plays automatically when host plays"
+                                },
+                                color = pal.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    // Listeners Chips
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(together.members, key = { it.id }) { m ->
+                    // Listeners Chips + 1-Tap Share Code Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(together.members, key = { it.id }) { m ->
+                                Text(
+                                    text = if (m.isHost) "${m.name} · Host" else m.name,
+                                    color = if (m.isHost) pal.accentFg else pal.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (m.isHost) pal.accentBg else pal.bgCanvas)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(pal.bgCanvas)
+                                .clickable {
+                                    VeloxHaptics.tick(view)
+                                    runCatching {
+                                        val shareText = if (isTr) {
+                                            "VELOX Birlikte Dinle oda kodum: ${together.roomCode}"
+                                        } else {
+                                            "Join my VELOX Listen Together room: ${together.roomCode}"
+                                        }
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, if (isTr) "Oda Kodunu Paylaş" else "Share Room Code"))
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Share, null, tint = pal.textPrimary, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (m.isHost) "${m.name} · Host" else m.name,
-                                color = if (m.isHost) pal.accentFg else pal.textPrimary,
+                                text = if (isTr) "Paylaş" else "Share",
+                                color = pal.textPrimary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (m.isHost) pal.accentBg else pal.bgCanvas)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }

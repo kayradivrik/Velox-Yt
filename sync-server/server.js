@@ -37,6 +37,8 @@ const MAX_MSGS_PER_SEC_PER_SOCKET = 30;
 const MAX_BAD_AUTH_PER_IP = 5;
 const BAN_DURATION_MS = 15 * 60 * 1000; // 15-minute brute-force IP lockout
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000; // 6h stale room sweep
+const ROOM_EMPTY_GRACE_MS = 180 * 1000; // 3m grace period when app goes to background
+const HOST_RECLAIM_GRACE_MS = 30 * 1000; // 30s before promoting another member if host drops
 const HTTP_CLIENT_TTL_MS = 45 * 1000; // 45s inactive HTTP/PC member sweep
 const MAX_HTTP_BODY_BYTES = 8 * 1024; // 8 KiB strict cap
 
@@ -254,7 +256,20 @@ function sendWatchSnapshotTo(client) {
   });
 }
 
-function leaveCurrentRoom(client) {
+function requestFreshStateFromHost(room) {
+  if (!room || !room.hostId) return;
+  const host = room.members.get(room.hostId);
+  if (host && host.ws) {
+    safeSend(host.ws, {
+      type: 'REQUEST_STATE',
+      roomCode: room.code,
+      serverTimeMs: nowMs()
+    });
+  }
+}
+
+function leaveCurrentRoom(client, options = {}) {
+  const explicit = Boolean(options.explicit);
   const code = client.roomCode;
   if (!code) return;
   const room = rooms.get(code);
@@ -264,14 +279,39 @@ function leaveCurrentRoom(client) {
     return;
   }
 
-  room.members.delete(client.id);
+  const wasHost = room.hostId === client.id;
+  if (!room.members.delete(client.id)) {
+    notifyWatchersOf(client, true);
+    return;
+  }
+
   if (room.members.size === 0) {
-    wakeHttpWaiters(room);
-    rooms.delete(code);
+    if (explicit) {
+      wakeHttpWaiters(room);
+      rooms.delete(code);
+    } else {
+      // Transient drop (app backgrounded / mobile network switch): keep room alive during grace window!
+      room.emptySinceMs = nowMs();
+      room.updatedAt = nowMs();
+      if (wasHost) {
+        room.hostId = '';
+        room.hostDisconnectedAtMs = nowMs();
+      }
+      wakeHttpWaiters(room);
+    }
   } else {
-    if (room.hostId === client.id) {
-      const nextHost = room.members.values().next().value;
-      room.hostId = nextHost.id;
+    room.emptySinceMs = 0;
+    if (wasHost) {
+      if (explicit) {
+        const nextHost = room.members.values().next().value;
+        room.hostId = nextHost.id;
+        room.originalHostVeloxId = nextHost.veloxId || '';
+        room.hostDisconnectedAtMs = 0;
+      } else {
+        // Brief grace so host switching to WhatsApp/Instagram doesn't lose control immediately
+        room.hostId = '';
+        room.hostDisconnectedAtMs = nowMs();
+      }
     }
     broadcastRoom(room, {
       type: 'ROOM_MEMBERS',
@@ -285,16 +325,20 @@ function leaveCurrentRoom(client) {
   notifyWatchersOf(client, true);
 }
 
-function createRoomFor(client, displayName, hostOnlyControl) {
+function createRoomFor(client, displayName, hostOnlyControl, requestedCode = '') {
   if (rooms.size >= MAX_ROOMS && !client.roomCode) {
     return { error: 'Server room capacity reached' };
   }
-  leaveCurrentRoom(client);
+  leaveCurrentRoom(client, { explicit: true });
   client.name = String(displayName || client.name || 'Host').trim().slice(0, 24) || 'Host';
-  const code = generateRoomCode();
+  const cleanReq = String(requestedCode || '').replace(/\D/g, '').slice(0, 6);
+  const code = (cleanReq.length === 6 && !rooms.has(cleanReq)) ? cleanReq : generateRoomCode();
   const room = {
     code,
     hostId: client.id,
+    originalHostVeloxId: client.veloxId || '',
+    hostDisconnectedAtMs: 0,
+    emptySinceMs: 0,
     hostOnlyControl: hostOnlyControl !== false,
     members: new Map([[client.id, client]]),
     state: null,
@@ -309,15 +353,64 @@ function createRoomFor(client, displayName, hostOnlyControl) {
   return { room };
 }
 
-function joinRoomFor(client, rawCode, displayName) {
-  leaveCurrentRoom(client);
+function joinRoomFor(client, rawCode, displayName, options = {}) {
+  const preferHost = Boolean(options.preferHost);
+  const allowRecreate = Boolean(options.allowRecreate);
+  const hostOnlyControl = options.hostOnlyControl !== false;
   const code = String(rawCode || '').replace(/\D/g, '').slice(0, 6);
-  const room = rooms.get(code);
-  if (!room) return { error: `Room ${code || '?'} not found` };
-  if (room.members.size >= MAX_ROOM_MEMBERS) return { error: 'Room is full' };
+  if (code.length !== 6) return { error: `Room ${code || '?'} not found` };
+
+  if (client.roomCode && client.roomCode !== code) {
+    leaveCurrentRoom(client, { explicit: true });
+  }
+
+  let room = rooms.get(code);
+  if (!room) {
+    if (allowRecreate && preferHost) {
+      return createRoomFor(client, displayName, hostOnlyControl, code);
+    }
+    return { error: `Room ${code} not found` };
+  }
+
+  // Deduplicate stale member entry with same veloxId (e.g. half-open mobile socket not closed yet)
+  if (client.veloxId) {
+    for (const [cid, member] of Array.from(room.members.entries())) {
+      if (cid !== client.id && member.veloxId === client.veloxId) {
+        room.members.delete(cid);
+        if (room.hostId === cid) room.hostId = '';
+        try { if (member.ws) member.ws.terminate(); } catch {}
+      }
+    }
+  }
+
+  if (!room.members.has(client.id) && room.members.size >= MAX_ROOM_MEMBERS) {
+    return { error: 'Room is full' };
+  }
+
   client.name = String(displayName || client.name || 'Guest').trim().slice(0, 24) || 'Guest';
+  const wasEmpty = room.members.size === 0;
   room.members.set(client.id, client);
+  room.emptySinceMs = 0;
   client.roomCode = code;
+
+  // Restore Host cleanly if original host rejoined, or promote guest only after host grace expires
+  const matchesOriginalHost = Boolean(
+    client.veloxId && room.originalHostVeloxId && client.veloxId === room.originalHostVeloxId
+  );
+  const hostInGrace = Boolean(
+    !room.hostId &&
+    room.originalHostVeloxId &&
+    room.hostDisconnectedAtMs &&
+    (nowMs() - room.hostDisconnectedAtMs < HOST_RECLAIM_GRACE_MS)
+  );
+  if (matchesOriginalHost || (preferHost && !room.hostId) || (!room.hostId && !hostInGrace)) {
+    room.hostId = client.id;
+    room.hostDisconnectedAtMs = 0;
+    if (client.veloxId && (!room.originalHostVeloxId || matchesOriginalHost)) {
+      room.originalHostVeloxId = client.veloxId;
+    }
+  }
+
   broadcastRoom(room, {
     type: 'ROOM_MEMBERS',
     roomCode: code,
@@ -326,6 +419,12 @@ function joinRoomFor(client, rawCode, displayName) {
     members: memberList(room),
     serverTimeMs: nowMs()
   }, client.id);
+
+  // If a guest joined while host is present, nudge host to push its exact live playback state immediately!
+  if (room.hostId && room.hostId !== client.id) {
+    requestFreshStateFromHost(room);
+  }
+
   notifyWatchersOf(client, true);
   return { room };
 }
@@ -574,7 +673,7 @@ const httpServer = http.createServer(async (req, res) => {
     const cid = String(body.clientId || '');
     const client = httpClients.get(cid);
     if (client) {
-      leaveCurrentRoom(client);
+      leaveCurrentRoom(client, { explicit: true });
       httpClients.delete(cid);
     }
     sendJsonHttp(res, 200, { ok: true, serverTimeMs: nowMs() });
@@ -711,7 +810,7 @@ wss.on('connection', (ws, req) => {
     }
 
     if (!client.authenticated) {
-      if (type === 'CREATE_ROOM' || type === 'JOIN_ROOM') {
+      if (type === 'CREATE_ROOM' || type === 'JOIN_ROOM' || type === 'REJOIN_ROOM') {
         if (!authenticateClient(msg)) return;
       } else {
         safeSend(ws, { type: 'ERROR', message: 'Authentication required' });
@@ -760,6 +859,20 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (type === 'REJOIN_ROOM') {
+      const out = joinRoomFor(client, msg.roomCode, msg.displayName, {
+        preferHost: Boolean(msg.preferHost),
+        allowRecreate: Boolean(msg.preferHost),
+        hostOnlyControl: msg.hostOnlyControl !== false
+      });
+      if (out.error) {
+        safeSend(ws, { type: 'ERROR', message: out.error });
+        return;
+      }
+      safeSend(ws, { type: 'ROOM_JOINED', ...roomSnapshotPayload(out.room, client.id), rejoined: true });
+      return;
+    }
+
     if (type === 'INVITE_FRIEND') {
       const targetVeloxId = sanitizeVeloxId(msg.targetVeloxId);
       const target = targetVeloxId ? onlineByVeloxId.get(targetVeloxId) : null;
@@ -796,7 +909,7 @@ wss.on('connection', (ws, req) => {
     }
 
     if (type === 'LEAVE_ROOM') {
-      leaveCurrentRoom(client);
+      leaveCurrentRoom(client, { explicit: true });
       safeSend(ws, { type: 'ROOM_LEFT', serverTimeMs: nowMs() });
       return;
     }
@@ -840,7 +953,7 @@ wss.on('connection', (ws, req) => {
 
   function cleanup() {
     clearTimeout(authTimer);
-    leaveCurrentRoom(client);
+    leaveCurrentRoom(client, { explicit: false });
     if (client.veloxId && onlineByVeloxId.get(client.veloxId)?.id === client.id) {
       onlineByVeloxId.delete(client.veloxId);
       notifyWatchersOf(client, false);
@@ -851,7 +964,7 @@ wss.on('connection', (ws, req) => {
   ws.on('error', cleanup);
 });
 
-// Periodic keepalive + memory-bounded security table sweeps
+// Periodic keepalive + grace-aware room & security sweeps
 const sweepInterval = setInterval(() => {
   const now = nowMs();
   for (const ws of wss.clients) {
@@ -865,21 +978,38 @@ const sweepInterval = setInterval(() => {
   }
   for (const [cid, hc] of httpClients.entries()) {
     if (now - hc.lastSeenMs > HTTP_CLIENT_TTL_MS) {
-      leaveCurrentRoom(hc);
+      leaveCurrentRoom(hc, { explicit: false });
       httpClients.delete(cid);
     }
   }
   for (const [code, room] of rooms.entries()) {
-    if (room.members.size === 0 || now - room.updatedAt > ROOM_IDLE_TTL_MS) {
+    // Promote a waiting member if host didn't return within 30s
+    if (!room.hostId && room.members.size > 0 && room.hostDisconnectedAtMs &&
+        (now - room.hostDisconnectedAtMs >= HOST_RECLAIM_GRACE_MS)) {
+      const nextHost = room.members.values().next().value;
+      room.hostId = nextHost.id;
+      room.hostDisconnectedAtMs = 0;
+      broadcastRoom(room, {
+        type: 'ROOM_MEMBERS',
+        roomCode: room.code,
+        hostId: room.hostId,
+        hostOnlyControl: room.hostOnlyControl,
+        members: memberList(room),
+        serverTimeMs: now
+      });
+    }
+    const emptyExpired = room.members.size === 0 &&
+      (!room.emptySinceMs || (now - room.emptySinceMs >= ROOM_EMPTY_GRACE_MS));
+    if (emptyExpired || now - room.updatedAt > ROOM_IDLE_TTL_MS) {
       wakeHttpWaiters(room);
       rooms.delete(code);
     }
   }
-}, 25_000);
+}, 15_000);
 
 wss.on('close', () => clearInterval(sweepInterval));
 
 httpServer.listen(PORT, HOST, () => {
   const mode = ALLOW_PUBLIC_OPEN ? 'LOCAL-OPEN' : 'PRIVATE FAIL-CLOSED (ACCESS_KEY enforced)';
-  console.log(`VELOX Together + Friends Relay v3.2.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}]`);
+  console.log(`VELOX Together + Friends Relay v3.3.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
 });
