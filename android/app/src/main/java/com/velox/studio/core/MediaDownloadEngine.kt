@@ -597,6 +597,12 @@ class MediaDownloadEngine(
                             return@use
                         }
 
+                        if (resp.code == 416 && offset > 0L && totalSize <= 0L) {
+                            fos.flush()
+                            fos.fd.sync()
+                            completedStream = true
+                            return@use
+                        }
                         if (resp.code != 200 && resp.code != 206) {
                             error("Stream HTTP ${resp.code}")
                         }
@@ -612,7 +618,7 @@ class MediaDownloadEngine(
                         if (totalSize <= 0L) {
                             val cr = resp.header("Content-Range")
                             val fromCr = cr?.substringAfter("/", "")?.toLongOrNull()
-                            val cl = resp.header("Content-Length")?.toLongOrNull()
+                            val cl = if (resp.code == 200) resp.header("Content-Length")?.toLongOrNull() else null
                             totalSize = fromCr ?: cl ?: 0L
                         }
 
@@ -649,6 +655,9 @@ class MediaDownloadEngine(
                         }
 
                         if (!coroutineContext.isActive) throw CancellationException("Download cancelled")
+                        if (resp.code == 200 && totalSize > 0L && offset < totalSize) {
+                            throw IOException("Truncated HTTP 200 stream ($offset/$totalSize bytes)")
+                        }
                         if (resp.code == 200 || (totalSize > 0L && offset >= totalSize) || (totalSize <= 0L && bytesThisResp == 0L)) {
                             fos.flush()
                             fos.fd.sync()

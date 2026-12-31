@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -229,11 +230,13 @@ fun CarModeScreen(
                 Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(46.dp))
             }
 
+            val safeAccent = if (accentColor.luminance() < 0.14f) Color.White else accentColor
+            val onSafeAccent = if (safeAccent.luminance() > 0.5f) Color(0xFF0A0A0D) else Color.White
             Box(
                 modifier = Modifier
                     .size(106.dp)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(safeAccent)
                     .clickable {
                         VeloxHaptics.confirm(view)
                         viewModel.playerController.togglePlayPause()
@@ -241,12 +244,12 @@ fun CarModeScreen(
                 contentAlignment = Alignment.Center
             ) {
                 if (playback.isBuffering) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.5.dp, modifier = Modifier.size(38.dp))
+                    CircularProgressIndicator(color = onSafeAccent, strokeWidth = 3.5.dp, modifier = Modifier.size(38.dp))
                 } else {
                     Icon(
                         imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = onSafeAccent,
                         modifier = Modifier.size(56.dp)
                     )
                 }

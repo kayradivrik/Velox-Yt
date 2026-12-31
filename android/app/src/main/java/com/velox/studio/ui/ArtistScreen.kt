@@ -93,7 +93,7 @@ fun ArtistProfileScreen(
     val isEnglish = settings.language == "en"
     val activeVideoId = playback.currentTrack?.videoId.orEmpty()
     val downloadedIds = remember(tracks) {
-        tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+        tracks.filter { !it.isVideo && it.isDownloaded }.map { it.videoId }.toSet()
     }
 
     val initialCached = remember(artistName, settings.language) {
@@ -281,7 +281,9 @@ fun ArtistProfileScreen(
                                     .background(pal.accentBg)
                                     .clickable {
                                         VeloxHaptics.confirm(view)
-                                        viewModel.playSearchItem(data.topTracks.first(), data.topTracks)
+                                        data.topTracks.firstOrNull()?.let { first ->
+                                            viewModel.playSearchItem(first, data.topTracks)
+                                        }
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
@@ -304,7 +306,9 @@ fun ArtistProfileScreen(
                                     .clickable {
                                         VeloxHaptics.tick(view)
                                         val sh = data.topTracks.shuffled()
-                                        viewModel.playSearchItem(sh.first(), sh)
+                                        sh.firstOrNull()?.let { first ->
+                                            viewModel.playSearchItem(first, sh)
+                                        }
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically

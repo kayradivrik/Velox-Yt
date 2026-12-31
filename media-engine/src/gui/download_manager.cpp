@@ -830,8 +830,8 @@ void DownloadManager::run_job(std::shared_ptr<JobInternal> job) {
     std::filesystem::path desired =
         job->opts.output_dir / core::utf8_to_path(std::format("{}.{}", base_name, out_ext));
     if (!job->opts.custom_filename.empty() &&
-        core::utf8_to_path(job->opts.custom_filename).has_extension()) {
-        desired = job->opts.output_dir / core::utf8_to_path(job->opts.custom_filename);
+        core::utf8_to_path(base_name).has_extension()) {
+        desired = job->opts.output_dir / core::utf8_to_path(base_name);
     }
 
     auto resolved_opt = core::resolve_output_path(desired, job->opts.collision);

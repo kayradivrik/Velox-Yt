@@ -927,13 +927,33 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
         }
         const auto fpath = utf8_to_path(found->local_media_path);
         std::error_code ec;
-        if (!std::filesystem::exists(fpath, ec)) {
+        if (std::filesystem::is_symlink(fpath, ec) || !std::filesystem::is_regular_file(fpath, ec)) {
             send_json_response(cs, 404, "Not Found", R"({"ok":false,"error":"File missing"})");
             guard();
             return;
         }
-        const auto fsize = std::filesystem::file_size(fpath, ec);
-        std::ifstream in(fpath, std::ios::binary);
+        // Strict path confinement: only serve media files inside the configured download directory!
+        std::filesystem::path allowed_root;
+        {
+            std::scoped_lock lk(mutex_);
+            allowed_root = download_dir_;
+        }
+        const auto canon_root = std::filesystem::weakly_canonical(allowed_root, ec);
+        const auto canon_file = std::filesystem::weakly_canonical(fpath, ec);
+        auto is_within = [](const std::filesystem::path& root, const std::filesystem::path& child) {
+            std::error_code rec;
+            const auto rel = std::filesystem::relative(child, root, rec);
+            if (rec || rel.empty()) return false;
+            const auto first = rel.begin();
+            return first != rel.end() && *first != ".." && !rel.is_absolute();
+        };
+        if (ec || canon_root.empty() || !is_within(canon_root, canon_file)) {
+            send_json_response(cs, 403, "Forbidden", R"({"ok":false,"error":"Access denied"})");
+            guard();
+            return;
+        }
+        const auto fsize = std::filesystem::file_size(canon_file, ec);
+        std::ifstream in(canon_file, std::ios::binary);
         if (!in) {
             send_json_response(cs, 500, "Internal Server Error", R"({"ok":false,"error":"Open failed"})");
             guard();
@@ -985,7 +1005,7 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
             if (n <= 0) break;
             payload.append(io_buf.data(), static_cast<std::size_t>(n));
         }
-        auto imp = library_.import_backup_json(payload);
+        auto imp = library_.import_backup_json(payload, /*allow_local_paths=*/false);
         if (!imp) {
             send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Invalid JSON"})");
         } else {
@@ -1064,6 +1084,17 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
             return;
         }
         std::filesystem::rename(part_path, final_path, ec);
+        if (ec) {
+            ec.clear();
+            std::filesystem::copy_file(part_path, final_path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::error_code rm_ec;
+            std::filesystem::remove(part_path, rm_ec);
+            if (ec) {
+                send_json_response(cs, 500, "Internal Server Error", R"({"ok":false,"error":"Could not save file"})");
+                guard();
+                return;
+            }
+        }
 
         LibraryTrack lt;
         lt.id = vid.empty() ? ("lan_" + fname) : ("yt_" + vid);
@@ -1264,6 +1295,17 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
                 backed_up = true;
             }
             std::filesystem::rename(part_path, final_path, ec);
+        if (ec) {
+            ec.clear();
+            std::filesystem::copy_file(part_path, final_path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::error_code rm_ec;
+            std::filesystem::remove(part_path, rm_ec);
+            if (ec) {
+                send_json_response(cs, 500, "Internal Server Error", R"({"ok":false,"error":"Could not save file"})");
+                guard();
+                return;
+            }
+        }
             if (ec) {
                 std::filesystem::copy_file(part_path, final_path, std::filesystem::copy_options::overwrite_existing, ec);
                 std::filesystem::remove(part_path, ec);

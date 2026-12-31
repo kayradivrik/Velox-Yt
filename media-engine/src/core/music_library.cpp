@@ -472,7 +472,8 @@ std::string MusicLibrary::export_backup_json() const {
     return root.dump(2);
 }
 
-Result<std::size_t> MusicLibrary::import_backup_json(std::string_view raw_json) {
+Result<std::size_t> MusicLibrary::import_backup_json(std::string_view raw_json,
+                                                     bool allow_local_paths) {
     if (raw_json.size() > 10ULL * 1024ULL * 1024ULL) {
         return make_error(ErrorCode::InvalidArgument, "Backup file too large (> 10 MB)");
     }
@@ -495,6 +496,10 @@ Result<std::size_t> MusicLibrary::import_backup_json(std::string_view raw_json) 
         for (const auto& el : root["tracks"]) {
             if (!el.is_object()) continue;
             LibraryTrack t = track_from_json(el);
+            if (!allow_local_paths) {
+                // Security: never allow untrusted remote sync payloads to inject arbitrary PC file paths!
+                t.local_media_path.clear();
+            }
             if (t.video_id.empty()) continue;
             const bool exists = std::any_of(tracks_.begin(), tracks_.end(), [&](const LibraryTrack& ex) {
                 return ex.id == t.id || (!t.video_id.empty() && ex.video_id == t.video_id);

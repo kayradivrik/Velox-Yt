@@ -2,6 +2,8 @@
 
 #include <curl/curl.h>
 
+#include <filesystem>
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -72,11 +74,14 @@ struct StreamContext {
     std::stop_token stop;
     bool aborted_by_sink{false};
     bool cancelled{false};
+    bool discard_error_body{false};
+    long* http_status{nullptr};
 };
 
 struct HeaderContext {
     std::map<std::string, std::string>* headers{nullptr};
     std::vector<std::string>* set_cookies{nullptr};
+    long* http_status{nullptr};
 };
 
 std::size_t write_callback(char* ptr, std::size_t size, std::size_t nmemb, void* userdata) {
@@ -91,6 +96,10 @@ std::size_t write_callback(char* ptr, std::size_t size, std::size_t nmemb, void*
     }
     if (total == 0) {
         return 0;
+    }
+    // Never write HTTP 403/410/5xx HTML error pages into media download files!
+    if (ctx->discard_error_body && ctx->http_status && *ctx->http_status >= 300) {
+        return total;
     }
     const auto bytes = std::span<const std::byte>(
         reinterpret_cast<const std::byte*>(ptr), total);
@@ -112,8 +121,17 @@ std::size_t header_callback(char* buffer, std::size_t size, std::size_t nitems, 
         line.remove_suffix(1);
     }
     if (line.starts_with("HTTP/")) {
-        // New response (after redirect) — clear previous response headers
+        // New response (after redirect) — clear previous response headers & parse HTTP status
         ctx->headers->clear();
+        if (ctx->http_status) {
+            *ctx->http_status = 0;
+            const auto sp = line.find(' ');
+            if (sp != std::string_view::npos && sp + 4 <= line.size()) {
+                long code = 0;
+                std::from_chars(line.data() + sp + 1, line.data() + line.size(), code);
+                *ctx->http_status = code;
+            }
+        }
         return total;
     }
     const auto colon = line.find(':');
@@ -207,7 +225,9 @@ void HttpClient::set_proxy_url(std::string proxy) {
 
 std::size_t HttpClient::count_netscape_cookies(const std::string& file_path) {
     if (file_path.empty()) return 0;
-    std::ifstream in(file_path);
+    const std::filesystem::path fpath(std::u8string_view(
+        reinterpret_cast<const char8_t*>(file_path.data()), file_path.size()));
+    std::ifstream in(fpath);
     if (!in) return 0;
     std::size_t count = 0;
     std::string line;
@@ -273,8 +293,9 @@ Result<HttpResponse> HttpClient::stream(const HttpRequest& req,
 
     HttpResponse response;
     std::vector<std::string> set_cookies;
-    HeaderContext header_ctx{&response.headers, &set_cookies};
-    StreamContext stream_ctx{sink, stop, false, false};
+    long parsed_status = 0;
+    HeaderContext header_ctx{&response.headers, &set_cookies, &parsed_status};
+    StreamContext stream_ctx{sink, stop, false, false, req.discard_error_body, &parsed_status};
 
     curl_easy_setopt(curl.get(), CURLOPT_URL, req.url.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
@@ -431,9 +452,13 @@ Result<HttpResponse> HttpClient::stream(const HttpRequest& req,
 
 Result<HttpResponse> HttpClient::request(const HttpRequest& req, std::stop_token stop) const {
     std::string body_buffer;
+    const std::size_t cap = req.max_body_bytes;
     auto res = stream(
         req,
-        [&body_buffer](std::span<const std::byte> chunk) -> bool {
+        [&body_buffer, cap](std::span<const std::byte> chunk) -> bool {
+            if (cap > 0 && body_buffer.size() + chunk.size() > cap) {
+                return false;
+            }
             const auto old_size = body_buffer.size();
             body_buffer.resize(old_size + chunk.size());
             std::memcpy(body_buffer.data() + old_size, chunk.data(), chunk.size());

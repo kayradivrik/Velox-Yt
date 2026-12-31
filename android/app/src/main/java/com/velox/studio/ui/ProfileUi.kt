@@ -3,6 +3,7 @@ package com.velox.studio.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,6 +217,11 @@ fun ProfileSetupScreen(
     var showPassword by remember { mutableStateOf(false) }
     var waitingForAuth by remember { mutableStateOf(false) }
     var connectTimeoutMsg by remember { mutableStateOf("") }
+
+    BackHandler(enabled = step == 1) {
+        waitingForAuth = false
+        step = 0
+    }
 
     // Auto-complete onboarding smoothly the instant server auth succeeds, or surface timeout cleanly!
     LaunchedEffect(waitingForAuth, together.connectionState, together.errorMessage) {

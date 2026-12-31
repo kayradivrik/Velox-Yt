@@ -494,17 +494,26 @@ class LibraryStore(private val baseDir: File) {
             _likedIds.value = mergedLikes
 
             // 1b. Merge tracksMetadata from backup (never overwriting existing downloaded local files!)
+            val idRemap = mutableMapOf<String, String>()
             if (payload.tracksMetadata.isNotEmpty()) {
                 val existingTracks = _tracks.value.toMutableList()
                 val existingByKey = existingTracks.associateBy { "${it.videoId}:${it.isVideo}" }.toMutableMap()
-                val idRemap = mutableMapOf<String, String>()
+                val usedTrackIds = existingTracks.map { it.id }.toMutableSet()
                 for (inTrack in payload.tracksMetadata) {
                     val key = "${inTrack.videoId}:${inTrack.isVideo}"
                     val cur = existingByKey[key]
                     if (cur != null) {
                         if (inTrack.id != cur.id) idRemap[inTrack.id] = cur.id
                     } else {
-                        val sanitized = inTrack.copy(localMediaPath = "", localCoverPath = "", isMissing = false)
+                        val safeId = if (usedTrackIds.add(inTrack.id)) {
+                            inTrack.id
+                        } else {
+                            UUID.randomUUID().toString().also { newId ->
+                                idRemap[inTrack.id] = newId
+                                usedTrackIds.add(newId)
+                            }
+                        }
+                        val sanitized = inTrack.copy(id = safeId, localMediaPath = "", localCoverPath = "", isMissing = false)
                         existingTracks.add(sanitized)
                         existingByKey[key] = sanitized
                     }
@@ -517,19 +526,22 @@ class LibraryStore(private val baseDir: File) {
                 }
             }
 
-            // 2. Idempotent merge of Playlists by name (preserving existing playlists & merging track IDs)
+            // 2. Idempotent merge of Playlists by name (remapping incoming trackIds and preventing duplicate playlist IDs!)
             val existingByName = _playlists.value.associateBy { it.name.lowercase() }.toMutableMap()
+            val usedPlaylistIds = _playlists.value.map { it.id }.toMutableSet()
             var addedPlaylists = 0
             for (inPl in payload.playlists) {
                 val key = inPl.name.trim().lowercase()
                 if (key.isBlank()) continue
+                val remappedTrackIds = inPl.trackIds.map { idRemap[it] ?: it }.distinct()
                 val existing = existingByName[key]
                 if (existing == null) {
-                    existingByName[key] = inPl
+                    val safePlId = if (usedPlaylistIds.add(inPl.id)) inPl.id else UUID.randomUUID().toString().also { usedPlaylistIds.add(it) }
+                    existingByName[key] = inPl.copy(id = safePlId, trackIds = remappedTrackIds)
                     addedPlaylists++
                 } else {
                     existingByName[key] = existing.copy(
-                        trackIds = (existing.trackIds + inPl.trackIds).distinct()
+                        trackIds = (existing.trackIds + remappedTrackIds).distinct()
                     )
                 }
             }

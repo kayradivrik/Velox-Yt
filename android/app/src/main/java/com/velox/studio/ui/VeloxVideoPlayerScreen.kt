@@ -461,6 +461,11 @@ fun VeloxVideoPlayerScreen(
         errorMsg = ""
         isBuffering = true
         val isQualitySwitchOnly = extractedMedia != null
+        if (!isQualitySwitchOnly) {
+            // Stop previous video immediately so old audio never leaks while extracting "Up Next"!
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        }
         val resumePos = when {
             resumeOverrideMs >= 0L -> resumeOverrideMs.also { resumeOverrideMs = -1L }
             isQualitySwitchOnly && exoPlayer.currentPosition > 1000L -> exoPlayer.currentPosition
@@ -673,9 +678,9 @@ fun VeloxVideoPlayerScreen(
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Refresh, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text(strings.retryBtn, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(strings.retryBtn, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (request.mediaStoreUri.isNotBlank()) {
                             Row(

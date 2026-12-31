@@ -29,6 +29,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class TogetherConnectionState {
@@ -138,6 +139,9 @@ class TogetherSyncClient(
 
     private val _state = MutableStateFlow(TogetherUiState())
     val state: StateFlow<TogetherUiState> = _state.asStateFlow()
+
+    private val wsLock = Any()
+    private val connectionGen = AtomicLong(0L)
 
     @Volatile
     private var webSocket: WebSocket? = null
@@ -623,27 +627,32 @@ class TogetherSyncClient(
     fun onAppForegrounded() {
         if (manualDisconnect || activeServerUrl.isBlank()) return
         val st = _state.value
-        val staleMs = System.currentTimeMillis() - lastActivityMs
+        val staleMs = if (lastActivityMs > 0L) System.currentTimeMillis() - lastActivityMs else 0L
+        // Never abort a freshly started cold-start or Jam deep-link WebSocket handshake!
+        if (st.connectionState == TogetherConnectionState.CONNECTING && webSocket != null && !st.isReconnecting && staleMs < 10_000L) {
+            return
+        }
+        val preservePendingAction = pendingAfterAuthAction == "JOIN" || pendingAfterAuthAction == "CREATE"
         if (webSocket == null || st.isReconnecting || st.connectionState == TogetherConnectionState.DISCONNECTED) {
             VeloxLog.info("Together", "Foreground resume -> immediate reconnect", "WS_FG_RECONN")
             reconnectAttempts = 0
             reconnectJob?.cancel()
             val room = st.roomCode.ifBlank { pendingRoomCode }
-            if (room.length == 6) {
+            if (room.length == 6 && !preservePendingAction) {
                 pendingAfterAuthAction = "REJOIN"
                 pendingRoomCode = room
             }
-            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
-        } else if (staleMs > 20_000L) {
+            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6 && st.roomCode.length == 6)
+        } else if (lastActivityMs > 0L && staleMs > 20_000L) {
             // Android Doze may have silently frozen TCP socket without firing onFailure yet
             VeloxLog.info("Together", "Foreground resume after ${staleMs}ms silence -> verifying/reconnecting", "WS_FG_STALE")
             reconnectAttempts = 0
             val room = st.roomCode.ifBlank { pendingRoomCode }
-            if (room.length == 6) {
+            if (room.length == 6 && !preservePendingAction) {
                 pendingAfterAuthAction = "REJOIN"
                 pendingRoomCode = room
             }
-            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
+            connectInternal(activeServerUrl, preserveRoomUi = room.length == 6 && st.roomCode.length == 6)
         } else {
             sendPing()
         }
@@ -702,14 +711,10 @@ class TogetherSyncClient(
         manualDisconnect = false
         reconnectJob?.cancel()
         pingJob?.cancel()
-        try {
-            webSocket?.cancel()
-        } catch (_: Throwable) {
-            // Cleanup old socket
-        }
 
         activeServerUrl = url
         bestRttMs = Long.MAX_VALUE
+        lastActivityMs = System.currentTimeMillis()
         _state.update { cur ->
             val keepRoom = preserveRoomUi && cur.roomCode.length == 6
             cur.copy(
@@ -734,71 +739,89 @@ class TogetherSyncClient(
             return
         }
 
-        webSocket = wsHttpClient.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (webSocket !== this@TogetherSyncClient.webSocket) return
-                reconnectAttempts = 0
-                lastActivityMs = System.currentTimeMillis()
-                VeloxLog.info("Together", "Connected to private server", "WS_OPEN")
-                // Authenticate immediately within the 5s fail-closed server deadline
-                val authFrame = buildJsonObject {
-                    put("type", "AUTH")
-                    put("accessKey", activeAccessKey)
-                    put("veloxId", activeVeloxId)
-                    put("displayName", activeDisplayName)
-                    if (activeBio.isNotBlank()) put("bio", activeBio)
-                    if (activeStatusBadge.isNotBlank()) put("statusBadge", activeStatusBadge)
-                    if (activeAvatarRingHex.isNotBlank()) put("avatarRingHex", activeAvatarRingHex)
-                    putJsonArray("friendIds") {
-                        activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+        synchronized(wsLock) {
+            val myGen = connectionGen.incrementAndGet()
+            try {
+                webSocket?.cancel()
+            } catch (_: Throwable) {
+                // Cleanup old socket
+            }
+            webSocket = wsHttpClient.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (myGen != connectionGen.get()) return
+                    reconnectAttempts = 0
+                    lastActivityMs = System.currentTimeMillis()
+                    VeloxLog.info("Together", "Connected to private server", "WS_OPEN")
+                    // Authenticate immediately within the 5s fail-closed server deadline
+                    val authFrame = buildJsonObject {
+                        put("type", "AUTH")
+                        put("accessKey", activeAccessKey)
+                        put("veloxId", activeVeloxId)
+                        put("displayName", activeDisplayName)
+                        if (activeBio.isNotBlank()) put("bio", activeBio)
+                        if (activeStatusBadge.isNotBlank()) put("statusBadge", activeStatusBadge)
+                        if (activeAvatarRingHex.isNotBlank()) put("avatarRingHex", activeAvatarRingHex)
+                        putJsonArray("friendIds") {
+                            activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                        }
+                    }.toString()
+                    webSocket.send(authFrame)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (myGen != connectionGen.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    handleIncomingMessage(text)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (myGen != connectionGen.get()) return
+                    synchronized(wsLock) {
+                        if (myGen == connectionGen.get()) this@TogetherSyncClient.webSocket = null
                     }
-                }.toString()
-                webSocket.send(authFrame)
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket !== this@TogetherSyncClient.webSocket) return
-                lastActivityMs = System.currentTimeMillis()
-                handleIncomingMessage(text)
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket !== this@TogetherSyncClient.webSocket) return
-                this@TogetherSyncClient.webSocket = null
-                VeloxLog.warn("Together", "WebSocket drop: ${t.message}", "WS_DROP", t)
-                pingJob?.cancel()
-                if (!manualDisconnect) {
-                    scheduleReconnect(t.message ?: "Connection lost")
-                }
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (webSocket !== this@TogetherSyncClient.webSocket) return
-                this@TogetherSyncClient.webSocket = null
-                pingJob?.cancel()
-                if (code == 1008) {
-                    // Explicit auth rejection — do NOT spam reconnect and trigger IP ban!
-                    manualDisconnect = true
-                    wasHostInRoom = false
-                    pendingRoomCode = ""
-                    _state.update {
-                        it.copy(
-                            connectionState = TogetherConnectionState.DISCONNECTED,
-                            isReconnecting = false,
-                            roomCode = "",
-                            onlineUsers = emptyList(),
-                            errorMessage = if (reason.contains("Unauthorized", ignoreCase = true) || reason.isBlank()) {
-                                "Şifre hatalı veya erişim reddedildi"
-                            } else reason
-                        )
+                    VeloxLog.warn("Together", "WebSocket drop: ${t.message}", "WS_DROP", t)
+                    pingJob?.cancel()
+                    if (!manualDisconnect) {
+                        scheduleReconnect(t.message ?: "Connection lost")
                     }
-                    return
                 }
-                if (!manualDisconnect) {
-                    scheduleReconnect(reason.ifBlank { "Disconnected ($code)" })
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (myGen != connectionGen.get()) return
+                    synchronized(wsLock) {
+                        if (myGen == connectionGen.get()) this@TogetherSyncClient.webSocket = null
+                    }
+                    pingJob?.cancel()
+                    if (code == 1008) {
+                        // Explicit auth rejection — do NOT spam reconnect and trigger IP ban!
+                        val wasInRoom = _state.value.roomCode.isNotBlank()
+                        manualDisconnect = true
+                        wasHostInRoom = false
+                        pendingRoomCode = ""
+                        _state.update {
+                            it.copy(
+                                connectionState = TogetherConnectionState.DISCONNECTED,
+                                isReconnecting = false,
+                                roomCode = "",
+                                hostId = "",
+                                members = emptyList(),
+                                onlineUsers = emptyList(),
+                                syncDriftMs = 0L,
+                                isSyncLocked = false,
+                                errorMessage = if (reason.contains("Unauthorized", ignoreCase = true) || reason.isBlank()) {
+                                    "Şifre hatalı veya erişim reddedildi"
+                                } else reason
+                            )
+                        }
+                        if (wasInRoom) onRoomLeft?.invoke()
+                        return
+                    }
+                    if (!manualDisconnect) {
+                        scheduleReconnect(reason.ifBlank { "Disconnected ($code)" })
+                    }
                 }
-            }
-        })
+            })
+        }
     }
 
     private fun startClockSyncPings() {
@@ -1057,9 +1080,12 @@ class TogetherSyncClient(
                                 roomCode = "",
                                 hostId = "",
                                 members = emptyList(),
+                                syncDriftMs = 0L,
+                                isSyncLocked = false,
                                 errorMessage = msg
                             )
                         }
+                        onRoomLeft?.invoke()
                     } else {
                         _state.update { it.copy(isReconnecting = false, errorMessage = msg) }
                     }

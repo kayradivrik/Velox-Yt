@@ -161,6 +161,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private var suggestJob: Job? = null
     private var discoverJob: Job? = null
     private var searchJob: Job? = null
+    private var inspectJob: Job? = null
+    private var playlistInspectJob: Job? = null
 
     // Discover / Home Recommendations Feed
     private val _selectedMoodId = MutableStateFlow("for_you")
@@ -207,6 +209,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private var discoverRefreshNonce: Int = 0
     private var eqPersistJob: Job? = null
 
+    @Volatile
     private var userManuallyDisconnectedTogether: Boolean = false
 
     init {
@@ -519,8 +522,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             inspectPlaylist(urlOrId)
             return
         }
+        inspectJob?.cancel()
         _inspector.value = InspectorState(visible = true, loading = true)
-        viewModelScope.launch {
+        inspectJob = viewModelScope.launch {
             val res = universalExtractor.extractAny(urlOrId)
             res.onSuccess { media ->
                 _inspector.value = InspectorState(visible = true, loading = false, media = media)
@@ -549,8 +553,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectPlaylist(urlOrListId: String) {
+        playlistInspectJob?.cancel()
         _playlistInspector.value = PlaylistInspectorState(visible = true, loading = true)
-        viewModelScope.launch {
+        playlistInspectJob = viewModelScope.launch {
             val res = youtubeEngine.extractPlaylist(urlOrListId)
             res.onSuccess { pl ->
                 _playlistInspector.value = PlaylistInspectorState(visible = true, loading = false, playlist = pl)
@@ -565,10 +570,12 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissInspector() {
+        inspectJob?.cancel()
         _inspector.value = InspectorState(visible = false)
     }
 
     fun dismissPlaylistInspector() {
+        playlistInspectJob?.cancel()
         _playlistInspector.value = PlaylistInspectorState(visible = false)
     }
 
@@ -762,23 +769,25 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
             if (matched.isNotEmpty()) {
                 val cleanName = playlistName.trim().ifBlank { "Imported Mix" }
-                val pl = libraryStore.createPlaylist(cleanName)
-                matched.forEach { item ->
-                    val existing = libraryStore.findDownloadedAudio(item.videoId)
-                    if (existing != null) {
-                        libraryStore.addTrackToPlaylist(pl.id, existing.id)
-                    } else {
-                        val entry = LibraryTrack(
-                            id = "imp_${item.videoId}",
-                            videoId = item.videoId,
-                            title = item.title,
-                            artist = item.artist,
-                            durationSeconds = item.durationSeconds,
-                            thumbnailUrl = item.thumbnailUrl,
-                            qualityLabel = "STREAM"
-                        )
-                        libraryStore.upsertTrack(entry)
-                        libraryStore.addTrackToPlaylist(pl.id, entry.id)
+                withContext(Dispatchers.IO) {
+                    val pl = libraryStore.createPlaylist(cleanName)
+                    matched.forEach { item ->
+                        val existing = libraryStore.findDownloadedAudio(item.videoId)
+                        if (existing != null) {
+                            libraryStore.addTrackToPlaylist(pl.id, existing.id)
+                        } else {
+                            val entry = LibraryTrack(
+                                id = "imp_${item.videoId}",
+                                videoId = item.videoId,
+                                title = item.title,
+                                artist = item.artist,
+                                durationSeconds = item.durationSeconds,
+                                thumbnailUrl = item.thumbnailUrl,
+                                qualityLabel = "STREAM"
+                            )
+                            libraryStore.upsertTrack(entry)
+                            libraryStore.addTrackToPlaylist(pl.id, entry.id)
+                        }
                     }
                 }
                 if (downloadOffline && canStartDownloadNow()) {
@@ -925,6 +934,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearPendingJamJoinCode() {
         _pendingJamJoinCode.value = ""
+    }
+
+    fun consumeOpenTogetherSignal() {
+        _openTogetherSignal.value = 0
     }
 
     fun leaveTogetherRoom() {
@@ -1147,11 +1160,12 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectEqPreset(preset: EqPresetId) {
         val cur = libraryStore.settings.value
+        val live = VeloxAudioEffects.state.value
         val (bands, bass) = if (preset == EqPresetId.CUSTOM) {
-            val savedBands = cur.eqBandLevelsMb.take(5).let { b ->
+            val savedBands = live.bandLevelsMb.ifEmpty { cur.eqBandLevelsMb }.take(5).let { b ->
                 if (b.size == 5) b else b + List(5 - b.size) { 0 }
             }
-            savedBands to cur.bassBoostStrength
+            savedBands to live.bassBoostStrength
         } else {
             VeloxAudioEffects.presetCurveFor(preset)
         }
@@ -1171,13 +1185,15 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateEqBand(bandIndex: Int, levelMb: Int) {
         val cur = libraryStore.settings.value
-        val nextBands = cur.eqBandLevelsMb.toMutableList()
+        val live = VeloxAudioEffects.state.value
+        val nextBands = live.bandLevelsMb.ifEmpty { cur.eqBandLevelsMb }.toMutableList()
         while (nextBands.size < 5) nextBands.add(0)
         if (bandIndex in 0..4) {
             nextBands[bandIndex] = VeloxAudioEffects.clampBandMb(levelMb)
         }
+        val activeBass = live.bassBoostStrength
         // Apply immediately to DSP, debounce disk fsync off main thread for 120fps slider drag!
-        VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, cur.bassBoostStrength, cur.loudnessNormalizationEnabled)
+        VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, activeBass, cur.loudnessNormalizationEnabled)
         eqPersistJob?.cancel()
         eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
             delay(250L)
@@ -1185,7 +1201,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     eqEnabled = true,
                     eqPreset = EqPresetId.CUSTOM,
-                    eqBandLevelsMb = nextBands
+                    eqBandLevelsMb = nextBands,
+                    bassBoostStrength = activeBass
                 )
             }
         }
@@ -1194,13 +1211,18 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun updateBassBoost(strength: Int) {
         val clamped = VeloxAudioEffects.clampBassStrength(strength)
         val cur = libraryStore.settings.value
-        VeloxAudioEffects.applySettings(true, cur.eqPreset, cur.eqBandLevelsMb, clamped, cur.loudnessNormalizationEnabled)
+        val live = VeloxAudioEffects.state.value
+        val activeBands = live.bandLevelsMb.ifEmpty { cur.eqBandLevelsMb }
+        val activePreset = live.preset
+        VeloxAudioEffects.applySettings(true, activePreset, activeBands, clamped, cur.loudnessNormalizationEnabled)
         eqPersistJob?.cancel()
         eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
             delay(250L)
             libraryStore.updateSettings {
                 it.copy(
                     eqEnabled = true,
+                    eqPreset = activePreset,
+                    eqBandLevelsMb = activeBands,
                     bassBoostStrength = clamped
                 )
             }

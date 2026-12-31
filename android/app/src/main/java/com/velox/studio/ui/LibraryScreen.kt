@@ -175,7 +175,11 @@ fun LibraryScreen(
         sortLibraryTracks(tracks.filter { !it.isVideo && matchesFilter(it) }, sortMode)
     }
     val likedTracks = remember(tracks, likedIds, filterQuery, sortMode) {
-        sortLibraryTracks(tracks.filter { likedIds.contains(it.videoId) && matchesFilter(it) }, sortMode)
+        sortLibraryTracks(
+            tracks.filter { !it.isVideo && likedIds.contains(it.videoId) && matchesFilter(it) }
+                .distinctBy { it.videoId },
+            sortMode
+        )
     }
     val videoTracks = remember(tracks, filterQuery, sortMode) {
         sortLibraryTracks(tracks.filter { it.isVideo && matchesFilter(it) }, sortMode)
@@ -375,7 +379,7 @@ fun LibraryScreen(
                 val openPl = playlists.find { it.id == selectedPlaylistId }
                 if (openPl != null) {
                     val plTracks = remember(openPl.trackIds, tracksById) {
-                        openPl.trackIds.mapNotNull { id -> tracksById[id] }
+                        openPl.trackIds.distinct().mapNotNull { id -> tracksById[id] }
                     }
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(
@@ -425,7 +429,7 @@ fun LibraryScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(playlists, key = { it.id }) { pl ->
+                        items(playlists.distinctBy { it.id }, key = { it.id }) { pl ->
                             val plMemberTracks = remember(pl.trackIds, tracksById) {
                                 pl.trackIds.mapNotNull { tracksById[it] }
                             }

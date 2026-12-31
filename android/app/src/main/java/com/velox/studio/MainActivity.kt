@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                builder.setAutoEnterEnabled(true)
+                builder.setAutoEnterEnabled(viewModel.pipEligible.value)
             }
             enterPictureInPictureMode(builder.build())
         }
@@ -95,6 +95,15 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setInPipMode(isInPictureInPictureMode)
+        if (!isInPictureInPictureMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .setAutoEnterEnabled(viewModel.pipEligible.value)
+                    .build()
+                setPictureInPictureParams(params)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

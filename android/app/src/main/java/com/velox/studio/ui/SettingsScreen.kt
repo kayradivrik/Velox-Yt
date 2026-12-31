@@ -113,7 +113,7 @@ fun SettingsScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var showLanSyncSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(tracks.size) {
+    LaunchedEffect(tracks) {
         viewModel.refreshStorageSummary()
     }
 
@@ -497,9 +497,13 @@ fun SettingsScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    if (playback.sleepTimerRemainingSec > 0) {
+                    if (playback.sleepTimerRemainingSec > 0 || playback.sleepAtEndOfTrack) {
                         Text(
-                            text = formatDuration(playback.sleepTimerRemainingSec.toLong()),
+                            text = if (playback.sleepAtEndOfTrack) {
+                                strings.sleepEndOfTrack
+                            } else {
+                                formatDuration(playback.sleepTimerRemainingSec.toLong())
+                            },
                             color = pal.accentBg,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp

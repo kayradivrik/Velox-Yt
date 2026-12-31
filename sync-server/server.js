@@ -79,11 +79,12 @@ function isLoopbackAddress(addr) {
 function resolveRemoteIp(req) {
   const peer = String(req.socket?.remoteAddress || 'unknown');
   // Trust X-Real-IP / X-Forwarded-For ONLY when proxied via local Nginx/Caddy on loopback!
+  // Use the RIGHTMOST XFF entry (appended by our trusted reverse proxy) so clients cannot spoof!
   if (isLoopbackAddress(peer)) {
     const realIp = String(req.headers['x-real-ip'] || '').trim();
     if (realIp) return realIp;
-    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    if (xff) return xff;
+    const xffParts = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (xffParts.length > 0) return xffParts[xffParts.length - 1];
   }
   return peer;
 }
@@ -107,10 +108,16 @@ function isIpBanned(ip) {
 }
 
 function recordBadAuth(ip) {
-  const rec = ipBans.get(ip) || { fails: 0, bannedUntil: 0 };
+  if (ipBans.size >= 2048 && !ipBans.has(ip)) {
+    const firstKey = ipBans.keys().next().value;
+    if (firstKey !== undefined) ipBans.delete(firstKey);
+  }
+  const now = nowMs();
+  const rec = ipBans.get(ip) || { fails: 0, bannedUntil: 0, lastFailMs: now };
   rec.fails += 1;
+  rec.lastFailMs = now;
   if (rec.fails >= MAX_BAD_AUTH_PER_IP) {
-    rec.bannedUntil = nowMs() + BAN_DURATION_MS;
+    rec.bannedUntil = now + BAN_DURATION_MS;
     console.warn(`[security] IP ${ip} locked out for 15m after ${rec.fails} bad ACCESS_KEY attempts`);
   }
   ipBans.set(ip, rec);
@@ -704,10 +711,27 @@ const httpServer = http.createServer(async (req, res) => {
       return;
     }
     const hc = httpClients.get(clientId);
-    if (hc) hc.lastSeenMs = nowMs();
+    if (!hc || !room.members.has(clientId)) {
+      sendJsonHttp(res, 410, { error: 'Session expired' });
+      return;
+    }
+    hc.lastSeenMs = nowMs();
 
     if (room.seq > sinceSeq) {
       sendJsonHttp(res, 200, roomSnapshotPayload(room, clientId));
+      return;
+    }
+
+    // Deduplicate any stale waiter from the same clientId before adding a new long-poll waiter
+    for (const prev of Array.from(room.waiters)) {
+      if (prev.clientId === clientId) {
+        clearTimeout(prev.timer);
+        room.waiters.delete(prev);
+        try { if (!prev.res.writableEnded) prev.res.end(); } catch {}
+      }
+    }
+    if (room.waiters.size >= MAX_ROOM_MEMBERS * 2) {
+      sendJsonHttp(res, 429, { error: 'Too many poll waiters' });
       return;
     }
 
@@ -744,7 +768,10 @@ const httpServer = http.createServer(async (req, res) => {
       const existing = httpClients.get(cleanId);
       existing.lastSeenMs = nowMs();
       if (displayName) existing.name = String(displayName).trim().slice(0, 24) || existing.name;
-      return existing;
+      return { client: existing, created: false };
+    }
+    if (httpClients.size >= MAX_ONLINE_USERS + 4) {
+      return { error: 'Server full' };
     }
     const c = {
       id: cleanId || ('pc_' + crypto.randomUUID().slice(0, 10)),
@@ -761,22 +788,33 @@ const httpServer = http.createServer(async (req, res) => {
       lastSeenMs: nowMs()
     };
     httpClients.set(c.id, c);
-    return c;
+    return { client: c, created: true };
   }
 
   if (pathname === '/api/room/create') {
-    const client = getOrCreateHttpClient(body.clientId, body.displayName);
-    const out = createRoomFor(client, body.displayName, body.hostOnlyControl !== false);
-    if (out.error) { sendJsonHttp(res, 400, { error: out.error }); return; }
-    sendJsonHttp(res, 200, roomSnapshotPayload(out.room, client.id));
+    const resC = getOrCreateHttpClient(body.clientId, body.displayName);
+    if (resC.error) { sendJsonHttp(res, 503, { error: resC.error }); return; }
+    const out = createRoomFor(resC.client, body.displayName, body.hostOnlyControl !== false);
+    if (out.error) {
+      if (resC.created) httpClients.delete(resC.client.id);
+      sendJsonHttp(res, 400, { error: out.error });
+      return;
+    }
+    sendJsonHttp(res, 200, roomSnapshotPayload(out.room, resC.client.id));
     return;
   }
 
   if (pathname === '/api/room/join') {
-    const client = getOrCreateHttpClient(body.clientId, body.displayName);
-    const out = joinRoomFor(client, body.roomCode, body.displayName);
-    if (out.error) { sendJsonHttp(res, 404, { error: out.error }); return; }
-    sendJsonHttp(res, 200, roomSnapshotPayload(out.room, client.id));
+    const resC = getOrCreateHttpClient(body.clientId, body.displayName);
+    if (resC.error) { sendJsonHttp(res, 503, { error: resC.error }); return; }
+    const out = joinRoomFor(resC.client, body.roomCode, body.displayName);
+    if (out.error) {
+      if (resC.created) httpClients.delete(resC.client.id);
+      const st = out.error === 'Room is full' ? 409 : 404;
+      sendJsonHttp(res, st, { error: out.error });
+      return;
+    }
+    sendJsonHttp(res, 200, roomSnapshotPayload(out.room, resC.client.id));
     return;
   }
 
@@ -1150,7 +1188,9 @@ const sweepInterval = setInterval(() => {
     if (now - rec.windowStart > 120_000) ipHits.delete(ip);
   }
   for (const [ip, rec] of ipBans.entries()) {
-    if (rec.bannedUntil && now >= rec.bannedUntil) ipBans.delete(ip);
+    const banExpired = rec.bannedUntil && now >= rec.bannedUntil;
+    const staleStrike = !rec.bannedUntil && rec.lastFailMs && (now - rec.lastFailMs > BAN_DURATION_MS);
+    if (banExpired || staleStrike) ipBans.delete(ip);
   }
   for (const [cid, hc] of httpClients.entries()) {
     if (now - hc.lastSeenMs > HTTP_CLIENT_TTL_MS) {
@@ -1164,6 +1204,7 @@ const sweepInterval = setInterval(() => {
         (now - room.hostDisconnectedAtMs >= HOST_RECLAIM_GRACE_MS)) {
       const nextHost = room.members.values().next().value;
       room.hostId = nextHost.id;
+      room.originalHostVeloxId = nextHost.veloxId || '';
       room.hostDisconnectedAtMs = 0;
       broadcastRoom(room, {
         type: 'ROOM_MEMBERS',

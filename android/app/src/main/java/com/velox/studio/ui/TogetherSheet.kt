@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,7 +139,8 @@ fun TogetherSheet(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 10.dp)
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Minimal Header: Title on left, compact tappable VLX-ID chip on right
@@ -455,7 +458,7 @@ fun TogetherSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(together.members, key = { it.id }) { m ->
+                        itemsIndexed(together.members, key = { idx, m -> "${m.id.ifBlank { m.veloxId }}_$idx" }) { _, m ->
                             Text(
                                 text = if (m.isHost) "${m.name} · Host" else m.name,
                                 color = if (m.isHost) pal.accentFg else pal.textPrimary,
@@ -733,7 +736,7 @@ fun TogetherSheet(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (!together.isOnline) {
-                                if (serverUrl.isNotBlank()) {
+                                if (serverUrl.isNotBlank() && accessKey.isNotBlank()) {
                                     viewModel.connectTogetherOnline(serverUrl, accessKey, displayName)
                                 } else {
                                     activeTab = 0

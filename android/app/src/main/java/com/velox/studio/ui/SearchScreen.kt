@@ -93,7 +93,7 @@ fun SearchScreen(
     val activeVideoId = playback.currentTrack?.videoId.orEmpty()
 
     val downloadedIds = remember(tracks) {
-        tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+        tracks.filter { !it.isVideo && it.isDownloaded }.map { it.videoId }.toSet()
     }
     val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -378,6 +378,7 @@ fun SearchScreen(
                             item = item,
                             isOffline = downloadedIds.contains(item.videoId),
                             isPlayingNow = !isVideoItem && activeVideoId == item.videoId,
+                            isAudioActive = playback.isPlaying,
                             showVideoBadge = isVideoItem,
                             onPlay = {
                                 if (isVideoItem) {

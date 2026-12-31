@@ -470,10 +470,34 @@ void TogetherSyncClient::start_poll_loop(std::shared_ptr<std::atomic<bool>> aliv
                     std::lock_guard lk(mutex_);
                     if (session_gen_.load() == gen) {
                         state_.error_message.clear();
-                        apply_room_json_locked(rj->body, false);
+                        apply_room_json_locked(rj->body, !state_.is_host());
                     }
                 }
             }
+            continue;
+        }
+        if (res->status_code == 410) {
+            // Server swept inactive HTTP client after >45s drop: immediately re-register in room!
+            HttpRequest rejoin;
+            rejoin.method = "POST";
+            rejoin.url = base + "/api/room/join";
+            rejoin.headers = {{"Content-Type", "application/json"}, {"X-Velox-Key", key}};
+            rejoin.timeout_ms = 6000L;
+            rejoin.body = nlohmann::json{
+                {"clientId", cid},
+                {"roomCode", room},
+                {"displayName", dname}
+            }.dump();
+            if (auto rj = hc.request(rejoin); rj && rj->status_code == 200) {
+                consecutive_errs = 0;
+                std::lock_guard lk(mutex_);
+                if (session_gen_.load() == gen) {
+                    state_.error_message.clear();
+                    apply_room_json_locked(rj->body, !state_.is_host());
+                }
+                continue;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
             continue;
         }
         if (res->status_code == 404 || res->status_code == 401) {

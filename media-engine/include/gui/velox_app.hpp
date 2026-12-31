@@ -242,7 +242,7 @@ private:
     bool together_host_only_create_{true};
     char together_server_buf_[256]{};
     char together_key_buf_[128]{};
-    char together_room_code_buf_[16]{};
+    char together_room_code_buf_[256]{};
     core::TogetherSyncClient together_sync_;
     double suppress_together_broadcast_until_{0.0};
     double last_together_heartbeat_sec_{0.0};

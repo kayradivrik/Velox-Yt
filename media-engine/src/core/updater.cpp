@@ -298,21 +298,21 @@ Result<std::filesystem::path> UpdateChecker::download_and_verify_update(
     }
     const auto out_path = dest_dir / fname;
 
-    // 1. Download expected SHA256SUMS.txt if published alongside release (FAIL-CLOSED!)
-    std::optional<std::string> expected_sha;
-    if (!info.checksums_download_url.empty()) {
-        HttpRequest csum_req;
-        csum_req.url = info.checksums_download_url;
-        csum_req.method = "GET";
-        csum_req.timeout_ms = 10000;
-        auto cres = http_.request(csum_req, stop);
-        if (!cres || cres->status_code != 200) {
-            return make_error(ErrorCode::TlsError, "Could not fetch SHA256SUMS.txt for update verification");
-        }
-        expected_sha = find_expected_sha256(cres->body, fname);
-        if (!expected_sha.has_value()) {
-            return make_error(ErrorCode::TlsError, "Update asset missing from SHA256SUMS.txt");
-        }
+    // 1. Download expected SHA256SUMS.txt alongside release (STRICT FAIL-CLOSED!)
+    if (info.checksums_download_url.empty()) {
+        return make_error(ErrorCode::TlsError, "Release is missing required SHA256SUMS.txt");
+    }
+    HttpRequest csum_req;
+    csum_req.url = info.checksums_download_url;
+    csum_req.method = "GET";
+    csum_req.timeout_ms = 10000;
+    auto cres = http_.request(csum_req, stop);
+    if (!cres || cres->status_code != 200) {
+        return make_error(ErrorCode::TlsError, "Could not fetch SHA256SUMS.txt for update verification");
+    }
+    const auto expected_sha = find_expected_sha256(cres->body, fname);
+    if (!expected_sha.has_value()) {
+        return make_error(ErrorCode::TlsError, "Update asset missing from SHA256SUMS.txt");
     }
 
     // 2. Stream installer directly to disk while computing SHA-256 on the fly

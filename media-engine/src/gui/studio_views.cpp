@@ -4724,9 +4724,9 @@ void VeloxApp::render_together_modal() {
             ImGui::SetNextItemWidth(inner_w - join_btn_w - 8.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
             const bool enter_join = ImGui::InputTextWithHint(
-                "##tog_join_code", tr ? "6 haneli oda kodu..." : "6-digit room code...",
+                "##tog_join_code", tr ? "6 haneli oda kodu veya Jam linki..." : "6-digit code or Jam link...",
                 together_room_code_buf_, sizeof(together_room_code_buf_),
-                ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::PopStyleVar();
             ImGui::SameLine(0.0f, 8.0f);
             if (draw_ghost_button(tr ? "Katıl" : "Join", ImVec2(join_btn_w, 38.0f)) || enter_join) {

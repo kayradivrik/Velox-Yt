@@ -315,11 +315,12 @@ fun SyncedLyricsView(
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Share, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        val shareFg = if (selectedIndices.isNotEmpty()) pal.accentFg else Color.White
+                        Icon(Icons.Rounded.Share, null, tint = shareFg, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (isEnglish) "Share (${selectedIndices.size}/4)" else "Paylaş (${selectedIndices.size}/4)",
-                            color = Color.White,
+                            color = shareFg,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )

@@ -10,8 +10,10 @@ import com.velox.studio.data.UpdateInfo
 import com.velox.studio.data.YouTubeClientProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -94,7 +96,7 @@ class YouTubeEngine(
 
     // In-flight extraction deduplication: tapping a song while predictive prefetch is already
     // halfway done awaits the SAME network call instead of firing a duplicate request!
-    private val extractInFlight = ConcurrentHashMap<String, CompletableDeferred<Result<ExtractedMedia>>>()
+    private val extractInFlight = ConcurrentHashMap<String, Deferred<Result<ExtractedMedia>>>()
 
     // Thread-safe 30-minute in-memory LRU cache of ArtistProfileData (24 artists) for 0ms repeat opens!
     private data class CachedArtistEntry(val data: ArtistProfileData, val fetchedAtMs: Long)
@@ -1648,36 +1650,23 @@ class YouTubeEngine(
                 VeloxLog.info("YouTubeEngine", "Instant cache hit for $videoId (0ms)", "EXTRACT_CACHE")
                 return@withContext Result.success(cached)
             }
-            // Join any already-in-flight extraction (e.g. predictive prefetch!) instead of duplicating HTTP work
-            extractInFlight[videoId]?.let { existing ->
-                return@withContext existing.await()
+            // Share an engineScope-owned Deferred so cancelling Caller A NEVER poisons Caller B!
+            val shared = extractInFlight.computeIfAbsent(videoId) {
+                engineScope.async {
+                    try {
+                        extractInternal(videoId, forceFresh = false)
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        Result.failure(t)
+                    }
+                }.also { def ->
+                    def.invokeOnCompletion { extractInFlight.remove(videoId, def) }
+                }
             }
+            return@withContext shared.await()
         }
 
-        val deferred = CompletableDeferred<Result<ExtractedMedia>>()
-        val registered = if (!forceFresh) (extractInFlight.putIfAbsent(videoId, deferred) == null) else false
-        if (!forceFresh && !registered) {
-            extractInFlight[videoId]?.let { return@withContext it.await() }
-        }
-
-        try {
-            val result = extractInternal(videoId, forceFresh)
-            if (registered) deferred.complete(result)
-            result
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            // Never poison other callers waiting on the shared in-flight extraction!
-            if (registered) {
-                extractInFlight.remove(videoId, deferred)
-                deferred.cancel(ce)
-            }
-            throw ce
-        } catch (t: Throwable) {
-            val fail = Result.failure<ExtractedMedia>(t)
-            if (registered) deferred.complete(fail)
-            fail
-        } finally {
-            if (registered) extractInFlight.remove(videoId, deferred)
-        }
+        extractInternal(videoId, forceFresh = true)
     }
 
     private suspend fun extractInternal(videoId: String, forceFresh: Boolean): Result<ExtractedMedia> {

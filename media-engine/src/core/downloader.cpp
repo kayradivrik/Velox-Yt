@@ -249,10 +249,14 @@ std::optional<std::filesystem::path> resolve_output_path(const std::filesystem::
     }
 
     const auto parent = desired.parent_path();
-    const auto stem = desired.stem().string();
-    const auto ext = desired.extension().string();
+    const auto stem_u8 = desired.stem().u8string();
+    const auto ext_u8 = desired.extension().u8string();
     for (int i = 1; i < 10000; ++i) {
-        auto candidate = parent / std::format("{} ({}){}", stem, i, ext);
+        const std::string suffix = std::format(" ({})", i);
+        std::u8string name = stem_u8;
+        name.append(reinterpret_cast<const char8_t*>(suffix.data()), suffix.size());
+        name.append(ext_u8);
+        auto candidate = parent / std::filesystem::path(name);
         if (!std::filesystem::exists(candidate, ec)) {
             return candidate;
         }
@@ -336,6 +340,7 @@ Result<std::filesystem::path> SegmentedDownloader::download_single_stream(
             req.byte_range = std::pair<std::uint64_t, std::uint64_t>{downloaded, range_end};
         }
 
+        req.discard_error_body = true;
         const std::uint64_t before_bytes = downloaded;
         last_res = http_.stream(
             req,
@@ -770,6 +775,7 @@ Result<std::filesystem::path> SegmentedDownloader::download(const DownloadTask& 
                             return true;
                         };
 
+                        req.discard_error_body = true;
                         const std::uint64_t done_before = chunk_done;
                         auto res = http_.stream(
                             req,
@@ -812,8 +818,10 @@ Result<std::filesystem::path> SegmentedDownloader::download(const DownloadTask& 
 
                         const bool flushed_ok = flush_local_buf();
 
-                        if (res && flushed_ok && (res->status_code == 206 || res->status_code == 200) &&
-                            chunk_done >= expected_len) {
+                        const bool range_ok = (chunk_start + done_before > 0)
+                            ? (res && res->status_code == 206)
+                            : (res && (res->status_code == 206 || res->status_code == 200));
+                        if (range_ok && flushed_ok && chunk_done >= expected_len) {
                             std::scoped_lock lock(state_mutex);
                             chunks[idx].state = ChunkState::Completed;
                             break;

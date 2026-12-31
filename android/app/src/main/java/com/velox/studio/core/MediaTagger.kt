@@ -133,8 +133,13 @@ class AndroidMediaTagger(
         val mime = when (metadata.ext.lowercase()) {
             "m4a" -> "audio/mp4"
             "mp3" -> "audio/mpeg"
+            "aac" -> "audio/aac"
+            "ogg" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
             "webm" -> if (metadata.isAudio) "audio/webm" else "video/webm"
-            else -> "video/mp4"
+            else -> if (metadata.isAudio) "audio/mp4" else "video/mp4"
         }
         val resolver = context.contentResolver
         val collection = if (metadata.isAudio) {

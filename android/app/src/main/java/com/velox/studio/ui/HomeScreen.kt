@@ -107,7 +107,7 @@ fun HomeScreen(
     val discoverError by viewModel.discoverError.collectAsState()
 
     val downloadedIds = remember(tracks) {
-        tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+        tracks.filter { !it.isVideo && it.isDownloaded }.map { it.videoId }.toSet()
     }
     val isEnglish = settings.language == "en"
     val greeting = remember(isEnglish) { timeGreeting(isEnglish) }
@@ -288,7 +288,8 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(together.onlineUsers, key = { it.veloxId }) { u ->
+                            val uniqueOnline = together.onlineUsers.distinctBy { it.veloxId }
+                            items(uniqueOnline, key = { it.veloxId }) { u ->
                                 val shownName = friendNickMap[u.veloxId]?.ifBlank { u.name } ?: u.name.ifBlank { u.veloxId }
                                 val sameRoom = together.isInRoom && u.roomCode.isNotBlank() && u.roomCode == together.roomCode
                                 val canJoinTheirRoom = u.roomCode.length == 6 && u.roomCode != together.roomCode

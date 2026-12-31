@@ -44,6 +44,8 @@ struct HttpRequest {
     std::optional<std::string> user_agent_override;
     bool send_cookies{true};
     bool send_cookie_file{true};
+    bool discard_error_body{false};
+    std::size_t max_body_bytes{32ULL * 1024ULL * 1024ULL};
 };
 
 struct HttpResponse {

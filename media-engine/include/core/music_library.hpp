@@ -96,7 +96,8 @@ public:
     [[nodiscard]] LocalProfile profile() const;
 
     [[nodiscard]] std::string export_backup_json() const;
-    [[nodiscard]] Result<std::size_t> import_backup_json(std::string_view raw_json);
+    [[nodiscard]] Result<std::size_t> import_backup_json(std::string_view raw_json,
+                                                         bool allow_local_paths = true);
 
 private:
     std::filesystem::path path_;

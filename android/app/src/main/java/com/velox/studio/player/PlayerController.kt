@@ -314,9 +314,9 @@ class PlayerController(
                 }
             }
             if (playbackState == Player.STATE_ENDED) {
-                val curVid = _state.value.currentTrack?.videoId.orEmpty()
-                if (curVid.isNotBlank() && crossfadeTriggeredForTrackId == curVid) {
-                    // Already handed off to next track by Crossfade — never double-advance!
+                // Never double-advance if Crossfade already started loading the next track!
+                if (loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId) return
+                if (crossfadeTriggeredForTrackId.isNotBlank() && crossfadeTriggeredForTrackId == loadedVideoId) {
                     return
                 }
                 onTrackEnded()
@@ -448,7 +448,8 @@ class PlayerController(
         progressJob = scope.launch {
             while (isActive) {
                 val ctrl = controller
-                if (ctrl != null && loadedMediaOnce) {
+                val extractingNextTrack = loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId
+                if (ctrl != null && loadedMediaOnce && !extractingNextTrack) {
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L }
                         ?: ((_state.value.currentTrack?.durationSeconds ?: 0L) * 1000L)
@@ -577,14 +578,19 @@ class PlayerController(
      * in VELOX's background Media3 player without polluting YouTube Music Discover history.
      */
     fun playDirectAudioStream(track: LibraryTrack, streamUrl: String, userAgent: String, referer: String = "") {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         loadJob?.cancel()
         val myGen = ++loadGeneration
         consecutiveFailures = 0
         restoredPendingSeekMs = 0L
+        pendingSyncTarget = null
         flushListeningSeconds()
         fadeInJob?.cancel()
         crossfadeTriggeredForTrackId = ""
-        loadingVideoId = ""
+        loadingVideoId = track.videoId
         _state.value = _state.value.copy(
             queue = listOf(track),
             currentIndex = 0,
@@ -623,6 +629,8 @@ class PlayerController(
             }
             if (ctrl != null) {
                 loadedMediaOnce = true
+                loadedVideoId = track.videoId
+                if (loadingVideoId == track.videoId) loadingVideoId = ""
                 ctrl.volume = _state.value.volume
                 ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
                 ctrl.setMediaItem(mediaItem)
@@ -742,7 +750,10 @@ class PlayerController(
 
         flushListeningSeconds()
         fadeInJob?.cancel()
-        crossfadeTriggeredForTrackId = ""
+        // Keep crossfadeTriggeredForTrackId intact while Track A finishes its last ~450ms;
+        // it is cleared atomically once ctrl.setMediaItem() swaps in the new track!
+        val shouldAutoPlay = pendingAutoPlayAfterLoad
+        pendingAutoPlayAfterLoad = true
         loadingVideoId = activeTrack.videoId
         _state.value = _state.value.copy(
             currentIndex = index,
@@ -774,7 +785,7 @@ class PlayerController(
                 artist = activeTrack.artist,
                 durationSeconds = activeTrack.durationSeconds,
                 thumbnailUrl = activeTrack.thumbnailUrl,
-                isPlaying = pendingAutoPlayAfterLoad,
+                isPlaying = shouldAutoPlay,
                 positionMs = initialSeekMs,
                 isHeartbeat = false,
                 nextVideoId = computeUpcomingNextVideoId(index)
@@ -845,6 +856,7 @@ class PlayerController(
             if (ctrl != null) {
                 loadedMediaOnce = true
                 loadedVideoId = activeTrack.videoId
+                crossfadeTriggeredForTrackId = ""
                 if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
                 ctrl.volume = if (pendingFadeIn) (_state.value.volume * 0.08f) else _state.value.volume
                 ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
@@ -853,11 +865,10 @@ class PlayerController(
                 if (initialSeekMs > 0L) {
                     ctrl.seekTo(initialSeekMs)
                 }
-                if (pendingAutoPlayAfterLoad) {
+                if (shouldAutoPlay) {
                     ctrl.play()
                 } else {
                     ctrl.pause()
-                    pendingAutoPlayAfterLoad = true
                 }
                 broadcastTogetherStateIfAllowed(isHeartbeat = false)
                 pushFriendNowPlayingPresence()
@@ -1001,6 +1012,8 @@ class PlayerController(
         val client = togetherClient ?: return
         if (!client.state.value.canControlPlayback) return
         if (System.currentTimeMillis() < suppressSyncBroadcastUntilMs) return
+        // Never broadcast Track B's videoId with Track A's old ExoPlayer position while extracting!
+        if (loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId) return
         val cur = _state.value.currentTrack ?: return
         val pos = if (loadedMediaOnce) {
             controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs

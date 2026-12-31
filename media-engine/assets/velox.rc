@@ -10,11 +10,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "VELOX Media Labs"
             VALUE "FileDescription",  "VELOX Native C++20 Media Extractor & Downloader Engine"
-            VALUE "FileVersion",      "7.3.0.0"
+            VALUE "FileVersion",      "7.3.1.0"
             VALUE "InternalName",     "velox"
             VALUE "OriginalFilename", "velox.exe"
             VALUE "ProductName",      "VELOX Studio"
-            VALUE "ProductVersion",   "7.3.0"
+            VALUE "ProductVersion",   "7.3.1"
         END
     END
     BLOCK "VarFileInfo"

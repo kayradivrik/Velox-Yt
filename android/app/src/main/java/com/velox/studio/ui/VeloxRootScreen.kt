@@ -196,6 +196,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     LaunchedEffect(openTogetherSignal) {
         if (openTogetherSignal > 0) {
             showTogetherSheet = true
+            viewModel.consumeOpenTogetherSignal()
         }
     }
 
@@ -267,7 +268,6 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
             modifier = Modifier.fillMaxSize(),
             containerColor = pal.bgCanvas,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 Column(
                     modifier = Modifier
@@ -471,7 +471,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         if (showNowPlaying && playback.currentTrack != null) {
             val curTrack = playback.currentTrack!!
             val isOfflineReady = curTrack.isDownloaded || libraryTracks.any {
-                it.videoId == curTrack.videoId && !it.isVideo && !it.isMissing
+                it.videoId == curTrack.videoId && !it.isVideo && it.isDownloaded
             }
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -702,6 +702,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     onDownloadAll = { pl ->
                         viewModel.downloadBatchAudio(pl.items, pl.title)
                         viewModel.dismissPlaylistInspector()
+                        artistStack = emptyList()
                         selectedTab = 3
                     },
                     onClose = { viewModel.dismissPlaylistInspector() }
@@ -738,6 +739,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     },
                     onPickOption = { media, opt ->
                         viewModel.startOptionDownload(media, opt)
+                        artistStack = emptyList()
                         selectedTab = 3
                     },
                     onClose = { viewModel.dismissInspector() }
@@ -973,6 +975,15 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         if (splashFinished && !settings.profileCompleted) {
             ProfileSetupScreen(viewModel = viewModel, strings = strings)
         }
+
+        // Top-level SnackbarHost so banners & Undo stay visible above Artist/CarMode/Video/Onboarding overlays!
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp)
+        )
 
         // Precision VELOX Launch Intro Animation (runs once per cold launch while Home pre-fetches)
         if (!splashFinished) {
@@ -2157,7 +2168,7 @@ private fun QueueAndSimilarSheet(
     val pal = LocalVeloxPalette.current
     val tracks by viewModel.libraryStore.tracks.collectAsState()
     val downloadedIds = remember(tracks) {
-        tracks.filter { !it.isVideo && !it.isMissing }.map { it.videoId }.toSet()
+        tracks.filter { !it.isVideo && it.isDownloaded }.map { it.videoId }.toSet()
     }
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
 

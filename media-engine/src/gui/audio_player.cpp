@@ -467,6 +467,15 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
             av_dict_set(&opts, "reconnect", "1", 0);
             av_dict_set(&opts, "reconnect_streamed", "1", 0);
             av_dict_set(&opts, "reconnect_delay_max", "4", 0);
+            av_dict_set(&opts, "rw_timeout", "10000000", 0);
+        }
+        fmt_ctx = avformat_alloc_context();
+        if (fmt_ctx) {
+            fmt_ctx->interrupt_callback.callback = [](void* opaque) -> int {
+                auto* flag = static_cast<std::atomic<bool>*>(opaque);
+                return (flag && flag->load(std::memory_order_relaxed)) ? 1 : 0;
+            };
+            fmt_ctx->interrupt_callback.opaque = &stop_worker_;
         }
         const int rc = avformat_open_input(&fmt_ctx, media_url.c_str(), nullptr, &opts);
         av_dict_free(&opts);
@@ -539,6 +548,7 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
     if (avcodec_open2(dec_ctx, dec, nullptr) < 0) {
         avcodec_free_context(&dec_ctx);
         avformat_close_input(&fmt_ctx);
+        fail_init("Failed to open audio decoder");
         return;
     }
 

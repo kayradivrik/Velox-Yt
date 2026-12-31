@@ -167,10 +167,17 @@ class UniversalMediaExtractor(
                 )
             }
 
-            val segments = lines
+            val initSegments = lines
+                .filter { it.startsWith("#EXT-X-MAP:", ignoreCase = true) }
+                .mapNotNull { line ->
+                    Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { resolveRelativeUrl(baseUrl, it) }
+                }
+            val mediaSegments = lines
                 .filterNot { it.startsWith("#") }
                 .map { resolveRelativeUrl(baseUrl, it) }
-            return ParsedHls(isMaster = false, segments = segments)
+            return ParsedHls(isMaster = false, segments = initSegments + mediaSegments)
         }
 
         /** Pure parser for Bandcamp HTML (`data-tralbum` JSON + `og:image`). */

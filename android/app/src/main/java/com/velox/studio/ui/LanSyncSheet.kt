@@ -698,11 +698,14 @@ fun LanSyncSheet(
                                         },
                                         onValueChangeFinished = {
                                             val curPos = dragSeekMs
-                                            isDraggingSeek = false
                                             scope.launch {
-                                                LanSyncClient.sendConnectCommand(
-                                                    ipText, portNum, pinText, "seek", positionMs = curPos
-                                                ).onSuccess { pcState = it }
+                                                try {
+                                                    LanSyncClient.sendConnectCommand(
+                                                        ipText, portNum, pinText, "seek", positionMs = curPos
+                                                    ).onSuccess { pcState = it }
+                                                } finally {
+                                                    isDraggingSeek = false
+                                                }
                                             }
                                         },
                                         colors = SliderDefaults.colors(
@@ -792,11 +795,16 @@ fun LanSyncSheet(
                                             dragVol = v
                                         },
                                         onValueChangeFinished = {
-                                            isDraggingVol = false
+                                            val targetVol = dragVol
+                                            pcState = activePc.copy(volume = targetVol)
                                             scope.launch {
-                                                LanSyncClient.sendConnectCommand(
-                                                    ipText, portNum, pinText, "volume", volume = dragVol
-                                                ).onSuccess { pcState = it }
+                                                try {
+                                                    LanSyncClient.sendConnectCommand(
+                                                        ipText, portNum, pinText, "volume", volume = targetVol
+                                                    ).onSuccess { pcState = it }
+                                                } finally {
+                                                    isDraggingVol = false
+                                                }
                                             }
                                         },
                                         colors = SliderDefaults.colors(
@@ -1048,7 +1056,7 @@ fun LanSyncSheet(
                                         modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        items(activeCatalog.tracks, key = { it.id }) { item ->
+                                        items(activeCatalog.tracks.distinctBy { it.id }, key = { it.id }) { item ->
                                             val exists = item.videoId in localIds
                                             Row(
                                                 modifier = Modifier
@@ -1214,7 +1222,7 @@ fun LanSyncSheet(
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(sharedFiles, key = { it.name }) { rf ->
+                                items(sharedFiles.distinctBy { it.name }, key = { it.name }) { rf ->
                                     val icon = when (rf.extension) {
                                         "kdbx" -> Icons.Rounded.Key
                                         "jpg", "jpeg", "png", "webp", "heic" -> Icons.Rounded.Image
