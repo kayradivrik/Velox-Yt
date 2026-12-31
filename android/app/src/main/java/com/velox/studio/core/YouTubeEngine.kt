@@ -792,9 +792,9 @@ class YouTubeEngine(
                     val preferMp4 = vf.container == "mp4"
                     // Strictly pair compatible containers for Android MediaMuxer (mp4+m4a or webm+webm)
                     val matchingAudio = if (preferMp4) {
-                        audioOnly.firstOrNull { it.container == "m4a" || it.container == "mp4" }
+                        audios.filter { it.container == "m4a" || it.container == "mp4" }.maxByOrNull { it.bitrate }
                     } else {
-                        audioOnly.firstOrNull { it.container == "webm" }
+                        audios.filter { it.container == "webm" }.maxByOrNull { it.bitrate }
                     }
                     val af = matchingAudio ?: pickAudio(preferMp4)
                     val outExt = when {
