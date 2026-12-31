@@ -51,6 +51,14 @@ if (!ALLOW_PUBLIC_OPEN && ACCESS_KEY.length < 16) {
 }
 
 const VELOX_ID_RE = /^VLX-[A-Z0-9]{4,8}$/;
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err?.stack || err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
 
 // Ephemeral in-memory state ONLY — ZERO disk writes, ZERO media files, ZERO DB.
 const rooms = new Map();           // roomCode -> { code, hostId, hostOnlyControl, members: Map, state, seq, updatedAt, waiters: Set }
@@ -192,10 +200,18 @@ function broadcastRoom(room, obj, excludeClientId = null) {
   wakeHttpWaiters(room);
 }
 
+function sanitizeHexColor(raw) {
+  const clean = String(raw || '').trim();
+  return HEX_COLOR_RE.test(clean) ? clean.toUpperCase() : '';
+}
+
 function presencePayloadFor(c) {
   return {
     veloxId: c.veloxId,
     name: c.name,
+    bio: c.bio || '',
+    statusBadge: c.statusBadge || '',
+    avatarRingHex: c.avatarRingHex || '',
     online: true,
     roomCode: c.roomCode || '',
     trackTitle: c.nowPlayingTitle || '',
@@ -204,13 +220,56 @@ function presencePayloadFor(c) {
   };
 }
 
+function sendOnlineDirectoryTo(client) {
+  if (!client.ws || !client.authenticated) return;
+  const users = [];
+  for (const other of onlineByVeloxId.values()) {
+    if (other.id === client.id) continue;
+    if (!other.ws || other.ws.readyState !== WebSocket.OPEN) continue;
+    users.push(presencePayloadFor(other));
+  }
+  safeSend(client.ws, {
+    type: 'ONLINE_USERS_SNAPSHOT',
+    users,
+    serverTimeMs: nowMs()
+  });
+}
+
+function broadcastOnlineDirectory() {
+  const now = nowMs();
+  const active = [];
+  for (const c of onlineByVeloxId.values()) {
+    if (c.authenticated && c.ws && c.ws.readyState === WebSocket.OPEN) {
+      active.push(c);
+    }
+  }
+  for (const recipient of active) {
+    const users = [];
+    for (const other of active) {
+      if (other.id === recipient.id) continue;
+      users.push(presencePayloadFor(other));
+    }
+    safeSend(recipient.ws, {
+      type: 'ONLINE_USERS_SNAPSHOT',
+      users,
+      serverTimeMs: now
+    });
+  }
+}
+
 function notifyWatchersOf(targetClient, isOnline) {
   if (!targetClient.veloxId) return;
+  // Never let a superseded/replaced zombie socket overwrite live presence of the active socket!
+  const current = onlineByVeloxId.get(targetClient.veloxId);
+  if (isOnline && current && current.id !== targetClient.id) return;
   const payload = isOnline
     ? presencePayloadFor(targetClient)
     : {
         veloxId: targetClient.veloxId,
         name: targetClient.name,
+        bio: '',
+        statusBadge: '',
+        avatarRingHex: '',
         online: false,
         roomCode: '',
         trackTitle: '',
@@ -228,6 +287,7 @@ function notifyWatchersOf(targetClient, isOnline) {
       });
     }
   }
+  broadcastOnlineDirectory();
 }
 
 function sendWatchSnapshotTo(client) {
@@ -454,6 +514,10 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
   if (!nextState.videoId) return { error: 'videoId required' };
 
   room.state = nextState;
+  const presenceChanged =
+    client.nowPlayingTitle !== nextState.title ||
+    client.nowPlayingArtist !== nextState.artist ||
+    client.isPlaying !== nextState.isPlaying;
   client.nowPlayingTitle = nextState.title;
   client.nowPlayingArtist = nextState.artist;
   client.isPlaying = nextState.isPlaying;
@@ -463,7 +527,7 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
     state: nextState,
     serverTimeMs: serverNow
   }, client.id);
-  if (!isHeartbeat) {
+  if (!isHeartbeat || presenceChanged) {
     notifyWatchersOf(client, true);
   }
   return { room };
@@ -787,6 +851,9 @@ wss.on('connection', (ws, req) => {
     id: crypto.randomUUID().slice(0, 12),
     veloxId: '',
     name: 'Listener',
+    bio: '',
+    statusBadge: '',
+    avatarRingHex: '',
     authenticated: false,
     roomCode: null,
     nowPlayingTitle: '',
@@ -830,6 +897,9 @@ wss.on('connection', (ws, req) => {
     }
     const cleanName = String(msg.displayName || '').trim().slice(0, 24);
     if (cleanName) client.name = cleanName;
+    if (typeof msg.bio === 'string') client.bio = msg.bio.trim().slice(0, 48);
+    if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
+    if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
     if (Array.isArray(msg.friendIds)) {
       client.watchList.clear();
       for (const rawId of msg.friendIds.slice(0, 32)) {
@@ -884,6 +954,7 @@ wss.on('connection', (ws, req) => {
         serverTimeMs: nowMs()
       });
       sendWatchSnapshotTo(client);
+      sendOnlineDirectoryTo(client);
       notifyWatchersOf(client, true);
       return;
     }
@@ -910,11 +981,26 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
-    if (type === 'UPDATE_PRESENCE') {
-      client.nowPlayingTitle = String(msg.trackTitle || '').slice(0, 120);
-      client.nowPlayingArtist = String(msg.trackArtist || '').slice(0, 80);
-      client.isPlaying = Boolean(msg.isPlaying);
+    if (type === 'UPDATE_PROFILE') {
+      const cleanName = String(msg.displayName || '').trim().slice(0, 24);
+      if (cleanName) client.name = cleanName;
+      if (typeof msg.bio === 'string') client.bio = msg.bio.trim().slice(0, 48);
+      if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
+      if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
       notifyWatchersOf(client, true);
+      return;
+    }
+
+    if (type === 'UPDATE_PRESENCE') {
+      const nextTitle = String(msg.trackTitle || '').slice(0, 120);
+      const nextArtist = String(msg.trackArtist || '').slice(0, 80);
+      const nextPlaying = Boolean(msg.isPlaying);
+      if (client.nowPlayingTitle !== nextTitle || client.nowPlayingArtist !== nextArtist || client.isPlaying !== nextPlaying) {
+        client.nowPlayingTitle = nextTitle;
+        client.nowPlayingArtist = nextArtist;
+        client.isPlaying = nextPlaying;
+        notifyWatchersOf(client, true);
+      }
       return;
     }
 
@@ -974,6 +1060,8 @@ wss.on('connection', (ws, req) => {
         type: 'ROOM_INVITE',
         fromName: client.name,
         fromVeloxId: client.veloxId,
+        fromStatusBadge: client.statusBadge || '',
+        fromAvatarRingHex: client.avatarRingHex || '',
         roomCode: code,
         trackTitle: String(msg.trackTitle || client.nowPlayingTitle || '').slice(0, 120),
         serverTimeMs: nowMs()
@@ -1030,7 +1118,10 @@ wss.on('connection', (ws, req) => {
     }
   });
 
+  let cleanedUp = false;
   function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
     clearTimeout(authTimer);
     leaveCurrentRoom(client, { explicit: false });
     if (client.veloxId && onlineByVeloxId.get(client.veloxId)?.id === client.id) {
@@ -1094,7 +1185,10 @@ const sweepInterval = setInterval(() => {
 
 wss.on('close', () => clearInterval(sweepInterval));
 
+httpServer.keepAliveTimeout = 65_000;
+httpServer.headersTimeout = 66_000;
+
 httpServer.listen(PORT, HOST, () => {
   const mode = ALLOW_PUBLIC_OPEN ? 'LOCAL-OPEN' : 'PRIVATE FAIL-CLOSED (ACCESS_KEY enforced)';
-  console.log(`VELOX Together + Friends Relay v3.5.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
+  console.log(`VELOX Together + Friends Relay v3.6.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
 });

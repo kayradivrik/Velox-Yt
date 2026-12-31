@@ -603,9 +603,17 @@ class LibraryStore(private val baseDir: File) {
     }
 
     @Synchronized
-    fun updateProfile(name: String, bio: String, markCompleted: Boolean = true) {
+    fun updateProfile(
+        name: String,
+        bio: String,
+        statusBadge: String = _settings.value.profileStatusBadge,
+        avatarRingHex: String = _settings.value.profileAvatarRingHex,
+        markCompleted: Boolean = true
+    ) {
         val cleanName = name.trim().replace(Regex("\\s+"), " ").take(28)
         val cleanBio = bio.trim().replace(Regex("\\s+"), " ").take(48)
+        val cleanBadge = statusBadge.trim().take(28)
+        val cleanRing = avatarRingHex.trim().uppercase().takeIf { Regex("^#[0-9A-F]{6}$").matches(it) }.orEmpty()
         updateSettings { cur ->
             val syncDisplay = if (cleanName.isNotBlank() && (cur.togetherDisplayName.isBlank() || cur.togetherDisplayName == "VELOX" || cur.togetherDisplayName == cur.profileName)) {
                 cleanName.take(24)
@@ -615,6 +623,8 @@ class LibraryStore(private val baseDir: File) {
             cur.copy(
                 profileName = cleanName,
                 profileBio = cleanBio,
+                profileStatusBadge = cleanBadge,
+                profileAvatarRingHex = cleanRing,
                 profileCompleted = cur.profileCompleted || markCompleted,
                 togetherDisplayName = syncDisplay
             )

@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,10 +91,15 @@ fun TogetherSheet(
     val pendingJamCode by viewModel.pendingJamJoinCode.collectAsState()
     val isTr = settings.language != "en"
 
-    // 0 = Room (default, simplest), 1 = Friends
-    var activeTab by remember { mutableIntStateOf(if (friends.isNotEmpty() && !together.isInRoom && pendingJamCode.isBlank()) 1 else 0) }
+    // 0 = Room, 1 = Active & Friends (auto-select Friends tab if anyone is online and user isn't in a room yet!)
+    var activeTab by remember {
+        mutableIntStateOf(
+            if ((together.onlineUsers.isNotEmpty() || friends.isNotEmpty()) && !together.isInRoom && pendingJamCode.isBlank()) 1 else 0
+        )
+    }
     var showServerDrawer by remember { mutableStateOf(settings.togetherServerUrl.isBlank() || (pendingJamCode.isNotBlank() && settings.togetherAccessKey.isBlank())) }
     var showAddFriend by remember { mutableStateOf(false) }
+    var showServerPassword by remember { mutableStateOf(false) }
 
     var serverUrl by remember(settings.togetherServerUrl) { mutableStateOf(settings.togetherServerUrl) }
     var accessKey by remember(settings.togetherAccessKey) { mutableStateOf(settings.togetherAccessKey) }
@@ -192,9 +200,14 @@ fun TogetherSheet(
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val friendsTabLabel = if (together.onlineUsers.isNotEmpty()) {
+                if (isTr) "Aktif (${together.onlineUsers.size})" else "Active (${together.onlineUsers.size})"
+            } else {
+                "${strings.friendsTab} (${friends.size})"
+            }
             listOf(
                 0 to (if (isTr) "Oda" else "Room"),
-                1 to "${strings.friendsTab} (${friends.size})"
+                1 to friendsTabLabel
             ).forEach { (idx, label) ->
                 val active = activeTab == idx
                 Box(
@@ -647,7 +660,17 @@ fun TogetherSheet(
                                     onValueChange = { accessKey = it },
                                     label = { Text(if (isTr) "Şifre" else "Password", fontSize = 11.sp) },
                                     singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
+                                    visualTransformation = if (showServerPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showServerPassword = !showServerPassword }) {
+                                            Icon(
+                                                imageVector = if (showServerPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                tint = pal.textMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
                                     colors = innerFieldColors,
                                     shape = RoundedCornerShape(11.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -805,36 +828,146 @@ fun TogetherSheet(
                 }
             }
 
-            if (friends.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 26.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (isTr) "Henüz arkadaş yok" else "No friends yet",
-                        color = pal.textMuted,
-                        fontSize = 13.sp
-                    )
-                }
-            } else {
+            val friendNickMap = remember(friends) { friends.associate { it.veloxId to it.nickname } }
+            val onlineUsers = together.onlineUsers
+            val onlineIds = remember(onlineUsers) { onlineUsers.map { it.veloxId }.toSet() }
+            val offlineSavedFriends = remember(friends, onlineIds) {
+                friends.filterNot { onlineIds.contains(it.veloxId) }
+            }
+
+            if (onlineUsers.isNotEmpty()) {
+                Text(
+                    text = if (isTr) "Şu An Aktif (${onlineUsers.size})" else "Active Now (${onlineUsers.size})",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(pal.bgCanvas)
                 ) {
-                    friends.forEachIndexed { idx, friend ->
-                        val pres = together.friendPresence[friend.veloxId]
-                        val isOnline = pres?.online == true
-                        val inRoomCode = pres?.roomCode.orEmpty()
+                    onlineUsers.forEachIndexed { idx, user ->
+                        val shownName = friendNickMap[user.veloxId]?.ifBlank { user.name } ?: user.name.ifBlank { user.veloxId }
+                        val inRoomCode = user.roomCode
+                        val sameRoom = together.isInRoom && inRoomCode.isNotBlank() && inRoomCode == together.roomCode
+                        val canJoinRoom = inRoomCode.length == 6 && inRoomCode != together.roomCode
                         val subtitle = when {
-                            isOnline && !pres?.trackTitle.isNullOrBlank() -> "♪ ${pres?.trackTitle}"
-                            isOnline -> strings.friendsOnline
-                            else -> friend.veloxId
+                            user.trackTitle.isNotBlank() -> "♪ ${user.trackTitle}"
+                            sameRoom -> if (isTr) "Seninle aynı odada" else "In your Jam"
+                            canJoinRoom -> if (isTr) "Jam odasında · #$inRoomCode" else "In Jam · #$inRoomCode"
+                            user.statusBadge.isNotBlank() && user.bio.isNotBlank() -> "${user.statusBadge} · ${user.bio}"
+                            user.statusBadge.isNotBlank() -> user.statusBadge
+                            user.bio.isNotBlank() -> user.bio
+                            else -> strings.friendsOnline
                         }
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box {
+                                VeloxAvatar(
+                                    avatarPath = "",
+                                    displayName = shownName,
+                                    ringHex = user.avatarRingHex,
+                                    size = 40.dp,
+                                    showBorder = false
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = shownName,
+                                    color = pal.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitle,
+                                    color = if (user.trackTitle.isNotBlank() || sameRoom) Color(0xFF4ADE80) else pal.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (sameRoom) {
+                                Text(
+                                    text = if (isTr) "Odadasın" else "In Room",
+                                    color = Color(0xFF4ADE80),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0x2222C55E))
+                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            } else {
+                                val actionLabel = if (canJoinRoom) strings.togetherJoinRoom else strings.inviteFriendBtn
+                                Text(
+                                    text = actionLabel,
+                                    color = pal.accentFg,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(pal.accentBg)
+                                        .clickable {
+                                            VeloxHaptics.confirm(view)
+                                            if (canJoinRoom) {
+                                                viewModel.joinTogetherRoom(serverUrl, accessKey, inRoomCode, displayName)
+                                                activeTab = 0
+                                            } else {
+                                                viewModel.inviteFriendToListen(user.veloxId)
+                                                activeTab = 0
+                                            }
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                        if (idx < onlineUsers.lastIndex) {
+                            HorizontalDivider(
+                                color = pal.border.copy(alpha = 0.45f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 66.dp, end = 14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (offlineSavedFriends.isNotEmpty()) {
+                if (onlineUsers.isNotEmpty()) {
+                    Text(
+                        text = if (isTr) "Çevrimdışı" else "Offline",
+                        color = pal.textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(pal.bgCanvas)
+                ) {
+                    offlineSavedFriends.forEachIndexed { idx, friend ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -848,7 +981,7 @@ fun TogetherSheet(
                                         .size(10.dp)
                                         .align(Alignment.BottomEnd)
                                         .clip(CircleShape)
-                                        .background(if (isOnline) Color(0xFF22C55E) else pal.textMuted.copy(alpha = 0.45f))
+                                        .background(pal.textMuted.copy(alpha = 0.45f))
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
@@ -862,36 +995,11 @@ fun TogetherSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = subtitle,
-                                    color = if (isOnline) Color(0xFF4ADE80) else pal.textMuted,
+                                    text = friend.veloxId,
+                                    color = pal.textMuted,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isOnline) {
-                                val actionLabel = if (inRoomCode.length == 6 && inRoomCode != together.roomCode) {
-                                    strings.togetherJoinRoom
-                                } else {
-                                    strings.inviteFriendBtn
-                                }
-                                Text(
-                                    text = actionLabel,
-                                    color = pal.accentFg,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(pal.accentBg)
-                                        .clickable {
-                                            VeloxHaptics.tick(view)
-                                            if (inRoomCode.length == 6 && inRoomCode != together.roomCode) {
-                                                viewModel.joinTogetherRoom(serverUrl, accessKey, inRoomCode, displayName)
-                                            } else {
-                                                viewModel.inviteFriendToListen(friend.veloxId)
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
                             IconButton(
@@ -904,7 +1012,7 @@ fun TogetherSheet(
                                 Icon(Icons.Rounded.DeleteOutline, null, tint = pal.textMuted, modifier = Modifier.size(17.dp))
                             }
                         }
-                        if (idx < friends.lastIndex) {
+                        if (idx < offlineSavedFriends.lastIndex) {
                             HorizontalDivider(
                                 color = pal.border.copy(alpha = 0.45f),
                                 thickness = 0.5.dp,
@@ -912,6 +1020,26 @@ fun TogetherSheet(
                             )
                         }
                     }
+                }
+            }
+
+            if (onlineUsers.isEmpty() && offlineSavedFriends.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (together.isOnline) {
+                            if (isTr) "Şu an sunucuda başka aktif kimse yok" else "No one else is active on your server right now"
+                        } else {
+                            if (isTr) "Sunucuna bağlandığında aktif kişiler burada görünür" else "Connect your server to see active friends here"
+                        },
+                        color = pal.textMuted,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }

@@ -158,6 +158,7 @@ fun SettingsScreen(
             VeloxAvatar(
                 avatarPath = settings.profileAvatarPath,
                 displayName = settings.profileName,
+                ringHex = settings.profileAvatarRingHex,
                 size = 48.dp
             )
             Spacer(Modifier.width(14.dp))
@@ -170,8 +171,12 @@ fun SettingsScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val profileSub = listOf(settings.profileStatusBadge, settings.profileBio)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                    .ifBlank { strings.profileSectionHeader }
                 Text(
-                    text = settings.profileBio.ifBlank { strings.profileSectionHeader },
+                    text = profileSub,
                     color = pal.textMuted,
                     fontSize = 13.sp,
                     maxLines = 1,

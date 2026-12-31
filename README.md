@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v7.2.0-dc2626?style=flat-square" alt="Release v7.2.0" /></a>
+  <a href="https://github.com/kayradivrik/Velox-Yt/releases/latest"><img src="https://img.shields.io/badge/release-v7.3.0-dc2626?style=flat-square" alt="Release v7.3.0" /></a>
   <a href="https://github.com/kayradivrik/Velox-Yt/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/kayradivrik/Velox-Yt/release.yml?style=flat-square&label=CI%20%28Win%20%7C%20Linux%20%7C%20Android%29" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20DX11%20%2B%20FFmpeg%208.1-18181b?style=flat-square" alt="C++20" />
   <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20Media3-16a34a?style=flat-square" alt="Android" />
@@ -21,14 +21,14 @@
 
 ---
 
-## Downloads (`v7.2.0`)
+## Downloads (`v7.3.0`)
 
 | Platform | Package | What's Included | Download |
 |---|---|---|---|
-| **Windows x64** | `VELOX-Setup-v7.2.0-win64.exe` | Full DirectX 11 Music & Video Studio, CLI, VELOX Connect & Inno Setup installer | [**Installer (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.2.0/VELOX-Setup-v7.2.0-win64.exe) |
-| **Windows x64** | `VELOX-v7.2.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`, self-contained TLS) | [**Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.2.0/VELOX-v7.2.0-win64-portable.zip) |
-| **Android 8.0+** | `VELOX-v7.2.0-android.apk` | Personal Music Studio, 1080p/4K PiP Video, VELOX Connect, Android Auto & 5-Band EQ | [**Android (.apk)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.2.0/VELOX-v7.2.0-android.apk) |
-| **Linux x64** | `VELOX-v7.2.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg muxing | [**Linux CLI (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.2.0/VELOX-v7.2.0-linux-x64.tar.gz) |
+| **Windows x64** | `VELOX-Setup-v7.3.0-win64.exe` | Full DirectX 11 Music & Video Studio, CLI, VELOX Connect & Inno Setup installer | [**Installer (.exe)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.3.0/VELOX-Setup-v7.3.0-win64.exe) |
+| **Windows x64** | `VELOX-v7.3.0-win64-portable.zip` | Zero-install portable bundle (`velox_gui.exe` + `velox.exe`, self-contained TLS) | [**Portable (.zip)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.3.0/VELOX-v7.3.0-win64-portable.zip) |
+| **Android 8.0+** | `VELOX-v7.3.0-android.apk` | Personal Music Studio, 1080p/4K PiP Video, VELOX Connect, Android Auto & 5-Band EQ | [**Android (.apk)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.3.0/VELOX-v7.3.0-android.apk) |
+| **Linux x64** | `VELOX-v7.3.0-linux-x64.tar.gz` | Native C++20 CLI binary (`velox`) with HTTP/2, QuickJS-ng & FFmpeg muxing | [**Linux CLI (.tar.gz)**](https://github.com/kayradivrik/Velox-Yt/releases/download/v7.3.0/VELOX-v7.3.0-linux-x64.tar.gz) |
 
 ---
 

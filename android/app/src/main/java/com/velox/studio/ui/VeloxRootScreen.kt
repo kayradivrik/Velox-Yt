@@ -673,6 +673,10 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 ProfileEditSheet(
                     viewModel = viewModel,
                     strings = strings,
+                    onOpenTogether = {
+                        showProfileSheet = false
+                        showTogetherSheet = true
+                    },
                     onDismiss = { showProfileSheet = false }
                 )
             }
@@ -820,33 +824,66 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 8.dp)
+                        .padding(horizontal = 22.dp, vertical = 10.dp)
                         .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = strings.incomingInviteTitle,
-                        color = pal.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp
-                    )
-                    Text(
-                        text = "${inv.fromName} (${inv.fromVeloxId})",
-                        color = pal.textSecondary,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box {
+                            VeloxAvatar(
+                                avatarPath = "",
+                                displayName = inv.fromName,
+                                ringHex = inv.fromAvatarRingHex,
+                                size = 48.dp,
+                                showBorder = false
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = inv.fromName,
+                                color = pal.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(if (isEnglish) "Invited you to listen together" else "Seni birlikte dinlemeye davet etti")
+                                    if (inv.fromStatusBadge.isNotBlank()) append(" · ${inv.fromStatusBadge}")
+                                },
+                                color = pal.textSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     if (inv.trackTitle.isNotBlank()) {
                         Text(
                             text = "♪ ${inv.trackTitle}",
-                            color = pal.accentBg,
+                            color = Color(0xFF4ADE80),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(pal.bgCanvas)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -854,7 +891,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .clip(RoundedCornerShape(13.dp))
                                 .background(pal.bgSurfaceElevated)
                                 .clickable { viewModel.togetherClient.dismissPendingInvite() },
@@ -864,8 +901,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         }
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
+                                .weight(1.3f)
+                                .height(48.dp)
                                 .clip(RoundedCornerShape(13.dp))
                                 .background(pal.accentBg)
                                 .clickable {
@@ -874,7 +911,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(strings.togetherJoinRoom, color = pal.accentFg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = if (isEnglish) "Join & Listen" else "Katıl ve Dinle",
+                                color = pal.accentFg,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                     Spacer(Modifier.height(6.dp))

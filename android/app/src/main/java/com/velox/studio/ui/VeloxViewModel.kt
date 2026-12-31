@@ -207,6 +207,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private var discoverRefreshNonce: Int = 0
     private var eqPersistJob: Job? = null
 
+    private var userManuallyDisconnectedTogether: Boolean = false
+
     init {
         _lastCrashReport.value = app.readLastCrashReport()
         registerConnectivityMonitor()
@@ -217,6 +219,27 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         togetherClient.onInfoBanner = { msg ->
             showBanner(msg)
         }
+        autoConnectTogetherIfConfigured()
+    }
+
+    fun autoConnectTogetherIfConfigured() {
+        if (userManuallyDisconnectedTogether || !_isOnline.value) return
+        val s = libraryStore.settings.value
+        if (s.togetherServerUrl.isBlank() || s.togetherAccessKey.isBlank()) return
+        val cur = togetherClient.state.value
+        if (cur.isOnline || cur.connectionState == com.velox.studio.player.TogetherConnectionState.CONNECTING) return
+        val name = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+        val friendIds = libraryStore.friends.value.map { it.veloxId }
+        togetherClient.connectOnline(
+            serverUrl = s.togetherServerUrl,
+            accessKey = s.togetherAccessKey,
+            myVeloxId = s.myVeloxId,
+            displayName = name,
+            friendIds = friendIds,
+            bio = s.profileBio,
+            statusBadge = s.profileStatusBadge,
+            avatarRingHex = s.profileAvatarRingHex
+        )
     }
 
     private fun registerConnectivityMonitor() {
@@ -229,6 +252,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                     val wasOffline = !_isOnline.value
                     _isOnline.value = true
                     togetherClient.onNetworkAvailable()
+                    autoConnectTogetherIfConfigured()
                     // Auto-heal Discover if it previously failed while offline
                     if (wasOffline && _discoverTracks.value.isEmpty()) {
                         viewModelScope.launch { refreshDiscover() }
@@ -778,29 +802,43 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectTogetherOnline(serverUrl: String, accessKey: String, displayName: String) {
+        userManuallyDisconnectedTogether = false
+        val cleanName = displayName.trim().ifBlank { libraryStore.settings.value.profileName.ifBlank { "VELOX" } }
         libraryStore.updateSettings {
             it.copy(
                 togetherServerUrl = serverUrl.trim(),
                 togetherAccessKey = accessKey.trim(),
-                togetherDisplayName = displayName.trim().ifBlank { "VELOX" }
+                togetherDisplayName = cleanName
             )
         }
-        val myId = libraryStore.settings.value.myVeloxId
+        val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.connectOnline(serverUrl, accessKey, myId, displayName, friendIds)
+        togetherClient.connectOnline(
+            serverUrl = serverUrl,
+            accessKey = accessKey,
+            myVeloxId = s.myVeloxId,
+            displayName = cleanName,
+            friendIds = friendIds,
+            bio = s.profileBio,
+            statusBadge = s.profileStatusBadge,
+            avatarRingHex = s.profileAvatarRingHex
+        )
     }
 
     fun createTogetherRoom(serverUrl: String, accessKey: String, displayName: String, hostOnlyControl: Boolean) {
+        userManuallyDisconnectedTogether = false
+        val cleanName = displayName.trim().ifBlank { libraryStore.settings.value.profileName.ifBlank { "Host" } }
         libraryStore.updateSettings {
             it.copy(
                 togetherServerUrl = serverUrl.trim(),
                 togetherAccessKey = accessKey.trim(),
-                togetherDisplayName = displayName.trim().ifBlank { "Host" }
+                togetherDisplayName = cleanName
             )
         }
-        val myId = libraryStore.settings.value.myVeloxId
+        val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.createRoom(serverUrl, displayName, accessKey, myId, friendIds, hostOnlyControl)
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+        togetherClient.createRoom(serverUrl, cleanName, accessKey, s.myVeloxId, friendIds, hostOnlyControl)
         viewModelScope.launch {
             delay(800L)
             playerController.broadcastTogetherStateIfAllowed(isHeartbeat = false)
@@ -808,16 +846,19 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun joinTogetherRoom(serverUrl: String, accessKey: String, roomCode: String, displayName: String) {
+        userManuallyDisconnectedTogether = false
+        val cleanName = displayName.trim().ifBlank { libraryStore.settings.value.profileName.ifBlank { "Guest" } }
         libraryStore.updateSettings {
             it.copy(
                 togetherServerUrl = serverUrl.trim(),
                 togetherAccessKey = accessKey.trim(),
-                togetherDisplayName = displayName.trim().ifBlank { "Guest" }
+                togetherDisplayName = cleanName
             )
         }
-        val myId = libraryStore.settings.value.myVeloxId
+        val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.joinRoom(serverUrl, roomCode, displayName, accessKey, myId, friendIds)
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+        togetherClient.joinRoom(serverUrl, roomCode, cleanName, accessKey, s.myVeloxId, friendIds)
     }
 
     fun addVeloxFriend(rawCode: String, nickname: String) {
@@ -854,6 +895,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForegrounded() {
         playerController.connect()
         togetherClient.onAppForegrounded()
+        autoConnectTogetherIfConfigured()
     }
 
     /**
@@ -890,6 +932,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnectTogetherServer() {
+        userManuallyDisconnectedTogether = true
         togetherClient.disconnectAll()
     }
 
@@ -1267,12 +1310,37 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         showBanner(msg)
     }
 
-    fun saveLocalProfile(name: String, bio: String) {
-        libraryStore.updateProfile(name = name, bio = bio, markCompleted = true)
+    fun saveLocalProfile(
+        name: String,
+        bio: String,
+        statusBadge: String = libraryStore.settings.value.profileStatusBadge,
+        avatarRingHex: String = libraryStore.settings.value.profileAvatarRingHex,
+        markCompleted: Boolean = true
+    ) {
+        libraryStore.updateProfile(
+            name = name,
+            bio = bio,
+            statusBadge = statusBadge,
+            avatarRingHex = avatarRingHex,
+            markCompleted = markCompleted
+        )
+        val s = libraryStore.settings.value
+        val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+    }
+
+    fun saveServerFromOnboarding(serverUrl: String, accessKey: String, displayName: String) {
+        connectTogetherOnline(serverUrl, accessKey, displayName)
+    }
+
+    fun finishOnboarding() {
+        libraryStore.skipProfileSetup()
+        autoConnectTogetherIfConfigured()
     }
 
     fun skipProfileSetup() {
         libraryStore.skipProfileSetup()
+        autoConnectTogetherIfConfigured()
     }
 
     fun pickProfileAvatar(uri: Uri, onDone: (String?) -> Unit = {}) {

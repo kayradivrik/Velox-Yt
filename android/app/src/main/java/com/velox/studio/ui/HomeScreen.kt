@@ -92,7 +92,9 @@ fun HomeScreen(
     val playback by viewModel.playerController.state.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
     val tracks by viewModel.libraryStore.tracks.collectAsState()
+    val friends by viewModel.libraryStore.friends.collectAsState()
     val likedIds by viewModel.libraryStore.likedIds.collectAsState()
+    val friendNickMap = remember(friends) { friends.associate { it.veloxId to it.nickname } }
     val activeVideoId = playback.currentTrack?.videoId.orEmpty()
     val rawRecentlyPlayed by viewModel.libraryStore.recentlyPlayed.collectAsState()
     val recentlyPlayed = remember(rawRecentlyPlayed) {
@@ -138,6 +140,7 @@ fun HomeScreen(
                         VeloxAvatar(
                             avatarPath = settings.profileAvatarPath,
                             displayName = settings.profileName,
+                            ringHex = settings.profileAvatarRingHex,
                             size = 34.dp,
                             modifier = Modifier.clickable { onOpenProfile() }
                         )
@@ -173,7 +176,8 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        if (together.isInRoom) {
+                        if (together.isInRoom || together.onlineUsers.isNotEmpty()) {
+                            val badgeCount = if (together.isInRoom) together.members.size else together.onlineUsers.size
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
@@ -182,10 +186,17 @@ fun HomeScreen(
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                                Spacer(Modifier.width(5.dp))
                                 Icon(Icons.Rounded.Group, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${together.members.size}",
+                                    text = "$badgeCount",
                                     color = Color(0xFF4ADE80),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
@@ -231,7 +242,152 @@ fun HomeScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // 2b. Live "Şu An Aktif" Strip (appears automatically when friends are online on your private server!)
+            if (together.onlineUsers.isNotEmpty()) {
+                item(key = "home_online_strip_${together.onlineUsers.size}_${together.roomCode}") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                                Text(
+                                    text = if (isEnglish) "Active now" else "Şu an aktif",
+                                    color = pal.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = if (isEnglish) "See all" else "Tümü",
+                                color = pal.textMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenTogether() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(together.onlineUsers, key = { it.veloxId }) { u ->
+                                val shownName = friendNickMap[u.veloxId]?.ifBlank { u.name } ?: u.name.ifBlank { u.veloxId }
+                                val sameRoom = together.isInRoom && u.roomCode.isNotBlank() && u.roomCode == together.roomCode
+                                val canJoinTheirRoom = u.roomCode.length == 6 && u.roomCode != together.roomCode
+                                val subLine = when {
+                                    u.trackTitle.isNotBlank() -> "♪ ${u.trackTitle}"
+                                    u.statusBadge.isNotBlank() -> u.statusBadge
+                                    sameRoom -> if (isEnglish) "In your Jam" else "Seninle odada"
+                                    canJoinTheirRoom -> if (isEnglish) "In a Jam room" else "Birlikte dinliyor"
+                                    u.bio.isNotBlank() -> u.bio
+                                    else -> if (isEnglish) "Online" else "Çevrimiçi"
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(pal.bgSurface)
+                                        .clickable { onOpenTogether() }
+                                        .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box {
+                                        VeloxAvatar(
+                                            avatarPath = "",
+                                            displayName = shownName,
+                                            ringHex = u.avatarRingHex,
+                                            size = 34.dp,
+                                            showBorder = false
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF22C55E))
+                                        )
+                                    }
+                                    Spacer(Modifier.width(9.dp))
+                                    Column(modifier = Modifier.width(116.dp)) {
+                                        Text(
+                                            text = shownName,
+                                            color = pal.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = subLine,
+                                            color = if (u.trackTitle.isNotBlank() || sameRoom) Color(0xFF4ADE80) else pal.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (sameRoom) {
+                                        Text(
+                                            text = if (isEnglish) "Live" else "Odada",
+                                            color = Color(0xFF4ADE80),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0x2222C55E))
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = if (canJoinTheirRoom) strings.togetherJoinRoom else strings.inviteFriendBtn,
+                                            color = pal.accentFg,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(pal.accentBg)
+                                                .clickable {
+                                                    if (canJoinTheirRoom) {
+                                                        val myName = settings.profileName.ifBlank { settings.togetherDisplayName.ifBlank { "VELOX" } }
+                                                        viewModel.joinTogetherRoom(
+                                                            settings.togetherServerUrl,
+                                                            settings.togetherAccessKey,
+                                                            u.roomCode,
+                                                            myName
+                                                        )
+                                                    } else {
+                                                        viewModel.inviteFriendToListen(u.veloxId)
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                }
+            } else {
+                item { Spacer(Modifier.height(2.dp)) }
             }
 
             // 3. Spotify Signature 2-Column Compact Quick-Access Grid (Liked + Recent / Top Picks)

@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -47,6 +48,9 @@ data class TogetherMember(
 data class FriendPresence(
     val veloxId: String,
     val name: String = "",
+    val bio: String = "",
+    val statusBadge: String = "",
+    val avatarRingHex: String = "",
     val online: Boolean = false,
     val roomCode: String = "",
     val trackTitle: String = "",
@@ -58,7 +62,9 @@ data class PendingInvite(
     val fromName: String,
     val fromVeloxId: String,
     val roomCode: String,
-    val trackTitle: String
+    val trackTitle: String,
+    val fromStatusBadge: String = "",
+    val fromAvatarRingHex: String = ""
 )
 
 data class RemoteSyncState(
@@ -94,6 +100,7 @@ data class TogetherUiState(
     val hostId: String = "",
     val hostOnlyControl: Boolean = true,
     val members: List<TogetherMember> = emptyList(),
+    val onlineUsers: List<FriendPresence> = emptyList(),
     val friendPresence: Map<String, FriendPresence> = emptyMap(),
     val pendingInvite: PendingInvite? = null,
     val rttMs: Long = 0L,
@@ -145,6 +152,12 @@ class TogetherSyncClient(
     @Volatile
     private var activeDisplayName: String = "VELOX"
     @Volatile
+    private var activeBio: String = ""
+    @Volatile
+    private var activeStatusBadge: String = ""
+    @Volatile
+    private var activeAvatarRingHex: String = ""
+    @Volatile
     private var activeFriendIds: List<String> = emptyList()
 
     @Volatile
@@ -184,6 +197,9 @@ class TogetherSyncClient(
 
     @Volatile
     var onInfoBanner: ((String) -> Unit)? = null
+
+    @Volatile
+    var onOnlineConnected: (() -> Unit)? = null
 
     companion object {
         const val DRIFT_THRESHOLD_MS = 400L
@@ -338,20 +354,55 @@ class TogetherSyncClient(
         accessKey: String,
         myVeloxId: String,
         displayName: String,
-        friendIds: List<String>
+        friendIds: List<String>,
+        bio: String = activeBio,
+        statusBadge: String = activeStatusBadge,
+        avatarRingHex: String = activeAvatarRingHex
     ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
-            _state.value = _state.value.copy(errorMessage = "Server URL required (e.g. ws://IP:8765)")
+            _state.update { it.copy(errorMessage = "Sunucu adresi gerekli (ör. wss://...)") }
             return
         }
+        val sameServerAndKey = _state.value.isOnline &&
+            activeServerUrl == norm &&
+            activeAccessKey == accessKey.trim() &&
+            webSocket != null
         activeAccessKey = accessKey.trim()
         activeVeloxId = myVeloxId.trim().uppercase()
         activeDisplayName = displayName.trim().ifBlank { "VELOX" }
+        activeBio = bio.trim().take(48)
+        activeStatusBadge = statusBadge.trim().take(28)
+        activeAvatarRingHex = avatarRingHex.trim().uppercase()
         activeFriendIds = friendIds
+        // Already online on the same server with same credentials? Just push profile update!
+        if (sameServerAndKey) {
+            updateProfile(activeDisplayName, activeBio, activeStatusBadge, activeAvatarRingHex)
+            return
+        }
         pendingAfterAuthAction = ""
         pendingRoomCode = ""
         connectInternal(norm)
+    }
+
+    fun updateProfile(
+        displayName: String,
+        bio: String,
+        statusBadge: String,
+        avatarRingHex: String
+    ) {
+        activeDisplayName = displayName.trim().ifBlank { activeDisplayName }
+        activeBio = bio.trim().take(48)
+        activeStatusBadge = statusBadge.trim().take(28)
+        activeAvatarRingHex = avatarRingHex.trim().uppercase()
+        if (!_state.value.isOnline) return
+        sendJson(buildJsonObject {
+            put("type", "UPDATE_PROFILE")
+            put("displayName", activeDisplayName)
+            put("bio", activeBio)
+            put("statusBadge", activeStatusBadge)
+            put("avatarRingHex", activeAvatarRingHex)
+        }.toString())
     }
 
     fun createRoom(
@@ -364,7 +415,7 @@ class TogetherSyncClient(
     ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
-            _state.value = _state.value.copy(errorMessage = "Server URL required")
+            _state.update { it.copy(errorMessage = "Sunucu adresi gerekli") }
             return
         }
         activeAccessKey = accessKey.trim()
@@ -393,11 +444,11 @@ class TogetherSyncClient(
         val norm = normalizeServerUrl(serverUrl)
         val cleanCode = roomCode.filter { it.isDigit() }.take(6)
         if (norm.isBlank()) {
-            _state.value = _state.value.copy(errorMessage = "Server URL required")
+            _state.update { it.copy(errorMessage = "Sunucu adresi gerekli") }
             return
         }
         if (cleanCode.length != 6) {
-            _state.value = _state.value.copy(errorMessage = "Enter a 6-digit room code")
+            _state.update { it.copy(errorMessage = "6 haneli oda kodu gir") }
             return
         }
         activeAccessKey = accessKey.trim()
@@ -437,7 +488,7 @@ class TogetherSyncClient(
 
     fun inviteFriend(targetVeloxId: String, trackTitle: String, hostOnlyControl: Boolean = true) {
         if (!_state.value.isOnline) {
-            _state.value = _state.value.copy(errorMessage = "Connect to your private server first")
+            _state.update { it.copy(errorMessage = "Önce sunucuya bağlan") }
             return
         }
         sendJson(buildJsonObject {
@@ -450,7 +501,7 @@ class TogetherSyncClient(
 
     fun acceptPendingInvite() {
         val inv = _state.value.pendingInvite ?: return
-        _state.value = _state.value.copy(pendingInvite = null)
+        _state.update { it.copy(pendingInvite = null) }
         if (_state.value.isOnline && webSocket != null) {
             sendJoinRoomFrame(inv.roomCode)
         } else if (activeServerUrl.isNotBlank()) {
@@ -459,7 +510,7 @@ class TogetherSyncClient(
     }
 
     fun dismissPendingInvite() {
-        _state.value = _state.value.copy(pendingInvite = null)
+        _state.update { it.copy(pendingInvite = null) }
     }
 
     fun setControlMode(hostOnlyControl: Boolean) {
@@ -481,9 +532,9 @@ class TogetherSyncClient(
     fun reportSyncDrift(absDriftMs: Long) {
         val clamped = absDriftMs.coerceAtLeast(0L)
         val locked = clamped <= PLL_DEADZONE_MS + 25L
-        val cur = _state.value
-        if (cur.syncDriftMs != clamped || cur.isSyncLocked != locked) {
-            _state.value = cur.copy(syncDriftMs = clamped, isSyncLocked = locked)
+        _state.update { cur ->
+            if (cur.syncDriftMs == clamped && cur.isSyncLocked == locked) cur
+            else cur.copy(syncDriftMs = clamped, isSyncLocked = locked)
         }
     }
 
@@ -520,20 +571,22 @@ class TogetherSyncClient(
         wasHostInRoom = false
         if (hadRoom) {
             sendJson("""{"type":"LEAVE_ROOM"}""")
-            _state.value = _state.value.copy(
-                connectionState = if (webSocket != null && !_state.value.isReconnecting) {
-                    TogetherConnectionState.ONLINE
-                } else {
-                    TogetherConnectionState.DISCONNECTED
-                },
-                isReconnecting = false,
-                roomCode = "",
-                hostId = "",
-                members = emptyList(),
-                syncDriftMs = 0L,
-                isSyncLocked = false,
-                errorMessage = ""
-            )
+            _state.update { cur ->
+                cur.copy(
+                    connectionState = if (webSocket != null && !cur.isReconnecting) {
+                        TogetherConnectionState.ONLINE
+                    } else {
+                        TogetherConnectionState.DISCONNECTED
+                    },
+                    isReconnecting = false,
+                    roomCode = "",
+                    hostId = "",
+                    members = emptyList(),
+                    syncDriftMs = 0L,
+                    isSyncLocked = false,
+                    errorMessage = ""
+                )
+            }
             onRoomLeft?.invoke()
             if (webSocket == null) {
                 disconnectAll()
@@ -657,24 +710,27 @@ class TogetherSyncClient(
 
         activeServerUrl = url
         bestRttMs = Long.MAX_VALUE
-        val cur = _state.value
-        val keepRoom = preserveRoomUi && cur.roomCode.length == 6
-        _state.value = cur.copy(
-            connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
-            isReconnecting = keepRoom || reconnectAttempts > 0,
-            serverUrl = url,
-            errorMessage = ""
-        )
+        _state.update { cur ->
+            val keepRoom = preserveRoomUi && cur.roomCode.length == 6
+            cur.copy(
+                connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
+                isReconnecting = keepRoom || reconnectAttempts > 0,
+                serverUrl = url,
+                errorMessage = ""
+            )
+        }
 
         val req = try {
             Request.Builder().url(url).build()
         } catch (t: Throwable) {
             VeloxLog.error("Together", "Invalid WebSocket URL: $url", "WS_URL_ERR", t)
-            _state.value = _state.value.copy(
-                connectionState = TogetherConnectionState.DISCONNECTED,
-                isReconnecting = false,
-                errorMessage = "Invalid URL: ${t.message}"
-            )
+            _state.update {
+                it.copy(
+                    connectionState = TogetherConnectionState.DISCONNECTED,
+                    isReconnecting = false,
+                    errorMessage = "Geçersiz sunucu adresi: ${t.message}"
+                )
+            }
             return
         }
 
@@ -690,6 +746,9 @@ class TogetherSyncClient(
                     put("accessKey", activeAccessKey)
                     put("veloxId", activeVeloxId)
                     put("displayName", activeDisplayName)
+                    if (activeBio.isNotBlank()) put("bio", activeBio)
+                    if (activeStatusBadge.isNotBlank()) put("statusBadge", activeStatusBadge)
+                    if (activeAvatarRingHex.isNotBlank()) put("avatarRingHex", activeAvatarRingHex)
                     putJsonArray("friendIds") {
                         activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
                     }
@@ -722,12 +781,17 @@ class TogetherSyncClient(
                     manualDisconnect = true
                     wasHostInRoom = false
                     pendingRoomCode = ""
-                    _state.value = _state.value.copy(
-                        connectionState = TogetherConnectionState.DISCONNECTED,
-                        isReconnecting = false,
-                        roomCode = "",
-                        errorMessage = reason.ifBlank { "Unauthorized (check ACCESS_KEY)" }
-                    )
+                    _state.update {
+                        it.copy(
+                            connectionState = TogetherConnectionState.DISCONNECTED,
+                            isReconnecting = false,
+                            roomCode = "",
+                            onlineUsers = emptyList(),
+                            errorMessage = if (reason.contains("Unauthorized", ignoreCase = true) || reason.isBlank()) {
+                                "Şifre hatalı veya erişim reddedildi"
+                            } else reason
+                        )
+                    }
                     return
                 }
                 if (!manualDisconnect) {
@@ -775,11 +839,13 @@ class TogetherSyncClient(
 
     private fun scheduleReconnect(reason: String) {
         if (activeServerUrl.isBlank() || manualDisconnect) {
-            _state.value = _state.value.copy(
-                connectionState = TogetherConnectionState.DISCONNECTED,
-                isReconnecting = false,
-                errorMessage = reason
-            )
+            _state.update {
+                it.copy(
+                    connectionState = TogetherConnectionState.DISCONNECTED,
+                    isReconnecting = false,
+                    errorMessage = reason
+                )
+            }
             return
         }
         val existingRoom = _state.value.roomCode.ifBlank { pendingRoomCode }
@@ -790,11 +856,13 @@ class TogetherSyncClient(
         reconnectAttempts++
         val waitMs = computeReconnectDelayMs(reconnectAttempts)
         val keepRoom = existingRoom.length == 6
-        _state.value = _state.value.copy(
-            connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
-            isReconnecting = true,
-            errorMessage = ""
-        )
+        _state.update {
+            it.copy(
+                connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,
+                isReconnecting = true,
+                errorMessage = ""
+            )
+        }
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             delay(waitMs)
@@ -811,17 +879,20 @@ class TogetherSyncClient(
                 "AUTH_OK" -> {
                     val myId = root["clientId"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val willRejoin = pendingAfterAuthAction == "REJOIN" && pendingRoomCode.length == 6
-                    _state.value = _state.value.copy(
-                        connectionState = if (willRejoin && _state.value.roomCode.length == 6) {
-                            TogetherConnectionState.IN_ROOM
-                        } else {
-                            TogetherConnectionState.ONLINE
-                        },
-                        isReconnecting = willRejoin,
-                        myClientId = myId,
-                        errorMessage = ""
-                    )
+                    _state.update { cur ->
+                        cur.copy(
+                            connectionState = if (willRejoin && cur.roomCode.length == 6) {
+                                TogetherConnectionState.IN_ROOM
+                            } else {
+                                TogetherConnectionState.ONLINE
+                            },
+                            isReconnecting = willRejoin,
+                            myClientId = myId,
+                            errorMessage = ""
+                        )
+                    }
                     startClockSyncPings()
+                    onOnlineConnected?.invoke()
                     when (pendingAfterAuthAction) {
                         "CREATE" -> {
                             pendingAfterAuthAction = ""
@@ -851,7 +922,18 @@ class TogetherSyncClient(
                         if (lowestOffsets.isNotEmpty()) lowestOffsets[lowestOffsets.size / 2] else offset
                     }
                     bestRttMs = minOf(bestRttMs, rtt)
-                    _state.value = _state.value.copy(rttMs = rtt, clockOffsetMs = filteredOffset)
+                    _state.update { it.copy(rttMs = rtt, clockOffsetMs = filteredOffset) }
+                }
+                "ONLINE_USERS_SNAPSHOT" -> {
+                    val arr = root["users"] as? JsonArray ?: return
+                    val list = arr.mapNotNull { el ->
+                        parseFriendPresence(el as? JsonObject)
+                    }
+                    _state.update { cur ->
+                        val mergedMap = cur.friendPresence.toMutableMap()
+                        for (u in list) mergedMap[u.veloxId] = u
+                        cur.copy(onlineUsers = list, friendPresence = mergedMap)
+                    }
                 }
                 "FRIENDS_SNAPSHOT" -> {
                     val arr = root["friends"] as? JsonArray ?: return
@@ -859,28 +941,32 @@ class TogetherSyncClient(
                     for (el in arr) {
                         parseFriendPresence(el as? JsonObject)?.let { map[it.veloxId] = it }
                     }
-                    _state.value = _state.value.copy(friendPresence = map)
+                    _state.update { it.copy(friendPresence = map) }
                 }
                 "FRIEND_PRESENCE" -> {
                     val fp = parseFriendPresence(root["friend"] as? JsonObject) ?: return
-                    val next = _state.value.friendPresence.toMutableMap()
-                    next[fp.veloxId] = fp
-                    _state.value = _state.value.copy(friendPresence = next)
+                    _state.update { cur ->
+                        val next = cur.friendPresence.toMutableMap()
+                        next[fp.veloxId] = fp
+                        cur.copy(friendPresence = next)
+                    }
                 }
                 "ROOM_INVITE" -> {
                     val inv = PendingInvite(
                         fromName = root["fromName"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Friend" },
                         fromVeloxId = root["fromVeloxId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         roomCode = root["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        trackTitle = root["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        trackTitle = root["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        fromStatusBadge = root["fromStatusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        fromAvatarRingHex = root["fromAvatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     )
                     if (inv.roomCode.length == 6) {
-                        _state.value = _state.value.copy(pendingInvite = inv)
+                        _state.update { it.copy(pendingInvite = inv) }
                     }
                 }
                 "INVITE_SENT" -> {
                     val toName = root["toName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    onInfoBanner?.invoke("Invite sent -> $toName")
+                    onInfoBanner?.invoke("Davet gönderildi -> $toName")
                 }
                 "ROOM_JOINED" -> {
                     val code = root["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -892,18 +978,30 @@ class TogetherSyncClient(
                     pendingRoomCode = code
                     wasHostInRoom = amHost
                     lastHostOnlyControl = hostOnly
-                    _state.value = _state.value.copy(
-                        connectionState = TogetherConnectionState.IN_ROOM,
-                        isReconnecting = false,
-                        roomCode = code,
-                        myClientId = myId,
-                        hostId = hostId,
-                        hostOnlyControl = hostOnly,
-                        members = members,
-                        pendingInvite = null,
-                        errorMessage = ""
-                    )
+                    _state.update { cur ->
+                        cur.copy(
+                            connectionState = TogetherConnectionState.IN_ROOM,
+                            isReconnecting = false,
+                            roomCode = code,
+                            myClientId = myId,
+                            hostId = hostId,
+                            hostOnlyControl = hostOnly,
+                            members = members,
+                            pendingInvite = null,
+                            errorMessage = ""
+                        )
+                    }
                     onRoomJoined?.invoke(amHost)
+                    val rejoined = root["rejoined"]?.jsonPrimitive?.booleanOrNull == true
+                    if (!amHost && !rejoined) {
+                        val hostName = members.firstOrNull { it.isHost }?.name.orEmpty()
+                        val bannerText = if (hostName.isNotBlank()) {
+                            "$hostName ile birlikte dinleniyor"
+                        } else {
+                            "Birlikte dinleme başladı · #$code"
+                        }
+                        onInfoBanner?.invoke(bannerText)
+                    }
                     // Only apply stored room state as a Guest (Host pushes its own fresh live state!)
                     if (!amHost) {
                         (root["state"] as? JsonObject)?.let { stateObj ->
@@ -922,11 +1020,13 @@ class TogetherSyncClient(
                         wasHostInRoom = (myId == hostId)
                     }
                     lastHostOnlyControl = hostOnly
-                    _state.value = _state.value.copy(
-                        hostId = hostId,
-                        hostOnlyControl = hostOnly,
-                        members = members
-                    )
+                    _state.update { cur ->
+                        cur.copy(
+                            hostId = hostId,
+                            hostOnlyControl = hostOnly,
+                            members = members
+                        )
+                    }
                 }
                 "REQUEST_STATE" -> {
                     onStateRequested?.invoke()
@@ -940,7 +1040,7 @@ class TogetherSyncClient(
                     val emoji = root["emoji"]?.jsonPrimitive?.contentOrNull ?: "♥"
                     val from = root["from"]?.jsonPrimitive?.contentOrNull ?: "Partner"
                     val label = "$emoji $from"
-                    _state.value = _state.value.copy(lastReaction = label)
+                    _state.update { it.copy(lastReaction = label) }
                     onReactionReceived?.invoke(label)
                 }
                 "ERROR" -> {
@@ -950,16 +1050,18 @@ class TogetherSyncClient(
                     if (roomGone && _state.value.isReconnecting) {
                         pendingRoomCode = ""
                         wasHostInRoom = false
-                        _state.value = _state.value.copy(
-                            connectionState = TogetherConnectionState.ONLINE,
-                            isReconnecting = false,
-                            roomCode = "",
-                            hostId = "",
-                            members = emptyList(),
-                            errorMessage = msg
-                        )
+                        _state.update { cur ->
+                            cur.copy(
+                                connectionState = TogetherConnectionState.ONLINE,
+                                isReconnecting = false,
+                                roomCode = "",
+                                hostId = "",
+                                members = emptyList(),
+                                errorMessage = msg
+                            )
+                        }
                     } else {
-                        _state.value = _state.value.copy(isReconnecting = false, errorMessage = msg)
+                        _state.update { it.copy(isReconnecting = false, errorMessage = msg) }
                     }
                 }
                 else -> Unit
@@ -976,6 +1078,9 @@ class TogetherSyncClient(
         return FriendPresence(
             veloxId = vid,
             name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            bio = o["bio"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            statusBadge = o["statusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatarRingHex = o["avatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             online = o["online"]?.jsonPrimitive?.booleanOrNull ?: false,
             roomCode = o["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             trackTitle = o["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),

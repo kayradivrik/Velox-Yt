@@ -704,4 +704,47 @@ class TogetherSyncTest {
             com.velox.studio.core.PlaylistTextImporter.parseTrackQueries(m3u)
         )
     }
+
+    @Test
+    fun richProfileCustomizationPersistsStatusBadgeAndRingColorSafely() {
+        val tempDir = Files.createTempDirectory("velox_rich_profile_test").toFile()
+        try {
+            val store = LibraryStore(tempDir)
+            store.updateProfile(
+                name = "Hazal",
+                bio = "Gece müzikleri",
+                statusBadge = "Birlikte",
+                avatarRingHex = "#ef253a",
+                markCompleted = true
+            )
+            assertEquals("Hazal", store.settings.value.profileName)
+            assertEquals("Birlikte", store.settings.value.profileStatusBadge)
+            assertEquals("#EF253A", store.settings.value.profileAvatarRingHex)
+
+            // Invalid hex must be sanitized to empty string
+            store.updateProfile(
+                name = "Hazal",
+                bio = "Gece müzikleri",
+                statusBadge = "Birlikte",
+                avatarRingHex = "not-a-color",
+                markCompleted = true
+            )
+            assertEquals("", store.settings.value.profileAvatarRingHex)
+
+            // Re-save valid hex and reload from disk
+            store.updateProfile(
+                name = "Hazal",
+                bio = "Gece müzikleri",
+                statusBadge = "Dinlemede",
+                avatarRingHex = "#22C55E",
+                markCompleted = true
+            )
+            val reloaded = LibraryStore(tempDir)
+            assertEquals("Dinlemede", reloaded.settings.value.profileStatusBadge)
+            assertEquals("#22C55E", reloaded.settings.value.profileAvatarRingHex)
+            assertTrue(reloaded.settings.value.profileCompleted)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

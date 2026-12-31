@@ -60,6 +60,8 @@ data class AppSettings(
     val myVeloxId: String = "",
     val profileName: String = "",
     val profileBio: String = "",
+    val profileStatusBadge: String = "",
+    val profileAvatarRingHex: String = "",
     val profileAvatarPath: String = "",
     val profileCompleted: Boolean = false,
     val lastConnectPcIp: String = "",

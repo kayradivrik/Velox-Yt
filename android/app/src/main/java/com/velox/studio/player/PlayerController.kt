@@ -207,6 +207,11 @@ class PlayerController(
                 pendingSyncTarget = null
             }
         }
+        togetherClient?.onOnlineConnected = {
+            scope.launch {
+                pushFriendNowPlayingPresence()
+            }
+        }
     }
 
     private fun restoreSavedSession() {
@@ -289,6 +294,13 @@ class PlayerController(
                                 ctrl.seekTo(leadTarget)
                                 _state.value = _state.value.copy(positionMs = leadTarget)
                                 VeloxLog.info("Together", "Post-buffer latency sync -> ${leadTarget}ms", "SYNC_BUFFER_COMP")
+                            }
+                            if (remote.isPlaying && !ctrl.playWhenReady) {
+                                suppressSyncBroadcastUntilMs = System.currentTimeMillis() + 900L
+                                ctrl.play()
+                            } else if (!remote.isPlaying && ctrl.playWhenReady) {
+                                suppressSyncBroadcastUntilMs = System.currentTimeMillis() + 900L
+                                ctrl.pause()
                             }
                         }
                     }
