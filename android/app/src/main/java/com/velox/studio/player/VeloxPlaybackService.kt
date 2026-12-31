@@ -1,9 +1,20 @@
 package com.velox.studio.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.PowerManager
 import androidx.annotation.OptIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -103,6 +114,46 @@ class VeloxPlaybackService : MediaLibraryService() {
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var jamWakeLock: PowerManager.WakeLock? = null
+    private var jamWifiLock: WifiManager.WifiLock? = null
+
+    private fun updateJamScreenOffLocks(active: Boolean) {
+        if (active) {
+            runCatching {
+                if (jamWakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    jamWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "velox:jam_sync")?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (jamWakeLock?.isHeld == false) {
+                    // 6-hour safety timeout so a wake lock can never stick indefinitely
+                    jamWakeLock?.acquire(6L * 60L * 60L * 1000L)
+                }
+            }
+            runCatching {
+                if (jamWifiLock == null) {
+                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    jamWifiLock = wm?.createWifiLock(mode, "velox:jam_wifi")?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (jamWifiLock?.isHeld == false) {
+                    jamWifiLock?.acquire()
+                }
+            }
+        } else {
+            runCatching { if (jamWakeLock?.isHeld == true) jamWakeLock?.release() }
+            runCatching { if (jamWifiLock?.isHeld == true) jamWifiLock?.release() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -274,6 +325,17 @@ class VeloxPlaybackService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, VeloxAutoLibraryCallback())
             .setSessionActivity(sessionActivityIntent)
             .build()
+
+        // Keep CPU & Wi-Fi awake while inside an active Jam room so screen-off pauses,
+        // track changes, and partner invites NEVER freeze under Android Doze / Samsung One UI!
+        (application as? VeloxApp)?.togetherClient?.let { tc ->
+            serviceScope.launch {
+                tc.state
+                    .map { it.isInRoom }
+                    .distinctUntilChanged()
+                    .collect { inRoom -> updateJamScreenOffLocks(inRoom) }
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -289,6 +351,8 @@ class VeloxPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        updateJamScreenOffLocks(false)
+        serviceScope.cancel()
         VeloxAudioEffects.release()
         mediaLibrarySession?.release()
         mediaLibrarySession = null

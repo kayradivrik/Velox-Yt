@@ -1,6 +1,9 @@
 package com.velox.studio
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.MediaDownloadEngine
@@ -90,6 +93,20 @@ class VeloxApp : Application() {
         togetherClient = TogetherSyncClient(httpClient)
         playerController = PlayerController(this, youtubeEngine, libraryStore, togetherClient)
         playerController.connect()
+        registerAppNetworkObserver()
+    }
+
+    private fun registerAppNetworkObserver() {
+        // Application-lifetime network callback so screen-off Wi-Fi <-> 4G handoffs
+        // keep Jam sessions alive even if MainActivity is destroyed by the OS!
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    togetherClient.onNetworkAvailable()
+                }
+            })
+        }
     }
 
     private fun installCrashForensicsHandler() {
