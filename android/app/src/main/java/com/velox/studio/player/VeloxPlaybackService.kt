@@ -246,7 +246,8 @@ class VeloxPlaybackService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
+        val inJamRoom = (application as? VeloxApp)?.togetherClient?.state?.value?.isInRoom == true
+        if (!inJamRoom && (p == null || !p.playWhenReady || p.mediaItemCount == 0)) {
             stopSelf()
         }
     }

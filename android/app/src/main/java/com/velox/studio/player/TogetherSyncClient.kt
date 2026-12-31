@@ -746,7 +746,20 @@ class TogetherSyncClient(
                 delay(180L)
             }
             while (isActive) {
-                delay(10_000L)
+                delay(8_000L)
+                // Proactive zombie-socket watchdog: if Android NAT/4G silently dropped TCP
+                // without firing onFailure, force a seamless REJOIN_ROOM right away!
+                val silentMs = System.currentTimeMillis() - lastActivityMs
+                if (!manualDisconnect && lastActivityMs > 0L && silentMs > 24_000L) {
+                    VeloxLog.warn("Together", "Watchdog: ${silentMs}ms silence -> recycling socket", "WS_WATCHDOG")
+                    val room = _state.value.roomCode.ifBlank { pendingRoomCode }
+                    if (room.length == 6) {
+                        pendingAfterAuthAction = "REJOIN"
+                        pendingRoomCode = room
+                    }
+                    connectInternal(activeServerUrl, preserveRoomUi = room.length == 6)
+                    return@launch
+                }
                 sendPing()
             }
         }
@@ -1000,10 +1013,26 @@ class TogetherSyncClient(
     }
 
     private fun sendJson(payload: String) {
+        val ws = webSocket
+        if (ws == null) {
+            if (!manualDisconnect && activeServerUrl.isNotBlank() && reconnectJob?.isActive != true) {
+                scheduleReconnect("Socket unavailable")
+            }
+            return
+        }
         try {
-            webSocket?.send(payload)
+            val accepted = ws.send(payload)
+            if (!accepted && !manualDisconnect) {
+                VeloxLog.warn("Together", "WebSocket send returned false -> scheduling reconnect", "WS_SEND_FALSE")
+                this.webSocket = null
+                scheduleReconnect("Socket closed")
+            }
         } catch (t: Throwable) {
             VeloxLog.warn("Together", "WebSocket send failed", "WS_SEND_ERR", t)
+            if (!manualDisconnect) {
+                this.webSocket = null
+                scheduleReconnect(t.message ?: "Send failed")
+            }
         }
     }
 }

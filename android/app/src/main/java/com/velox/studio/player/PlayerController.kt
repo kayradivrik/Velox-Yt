@@ -96,6 +96,8 @@ class PlayerController(
     @Volatile
     private var pendingSyncTarget: Pair<RemoteSyncState, Long>? = null
     @Volatile
+    private var loadingVideoId: String = ""
+    @Volatile
     private var lastPrefetchedSyncNextId: String = ""
     @Volatile
     private var activePllSpeed: Float = 1.0f
@@ -388,6 +390,12 @@ class PlayerController(
                     VeloxLog.warn("Player", "MediaController disconnected; resetting for clean auto-reconnect", "SVC_DISCONN")
                     this@PlayerController.controller = null
                     this@PlayerController.controllerFuture = null
+                    if (togetherClient?.state?.value?.isInRoom == true) {
+                        scope.launch {
+                            delay(400L)
+                            connect()
+                        }
+                    }
                 }
             })
             .buildAsync()
@@ -401,6 +409,10 @@ class PlayerController(
                 ctrl.addListener(playerListener)
                 startProgressTicker()
                 VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
+                val pending = pendingSyncTarget
+                if (pending != null && loadingVideoId.isBlank()) {
+                    applyRemoteSyncState(pending.first, pending.second)
+                }
             } catch (t: Throwable) {
                 controllerFuture = null
                 VeloxLog.error("Player", "Failed to bind MediaSessionService", "SVC_BIND_ERR", t)
@@ -468,12 +480,18 @@ class PlayerController(
                             lastPersistMs = now
                             persistSessionAsync(immediate = true)
                         }
-                        if (now - lastTogetherHeartbeatMs >= 1500L) {
+                        val hasPartner = (togetherClient?.state?.value?.members?.size ?: 0) >= 2
+                        if (hasPartner && now - lastTogetherHeartbeatMs >= 1500L) {
                             lastTogetherHeartbeatMs = now
                             broadcastTogetherStateIfAllowed(isHeartbeat = true)
                         }
                     } else {
                         lastTickMs = 0L
+                        val hasPartner = (togetherClient?.state?.value?.members?.size ?: 0) >= 2
+                        if (hasPartner && now - lastTogetherHeartbeatMs >= 8000L) {
+                            lastTogetherHeartbeatMs = now
+                            broadcastTogetherStateIfAllowed(isHeartbeat = true)
+                        }
                     }
                 }
                 delay(180L)
@@ -534,6 +552,7 @@ class PlayerController(
         flushListeningSeconds()
         fadeInJob?.cancel()
         crossfadeTriggeredForTrackId = ""
+        loadingVideoId = activeTrack.videoId
         _state.value = _state.value.copy(
             queue = listOf(track),
             currentIndex = 0,
@@ -680,6 +699,7 @@ class PlayerController(
         flushListeningSeconds()
         fadeInJob?.cancel()
         crossfadeTriggeredForTrackId = ""
+        loadingVideoId = activeTrack.videoId
         _state.value = _state.value.copy(
             currentIndex = index,
             currentTrack = activeTrack,
@@ -735,6 +755,7 @@ class PlayerController(
             if (myGen != loadGeneration) return@launch
 
             if (resolved.isFailure) {
+                if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
                 val errMsg = resolved.exceptionOrNull()?.message ?: "Stream unavailable"
                 VeloxLog.error("Player", "Could not resolve '${activeTrack.title}': $errMsg", "RESOLVE_ERR")
                 _state.value = _state.value.copy(
@@ -776,6 +797,7 @@ class PlayerController(
 
             if (ctrl != null) {
                 loadedMediaOnce = true
+                if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
                 ctrl.volume = if (pendingFadeIn) (_state.value.volume * 0.08f) else _state.value.volume
                 ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
                 ctrl.setMediaItem(mediaItem)
@@ -797,6 +819,7 @@ class PlayerController(
                     ytEngine.prefetchMedia(nextInQueue.videoId)
                 }
             } else {
+                if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
                 VeloxLog.error("Player", "MediaController still null after reconnect", "CTRL_NULL")
                 _state.value = _state.value.copy(
                     isBuffering = false,
@@ -960,6 +983,15 @@ class PlayerController(
         )
 
         val cur = _state.value.currentTrack
+        // Stability guard: if we are ALREADY extracting/loading this exact videoId, NEVER cancel
+        // loadJob or seek the old ExoPlayer item! Just refresh pendingSyncTarget so STATE_READY
+        // snaps straight to the newest Host timestamp!
+        if (loadingVideoId == remote.videoId) {
+            pendingAutoPlayAfterLoad = remote.isPlaying
+            pendingSyncTarget = remote to clockOffsetMs
+            return
+        }
+
         val sameTrack = cur != null && cur.videoId == remote.videoId && loadedMediaOnce
 
         if (!sameTrack) {
@@ -987,7 +1019,13 @@ class PlayerController(
             return
         }
 
-        val ctrl = controller ?: return
+        val ctrl = controller
+        if (ctrl == null) {
+            pendingAutoPlayAfterLoad = remote.isPlaying
+            pendingSyncTarget = remote to clockOffsetMs
+            connect()
+            return
+        }
         if (remote.isPlaying && !ctrl.isPlaying) {
             ctrl.play()
         } else if (!remote.isPlaying && ctrl.isPlaying) {
@@ -1116,6 +1154,14 @@ class PlayerController(
     private fun onTrackEnded() {
         val s = _state.value
         if (s.queue.isEmpty()) return
+        // Guest stability guard: never auto-advance to a random local/radio song in a Jam room!
+        // Wait calmly for Host to push the next track so both phones stay 100% in lockstep.
+        val jamState = togetherClient?.state?.value
+        if (jamState != null && jamState.isInRoom && !jamState.canControlPlayback) {
+            resetPllSpeedIfNeeded()
+            _state.value = s.copy(isPlaying = false)
+            return
+        }
         if (s.sleepAtEndOfTrack) {
             _state.value = s.copy(sleepAtEndOfTrack = false, isPlaying = false)
             controller?.pause()

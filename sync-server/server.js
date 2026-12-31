@@ -799,6 +799,9 @@ wss.on('connection', (ws, req) => {
     msgWindowStart: nowMs()
   };
 
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
   // Strict 5-second authentication deadline for unauthenticated sockets
   const authTimer = setTimeout(() => {
     if (!client.authenticated && ws.readyState === WebSocket.OPEN) {
@@ -838,6 +841,7 @@ wss.on('connection', (ws, req) => {
   }
 
   ws.on('message', (raw) => {
+    ws.isAlive = true;
     // Per-socket flood guard (max 30 frames/sec)
     const now = nowMs();
     if (now - client.msgWindowStart >= 1000) {
@@ -1039,11 +1043,17 @@ wss.on('connection', (ws, req) => {
   ws.on('error', cleanup);
 });
 
-// Periodic keepalive + grace-aware room & security sweeps
+// Periodic keepalive + zombie-socket reaper + grace-aware room & security sweeps
 const sweepInterval = setInterval(() => {
   const now = nowMs();
   for (const ws of wss.clients) {
-    if (ws.readyState === WebSocket.OPEN) ws.ping();
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    if (ws.isAlive === false) {
+      try { ws.terminate(); } catch {}
+      continue;
+    }
+    ws.isAlive = false;
+    try { ws.ping(); } catch {}
   }
   for (const [ip, rec] of ipHits.entries()) {
     if (now - rec.windowStart > 120_000) ipHits.delete(ip);
@@ -1086,5 +1096,5 @@ wss.on('close', () => clearInterval(sweepInterval));
 
 httpServer.listen(PORT, HOST, () => {
   const mode = ALLOW_PUBLIC_OPEN ? 'LOCAL-OPEN' : 'PRIVATE FAIL-CLOSED (ACCESS_KEY enforced)';
-  console.log(`VELOX Together + Friends Relay v3.4.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
+  console.log(`VELOX Together + Friends Relay v3.5.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
 });

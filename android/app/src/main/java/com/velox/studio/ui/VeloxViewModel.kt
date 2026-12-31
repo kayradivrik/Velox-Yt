@@ -833,6 +833,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     val pendingJamJoinCode: StateFlow<String> = _pendingJamJoinCode.asStateFlow()
 
     fun onAppForegrounded() {
+        playerController.connect()
         togetherClient.onAppForegrounded()
     }
 
