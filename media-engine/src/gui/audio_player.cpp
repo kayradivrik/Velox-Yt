@@ -499,14 +499,25 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
         }
     }
 
+    auto fail_init = [&](const char* msg) {
+        std::lock_guard lock(state_mutex_);
+        if (load_gen_.load() == gen) {
+            state_.is_buffering = false;
+            state_.is_playing = false;
+            state_.status_error = msg;
+        }
+    };
+
     if (avformat_find_stream_info(fmt_ctx, nullptr) < 0) {
         avformat_close_input(&fmt_ctx);
+        fail_init("Could not read audio stream info");
         return;
     }
 
     int audio_idx = av_find_best_stream(fmt_ctx, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
     if (audio_idx < 0) {
         avformat_close_input(&fmt_ctx);
+        fail_init("No playable audio track in stream");
         return;
     }
 
@@ -514,10 +525,16 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
     const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
     if (!dec) {
         avformat_close_input(&fmt_ctx);
+        fail_init("Unsupported audio codec");
         return;
     }
 
     AVCodecContext* dec_ctx = avcodec_alloc_context3(dec);
+    if (!dec_ctx) {
+        avformat_close_input(&fmt_ctx);
+        fail_init("Failed to allocate audio decoder");
+        return;
+    }
     avcodec_parameters_to_context(dec_ctx, st->codecpar);
     if (avcodec_open2(dec_ctx, dec, nullptr) < 0) {
         avcodec_free_context(&dec_ctx);
@@ -774,8 +791,13 @@ void StudioAudioPlayer::playback_worker(std::uint64_t gen,
         if (produced > 0) {
             hdr.dwBufferLength = static_cast<DWORD>(produced * kOutChannels * sizeof(std::int16_t));
             hdr.dwFlags = 0;
-            waveOutPrepareHeader(hwo, &hdr, sizeof(WAVEHDR));
-            waveOutWrite(hwo, &hdr, sizeof(WAVEHDR));
+            if (waveOutPrepareHeader(hwo, &hdr, sizeof(WAVEHDR)) != MMSYSERR_NOERROR ||
+                waveOutWrite(hwo, &hdr, sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                // Prevent infinite wait on WHDR_DONE if audio device disconnected mid-track!
+                hdr.dwFlags = WHDR_DONE;
+                fail_init("Audio output device disconnected");
+                break;
+            }
             next_buf = (next_buf + 1) % kNumWaveBuffers;
         }
     }

@@ -174,6 +174,7 @@ void TogetherSyncClient::apply_room_json_locked(const std::string& body, bool de
                 last_applied_server_ms_ = ts;
                 TogetherTrackState r;
                 r.video_id = vid;
+                r.next_video_id = st.value("nextVideoId", std::string{});
                 r.title = st.value("title", std::string("Track"));
                 r.artist = st.value("artist", std::string("YouTube"));
                 r.duration_seconds = st.value("durationSeconds", static_cast<std::uint64_t>(0));
@@ -210,6 +211,8 @@ void TogetherSyncClient::create_room(std::string server_url,
         std::lock_guard lk(mutex_);
         active_base_url_ = base;
         active_key_ = key;
+        active_display_name_ = trim_copy(display_name);
+        if (active_display_name_.empty()) active_display_name_ = "VELOX PC";
         last_seq_ = 0;
         last_applied_server_ms_ = 0;
         pending_remote_state_.reset();
@@ -289,7 +292,7 @@ void TogetherSyncClient::create_room(std::string server_url,
                     state_.error_message.clear();
                     apply_room_json_locked(res->body, false);
                 }
-                start_poll_loop(gen);
+                start_poll_loop(alive, gen);
             } catch (...) {
                 if (!alive->load()) return;
                 std::lock_guard lk(mutex_);
@@ -325,6 +328,8 @@ void TogetherSyncClient::join_room(std::string server_url,
         std::lock_guard lk(mutex_);
         active_base_url_ = base;
         active_key_ = key;
+        active_display_name_ = trim_copy(display_name);
+        if (active_display_name_.empty()) active_display_name_ = "VELOX PC";
         last_seq_ = 0;
         last_applied_server_ms_ = 0;
         pending_remote_state_.reset();
@@ -398,7 +403,7 @@ void TogetherSyncClient::join_room(std::string server_url,
                     state_.error_message.clear();
                     apply_room_json_locked(res->body, true);
                 }
-                start_poll_loop(gen);
+                start_poll_loop(alive, gen);
             } catch (...) {
                 if (!alive->load()) return;
                 std::lock_guard lk(mutex_);
@@ -410,17 +415,18 @@ void TogetherSyncClient::join_room(std::string server_url,
         });
 }
 
-void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
+void TogetherSyncClient::start_poll_loop(std::shared_ptr<std::atomic<bool>> alive, std::uint64_t gen) {
     HttpClient hc;
     int consecutive_errs = 0;
-    while (alive_->load() && session_gen_.load() == gen) {
-        std::string base, key, room, cid;
+    while (alive->load() && session_gen_.load() == gen) {
+        std::string base, key, room, cid, dname;
         std::int64_t since = 0;
         {
             std::lock_guard lk(mutex_);
             if (!state_.in_room || state_.room_code.empty()) return;
             base = active_base_url_;
             key = active_key_;
+            dname = active_display_name_.empty() ? "VELOX PC" : active_display_name_;
             room = state_.room_code;
             cid = state_.client_id;
             since = last_seq_;
@@ -435,7 +441,7 @@ void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
         req.headers = {{"X-Velox-Key", key}};
         req.timeout_ms = 25000L;
         auto res = hc.request(req);
-        if (!alive_->load() || session_gen_.load() != gen) return;
+        if (!alive->load() || session_gen_.load() != gen) return;
 
         if (!res) {
             ++consecutive_errs;
@@ -448,7 +454,7 @@ void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
             // After brief Wi-Fi drop, silently re-register HTTP client in the same room!
-            if (consecutive_errs >= 2 && alive_->load() && session_gen_.load() == gen) {
+            if (consecutive_errs >= 2 && alive->load() && session_gen_.load() == gen) {
                 HttpRequest rejoin;
                 rejoin.method = "POST";
                 rejoin.url = base + "/api/room/join";
@@ -457,7 +463,7 @@ void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
                 rejoin.body = nlohmann::json{
                     {"clientId", cid},
                     {"roomCode", room},
-                    {"displayName", "VELOX PC"}
+                    {"displayName", dname}
                 }.dump();
                 if (auto rj = hc.request(rejoin); rj && rj->status_code == 200) {
                     consecutive_errs = 0;

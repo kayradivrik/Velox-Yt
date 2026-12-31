@@ -545,6 +545,9 @@ fun TogetherSheet(
                             onValueChange = { raw ->
                                 val parsed = com.velox.studio.player.TogetherSyncClient.parseJamInviteUri(raw)
                                 joinCode = parsed?.roomCode ?: raw.filter { c -> c.isDigit() }.take(6)
+                                if (!parsed?.serverUrl.isNullOrBlank()) {
+                                    serverUrl = parsed!!.serverUrl
+                                }
                             },
                             placeholder = { Text(if (isTr) "6 haneli kod veya Jam linki" else "6-digit code or Jam link", color = pal.textMuted, fontSize = 13.sp) },
                             singleLine = true,

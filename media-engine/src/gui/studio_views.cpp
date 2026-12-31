@@ -634,17 +634,20 @@ void VeloxApp::poll_studio_background_work(const std::vector<DownloadJobSnapshot
     }
     for (auto& pt : ready) {
         thumb_fetch_inflight_.erase(pt.url);
-        if (!url_thumb_textures_.contains(pt.url) && !pt.bytes.empty()) {
+        if (!url_thumb_textures_.contains(pt.url)) {
             // Keep memory bounded (~180 textures max)
             if (url_thumb_textures_.size() > 180) {
                 auto first = url_thumb_textures_.begin();
                 first->second.release();
                 url_thumb_textures_.erase(first);
             }
-            url_dominant_rgb_[pt.url] = compute_dominant_rgb(pt.bytes);
-            auto tex = create_texture_from_memory(pt.bytes);
-            if (tex.srv) {
-                url_thumb_textures_[pt.url] = tex;
+            if (!pt.bytes.empty()) {
+                url_dominant_rgb_[pt.url] = compute_dominant_rgb(pt.bytes);
+                auto tex = create_texture_from_memory(pt.bytes);
+                url_thumb_textures_[pt.url] = tex; // caches even empty Texture2D sentinel on decode fail!
+            } else {
+                // Negative cache sentinel prevents 60 Hz infinite retry thread storm when offline/404!
+                url_thumb_textures_[pt.url] = Texture2D{};
             }
         }
     }
@@ -728,27 +731,73 @@ void VeloxApp::start_async_discover(int mood_idx) {
         discover_error_.clear();
     }
 
-    // Build personalized seed if "For You" selected
-    std::string seed_video_id;
-    std::string seed_artist;
+    // Multi-Signal Personalization for "For You": blends up to 3 diverse-artist seeds across
+    // all-time top tracks (stats), liked songs, playlists/library, and recent mood — rotating on Refresh!
+    static std::atomic<int> s_discover_nonce{0};
+    const int nonce = (mood_clamped == 0) ? s_discover_nonce.fetch_add(1) : 0;
+    struct SeedPick { std::string video_id; std::string artist; };
+    std::vector<SeedPick> seeds;
+    std::set<std::string> used_seed_vids;
+    std::set<std::string> used_seed_artists;
+
+    auto norm_artist = [](std::string_view raw) {
+        std::string out;
+        for (unsigned char c : raw) {
+            if (std::isalnum(c)) out.push_back(static_cast<char>(std::tolower(c)));
+        }
+        return out;
+    };
+    auto add_seed = [&](const std::string& vid, const std::string& art) {
+        if (seeds.size() >= 3 || vid.size() != 11 || used_seed_vids.contains(vid)) return;
+        const std::string ak = norm_artist(art);
+        if (!ak.empty() && used_seed_artists.contains(ak)) return;
+        used_seed_vids.insert(vid);
+        if (!ak.empty()) used_seed_artists.insert(ak);
+        seeds.push_back({vid, art});
+    };
+
     if (mood_clamped == 0) {
+        // 1. All-time top played tracks from ListeningStats (rotated across top 4 on Refresh!)
+        const auto st = music_library_.stats();
+        std::vector<core::TrackStatEntry> top_stats;
+        top_stats.reserve(st.track_stats.size());
+        for (const auto& [vid, ts] : st.track_stats) {
+            if (vid.size() == 11) top_stats.push_back(ts);
+        }
+        std::sort(top_stats.begin(), top_stats.end(), [](const auto& a, const auto& b) {
+            return (a.listened_seconds + a.play_count * 90ULL) > (b.listened_seconds + b.play_count * 90ULL);
+        });
+        if (!top_stats.empty()) {
+            const std::size_t pool_n = std::min<std::size_t>(4, top_stats.size());
+            const auto& pick = top_stats[static_cast<std::size_t>(nonce) % pool_n];
+            add_seed(pick.video_id, pick.artist);
+        }
+
+        // 2. Recent verified music mood (different artist from #1)
         const auto rec = music_library_.recently_played();
-        for (const auto& t : rec) {
+        for (std::size_t i = 0; i < rec.size() && seeds.size() < 2; ++i) {
+            const auto& t = rec[(i + static_cast<std::size_t>(nonce % 3)) % rec.size()];
             if (!t.is_video && t.video_id.size() == 11 &&
                 core::is_likely_music_track(t.title, t.artist, t.duration_seconds)) {
-                seed_video_id = t.video_id;
-                seed_artist = t.artist;
-                break;
+                add_seed(t.video_id, t.artist);
             }
         }
-        if (seed_video_id.empty()) {
-            const auto trks = music_library_.tracks();
-            for (const auto& t : trks) {
-                if (!t.is_video && t.video_id.size() == 11) {
-                    seed_video_id = t.video_id;
-                    seed_artist = t.artist;
-                    break;
-                }
+
+        // 3. Liked songs & library fallback (distinct artist)
+        const auto trks = music_library_.tracks();
+        const auto likes = music_library_.liked_ids();
+        for (const auto& t : trks) {
+            if (seeds.size() >= 3) break;
+            if (!t.is_video && t.video_id.size() == 11 && likes.contains(t.video_id) &&
+                core::is_likely_music_track(t.title, t.artist, t.duration_seconds)) {
+                add_seed(t.video_id, t.artist);
+            }
+        }
+        for (const auto& t : trks) {
+            if (seeds.size() >= 3) break;
+            if (!t.is_video && t.video_id.size() == 11 &&
+                core::is_likely_music_track(t.title, t.artist, t.duration_seconds)) {
+                add_seed(t.video_id, t.artist);
             }
         }
     }
@@ -758,20 +807,42 @@ void VeloxApp::start_async_discover(int mood_idx) {
     auto alive = alive_;
 
     discover_thread_ = std::make_unique<std::thread>(
-        [this, alive, mood = mood_clamped, seed_video_id, seed_artist, query, lang]() {
+        [this, alive, mood = mood_clamped, seeds = std::move(seeds), query, lang]() {
             std::vector<core::SearchTrack> out;
             std::string err;
             try {
                 core::HttpClient h;
-                if (mood == 0 && !seed_video_id.empty()) {
-                    auto rel = core::fetch_related_tracks(h, seed_video_id, seed_artist, true);
-                    if (rel && !rel->empty()) {
-                        out = std::move(*rel);
+                if (mood == 0 && !seeds.empty()) {
+                    // Fetch related pools across diverse seeds, blend with max 2 songs per artist!
+                    std::vector<std::vector<core::SearchTrack>> pools;
+                    pools.reserve(seeds.size());
+                    for (const auto& s : seeds) {
+                        if (!alive->load() || discover_mood_idx_.load() != mood) return;
+                        auto rel = core::fetch_related_tracks(h, s.video_id, s.artist, true);
+                        if (rel && !rel->empty()) pools.push_back(std::move(*rel));
+                    }
+                    std::set<std::string> seen_vids;
+                    std::map<std::string, int> artist_counts;
+                    for (std::size_t round = 0; round < 16 && out.size() < 24; ++round) {
+                        for (const auto& pool : pools) {
+                            if (round >= pool.size() || out.size() >= 24) continue;
+                            const auto& cand = pool[round];
+                            if (cand.video_id.size() != 11 || seen_vids.contains(cand.video_id)) continue;
+                            if (!core::is_likely_music_track(cand.title, cand.artist, cand.duration_seconds)) continue;
+                            std::string akey;
+                            for (unsigned char c : cand.artist) {
+                                if (std::isalnum(c)) akey.push_back(static_cast<char>(std::tolower(c)));
+                            }
+                            if (!akey.empty() && artist_counts[akey] >= 2) continue;
+                            seen_vids.insert(cand.video_id);
+                            if (!akey.empty()) artist_counts[akey]++;
+                            out.push_back(cand);
+                        }
                     }
                 }
                 if (out.empty()) {
                     const std::string q = query.empty()
-                        ? (lang == "tr" ? "türkçe şarkılar official audio" : "official audio song music 2025")
+                        ? (lang == "tr" ? "türkçe en çok dinlenen şarkılar" : "official audio hit songs")
                         : query;
                     auto res = core::search_youtube(h, q, lang);
                     if (!res) {
@@ -4458,9 +4529,12 @@ void VeloxApp::tick_together_sync(double now_s) {
 
     const bool track_changed = (ps.current_track.video_id != last_together_video_id_);
     const bool play_changed = (ps.is_playing != last_together_playing_);
+    const std::int64_t expected_elapsed_ms = ps.is_playing
+        ? static_cast<std::int64_t>((now_s - last_together_heartbeat_sec_) * 1000.0)
+        : 0;
     const std::int64_t pos_diff = static_cast<std::int64_t>(ps.position_ms) -
-                                  static_cast<std::int64_t>(last_together_pos_ms_);
-    const bool seek_jumped = (std::llabs(pos_diff) > 1800 && (now_s - last_together_heartbeat_sec_) < 1.2);
+                                  (static_cast<std::int64_t>(last_together_pos_ms_) + expected_elapsed_ms);
+    const bool seek_jumped = (std::llabs(pos_diff) > 1500);
     const bool has_partner = tog.members.size() >= 2;
     const bool heartbeat_due = has_partner && (now_s - last_together_heartbeat_sec_) >= (ps.is_playing ? 1.8 : 8.0);
 

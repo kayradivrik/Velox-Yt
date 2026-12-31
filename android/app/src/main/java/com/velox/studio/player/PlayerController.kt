@@ -394,6 +394,10 @@ class PlayerController(
                     VeloxLog.warn("Player", "MediaController disconnected; resetting for clean auto-reconnect", "SVC_DISCONN")
                     this@PlayerController.controller = null
                     this@PlayerController.controllerFuture = null
+                    loadedMediaOnce = false
+                    loadedVideoId = ""
+                    restoredPendingSeekMs = _state.value.positionMs.coerceAtLeast(0L)
+                    _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
                     if (togetherClient?.state?.value?.isInRoom == true) {
                         scope.launch {
                             delay(400L)
@@ -448,12 +452,15 @@ class PlayerController(
                         lastTickMs = now
 
                         // Smooth Crossfade fade-out + seamless early advance before end silence
+                        // Never crossfade as a Jam Guest or when Autoplay Radio has no loaded candidates!
                         val cfSec = libraryStore.settings.value.crossfadeSeconds
                         val cfMs = cfSec * 1000L
                         val curTrackId = _state.value.currentTrack?.videoId.orEmpty()
-                        val hasNext = _state.value.currentIndex + 1 < _state.value.queue.size ||
-                            _state.value.repeatMode == Player.REPEAT_MODE_ALL ||
-                            libraryStore.settings.value.autoplayRadioEnabled
+                        val hasNext = !isGuestLockedByHost() && (
+                            _state.value.currentIndex + 1 < _state.value.queue.size ||
+                                _state.value.repeatMode == Player.REPEAT_MODE_ALL ||
+                                (libraryStore.settings.value.autoplayRadioEnabled && _state.value.recommendedTracks.isNotEmpty())
+                            )
                         if (cfMs > 0L && dur > cfMs + 2500L && hasNext &&
                             !_state.value.sleepAtEndOfTrack &&
                             _state.value.repeatMode != Player.REPEAT_MODE_ONE
@@ -473,6 +480,11 @@ class PlayerController(
                                 if (kotlin.math.abs(ctrl.volume - targetVol) > 0.02f) {
                                     ctrl.volume = targetVol
                                 }
+                            }
+                        } else if (fadeInJob?.isActive != true) {
+                            val targetVol = _state.value.volume
+                            if (kotlin.math.abs(ctrl.volume - targetVol) > 0.02f) {
+                                ctrl.volume = targetVol
                             }
                         }
 
@@ -504,6 +516,10 @@ class PlayerController(
     }
 
     fun playSingleTrack(track: LibraryTrack, queueContext: List<LibraryTrack> = listOf(track)) {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         consecutiveFailures = 0
         restoredPendingSeekMs = 0L
         pendingAutoPlayAfterLoad = true
@@ -607,6 +623,10 @@ class PlayerController(
     }
 
     fun playFromQueueIndex(index: Int) {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         if (index !in _state.value.queue.indices) return
         consecutiveFailures = 0
         loadAndPlayIndex(index)
@@ -768,9 +788,12 @@ class PlayerController(
 
             if (resolved.isFailure) {
                 if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
+                // Pause any previous track so Track A never plays silently under Track B's UI!
+                controller?.pause()
                 val errMsg = resolved.exceptionOrNull()?.message ?: "Stream unavailable"
                 VeloxLog.error("Player", "Could not resolve '${activeTrack.title}': $errMsg", "RESOLVE_ERR")
                 _state.value = _state.value.copy(
+                    isPlaying = false,
                     isBuffering = false,
                     playbackError = "$errMsg (${activeTrack.title})"
                 )
@@ -868,6 +891,10 @@ class PlayerController(
     }
 
     fun togglePlayPause() {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         val s = _state.value
         val ctrl = controller
         if (!loadedMediaOnce && s.currentTrack != null && s.currentIndex in s.queue.indices) {
@@ -1366,9 +1393,16 @@ class PlayerController(
      */
     private fun persistSessionAsync(immediate: Boolean) {
         val s = _state.value
+        val (slicedQueue, adjustedIndex) = if (s.queue.size <= 100) {
+            s.queue to s.currentIndex
+        } else {
+            val curIdx = s.currentIndex.coerceIn(0, s.queue.lastIndex)
+            val start = (curIdx - 25).coerceIn(0, s.queue.size - 100)
+            s.queue.subList(start, start + 100) to (curIdx - start)
+        }
         val snapshot = PlaybackSnapshot(
-            queue = s.queue.take(100),
-            currentIndex = s.currentIndex,
+            queue = slicedQueue,
+            currentIndex = adjustedIndex,
             positionMs = s.positionMs,
             volume = s.volume,
             shuffleEnabled = s.shuffleEnabled,

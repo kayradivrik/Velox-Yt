@@ -75,19 +75,31 @@ class YouTubeChunkedDataSource(
             closeQuietly()
             if (currentPos >= totalLength) return C.RESULT_END_OF_INPUT
             openNextSlice()
+            if (sliceRemaining <= 0L) {
+                currentPos = totalLength
+                return C.RESULT_END_OF_INPUT
+            }
         }
 
         val toRead = minOf(length.toLong(), sliceRemaining).toInt()
+        if (toRead <= 0) return C.RESULT_END_OF_INPUT
         val n = upstream.read(buffer, offset, toRead)
         if (n == C.RESULT_END_OF_INPUT) {
             closeQuietly()
             if (currentPos < totalLength) {
                 openNextSlice()
                 val retryRead = minOf(length.toLong(), sliceRemaining).toInt()
+                if (retryRead <= 0) {
+                    currentPos = totalLength
+                    return C.RESULT_END_OF_INPUT
+                }
                 val n2 = upstream.read(buffer, offset, retryRead)
                 if (n2 > 0) {
                     currentPos += n2
                     sliceRemaining -= n2
+                } else if (n2 == 0) {
+                    currentPos = totalLength
+                    return C.RESULT_END_OF_INPUT
                 }
                 return n2
             }

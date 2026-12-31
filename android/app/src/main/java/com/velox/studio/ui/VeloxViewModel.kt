@@ -32,6 +32,9 @@ import com.velox.studio.data.UpdateInfo
 import com.velox.studio.player.VeloxAudioEffects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -200,6 +203,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastLyricsVideoId: String = ""
     private var lyricsJob: Job? = null
+    private var discoverRefreshNonce: Int = 0
+    private var eqPersistJob: Job? = null
 
     init {
         _lastCrashReport.value = app.readLastCrashReport()
@@ -318,6 +323,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSearchQuery(q: String) {
+        if (q != _searchQuery.value && _searchResults.value.isNotEmpty()) {
+            _searchResults.value = emptyList()
+        }
         _searchQuery.value = q
         suggestJob?.cancel()
         if (q.isBlank()) {
@@ -345,6 +353,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDiscover() {
+        discoverRefreshNonce++
         loadDiscoverFeed(_selectedMoodId.value)
     }
 
@@ -355,40 +364,49 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         _discoverError.value = ""
         discoverJob = viewModelScope.launch {
             if (moodId == "for_you") {
-                // Strictly pick a verified MUSIC seed (never a Minecraft / news / long video!)
-                val recentMusic = libraryStore.recentlyPlayed.value.firstOrNull {
-                    !it.isVideo && it.videoId.length == 11 &&
-                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
-                }
-                val libMusic = libraryStore.tracks.value.firstOrNull {
-                    !it.isVideo && it.videoId.length == 11 &&
-                        YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds)
-                }
-                val likedId = libraryStore.likedIds.value.firstOrNull { id ->
-                    id.length == 11 && libraryStore.tracks.value.none { t -> t.videoId == id && t.isVideo }
-                }
-                val seedTrack = recentMusic ?: libMusic
-                val seedVid = seedTrack?.videoId ?: likedId
+                // Multi-Signal Personalization: combines all-time listening seconds, play counts,
+                // liked songs, playlists, offline library, and recent mood across up to 3 diverse artists!
+                val profile = com.velox.studio.core.TasteProfileEngine.buildProfile(
+                    recentlyPlayed = libraryStore.recentlyPlayed.value,
+                    libraryTracks = libraryStore.tracks.value,
+                    likedIds = libraryStore.likedIds.value,
+                    playlists = libraryStore.playlists.value,
+                    stats = libraryStore.stats.value,
+                    refreshNonce = discoverRefreshNonce,
+                    maxSeeds = 3
+                )
 
-                if (!seedVid.isNullOrBlank()) {
-                    val res = youtubeEngine.fetchRelatedTracks(
-                        videoId = seedVid,
-                        fallbackArtist = seedTrack?.artist.orEmpty(),
-                        musicOnly = true
+                if (profile.seeds.isNotEmpty()) {
+                    val pools = coroutineScope {
+                        profile.seeds.map { seed ->
+                            async {
+                                youtubeEngine.fetchRelatedTracks(
+                                    videoId = seed.videoId,
+                                    fallbackArtist = seed.cleanArtist.ifBlank { seed.artist },
+                                    musicOnly = true
+                                ).getOrDefault(emptyList())
+                            }
+                        }.awaitAll()
+                    }
+                    val blended = com.velox.studio.core.TasteProfileEngine.rankAndBlend(
+                        seedPools = pools,
+                        profile = profile,
+                        maxPerArtist = 2,
+                        limit = 24
                     )
-                    val items = res.getOrDefault(emptyList())
-                    if (items.size >= 3) {
-                        _discoverTracks.value = items
-                        _discoverSubtitle.value = seedTrack?.let {
-                            com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(it.title, it.artist).first
-                        }.orEmpty()
+                    if (blended.size >= 3) {
+                        _discoverTracks.value = blended
+                        _discoverSubtitle.value = com.velox.studio.core.TasteProfileEngine.buildSubtitle(
+                            profile = profile,
+                            isEnglish = lang == "en"
+                        )
                         _isLoadingDiscover.value = false
                         // Predictive prefetch of Hero #1 song so tapping Discover Hero plays instantaneously!
-                        items.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
+                        blended.firstOrNull()?.videoId?.let { youtubeEngine.prefetchMedia(it) }
                         return@launch
                     }
                 }
-                val fallbackQuery = if (lang == "en") "Top pop hits songs 2025" else "Türkçe hit şarkılar 2025"
+                val fallbackQuery = if (lang == "en") "Top pop hits official audio" else "Türkçe en çok dinlenen şarkılar"
                 val res = youtubeEngine.search(fallbackQuery, lang = lang)
                 res.onSuccess { rawItems ->
                     val musicOnly = rawItems.filter { YouTubeEngine.isLikelyMusicTrack(it.title, it.artist, it.durationSeconds) }
@@ -1000,12 +1018,20 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         libraryStore.updateSettings { it.copy(autoDownloadLikedOnWifi = enabled) }
     }
 
+    fun retryDownload(jobId: String) {
+        if (!canStartDownloadNow()) return
+        downloadEngine.retryJob(jobId)
+    }
+
     /**
-     * Smart Offline Sync: toggles Like and, when newly liked with Wi-Fi Auto-Download enabled,
-     * silently enqueues an offline M4A download if on unmetered Wi-Fi.
+     * Smart Offline Sync: toggles Like, indexes streamed metadata so it ALWAYS appears in
+     * Library -> Liked, and when Wi-Fi Auto-Download is enabled silently saves offline M4A.
      */
     fun toggleLikeWithSmartSync(track: LibraryTrack) {
         val nowLiked = libraryStore.toggleLike(track.videoId)
+        if (nowLiked) {
+            libraryStore.ensureStreamTrackIndexed(track)
+        }
         if (nowLiked && libraryStore.settings.value.autoDownloadLikedOnWifi) {
             val alreadyOffline = libraryStore.findDownloadedAudio(track.videoId) != null
             if (!alreadyOffline && isOnUnmeteredWifi()) {
@@ -1076,17 +1102,27 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectEqPreset(preset: EqPresetId) {
-        val (bands, bass) = VeloxAudioEffects.presetCurveFor(preset)
-        libraryStore.updateSettings {
-            it.copy(
-                eqEnabled = true,
-                eqPreset = preset,
-                eqBandLevelsMb = bands,
-                bassBoostStrength = bass
-            )
+        val cur = libraryStore.settings.value
+        val (bands, bass) = if (preset == EqPresetId.CUSTOM) {
+            val savedBands = cur.eqBandLevelsMb.take(5).let { b ->
+                if (b.size == 5) b else b + List(5 - b.size) { 0 }
+            }
+            savedBands to cur.bassBoostStrength
+        } else {
+            VeloxAudioEffects.presetCurveFor(preset)
         }
-        val s = libraryStore.settings.value
-        VeloxAudioEffects.applySettings(true, preset, bands, bass, s.loudnessNormalizationEnabled)
+        VeloxAudioEffects.applySettings(true, preset, bands, bass, cur.loudnessNormalizationEnabled)
+        eqPersistJob?.cancel()
+        eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            libraryStore.updateSettings {
+                it.copy(
+                    eqEnabled = true,
+                    eqPreset = preset,
+                    eqBandLevelsMb = bands,
+                    bassBoostStrength = bass
+                )
+            }
+        }
     }
 
     fun updateEqBand(bandIndex: Int, levelMb: Int) {
@@ -1096,26 +1132,35 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         if (bandIndex in 0..4) {
             nextBands[bandIndex] = VeloxAudioEffects.clampBandMb(levelMb)
         }
-        libraryStore.updateSettings {
-            it.copy(
-                eqEnabled = true,
-                eqPreset = EqPresetId.CUSTOM,
-                eqBandLevelsMb = nextBands
-            )
-        }
+        // Apply immediately to DSP, debounce disk fsync off main thread for 120fps slider drag!
         VeloxAudioEffects.applySettings(true, EqPresetId.CUSTOM, nextBands, cur.bassBoostStrength, cur.loudnessNormalizationEnabled)
+        eqPersistJob?.cancel()
+        eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(250L)
+            libraryStore.updateSettings {
+                it.copy(
+                    eqEnabled = true,
+                    eqPreset = EqPresetId.CUSTOM,
+                    eqBandLevelsMb = nextBands
+                )
+            }
+        }
     }
 
     fun updateBassBoost(strength: Int) {
         val clamped = VeloxAudioEffects.clampBassStrength(strength)
         val cur = libraryStore.settings.value
-        libraryStore.updateSettings {
-            it.copy(
-                eqEnabled = true,
-                bassBoostStrength = clamped
-            )
-        }
         VeloxAudioEffects.applySettings(true, cur.eqPreset, cur.eqBandLevelsMb, clamped, cur.loudnessNormalizationEnabled)
+        eqPersistJob?.cancel()
+        eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(250L)
+            libraryStore.updateSettings {
+                it.copy(
+                    eqEnabled = true,
+                    bassBoostStrength = clamped
+                )
+            }
+        }
     }
 
     // Single-File Backup & Restore via Android Storage Access Framework
@@ -1193,7 +1238,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadLyricsForTrack(track: LibraryTrack) {
-        if (track.videoId.isBlank() || track.videoId == lastLyricsVideoId) return
+        if (track.videoId.isBlank()) return
+        if (track.videoId == lastLyricsVideoId && (_lyrics.value != null || _isLoadingLyrics.value)) return
         lastLyricsVideoId = track.videoId
         lyricsJob?.cancel()
         _lyrics.value = null
@@ -1257,6 +1303,18 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearCacheSafely() {
+        val hasActiveDownloads = downloadEngine.jobs.value.any {
+            it.state == DownloadState.DOWNLOADING ||
+                it.state == DownloadState.EXTRACTING ||
+                it.state == DownloadState.MUXING ||
+                it.state == DownloadState.VERIFYING ||
+                it.state == DownloadState.QUEUED
+        }
+        if (hasActiveDownloads || _updateDownloadProgress.value != null) {
+            val isEn = libraryStore.settings.value.language == "en"
+            showBanner(if (isEn) "Wait for active downloads to finish first" else "Önce aktif indirmelerin bitmesini bekle")
+            return
+        }
         viewModelScope.launch {
             val freed = withContext(Dispatchers.IO) {
                 val bytes = libraryStore.clearNonMediaCaches(listOf(app.cacheDir))

@@ -207,10 +207,38 @@ class LibraryStore(private val baseDir: File) {
     @Synchronized
     fun upsertTrack(track: LibraryTrack) {
         val current = _tracks.value.toMutableList()
+        val replacedIds = current
+            .filter { it.videoId == track.videoId && it.isVideo == track.isVideo && it.id != track.id }
+            .map { it.id }
+            .toSet()
         current.removeAll { it.videoId == track.videoId && it.isVideo == track.isVideo }
         current.add(0, track)
         _tracks.value = current
+
+        // Remap any playlist entries pointing to the old track ID (e.g. stream_ / imp_ -> downloaded UUID)
+        if (replacedIds.isNotEmpty()) {
+            _playlists.value = _playlists.value.map { pl ->
+                if (pl.trackIds.any { it in replacedIds }) {
+                    pl.copy(trackIds = pl.trackIds.map { if (it in replacedIds) track.id else it }.distinct())
+                } else pl
+            }
+        }
         saveLibrary()
+    }
+
+    /**
+     * Ensures a streamed track has a lightweight metadata entry in `tracks` when Liked or
+     * added to a Playlist (without overwriting an existing offline download!).
+     */
+    @Synchronized
+    fun ensureStreamTrackIndexed(track: LibraryTrack): LibraryTrack {
+        val existing = _tracks.value.firstOrNull { it.videoId == track.videoId && it.isVideo == track.isVideo }
+        if (existing != null) return existing
+        val current = _tracks.value.toMutableList()
+        current.add(0, track)
+        _tracks.value = current
+        saveLibrary()
+        return track
     }
 
     @Synchronized
@@ -464,6 +492,30 @@ class LibraryStore(private val baseDir: File) {
             val mergedLikes = curLikes + payload.likedVideoIds.filter { it.isNotBlank() }
             val addedLikes = mergedLikes.size - curLikes.size
             _likedIds.value = mergedLikes
+
+            // 1b. Merge tracksMetadata from backup (never overwriting existing downloaded local files!)
+            if (payload.tracksMetadata.isNotEmpty()) {
+                val existingTracks = _tracks.value.toMutableList()
+                val existingByKey = existingTracks.associateBy { "${it.videoId}:${it.isVideo}" }.toMutableMap()
+                val idRemap = mutableMapOf<String, String>()
+                for (inTrack in payload.tracksMetadata) {
+                    val key = "${inTrack.videoId}:${inTrack.isVideo}"
+                    val cur = existingByKey[key]
+                    if (cur != null) {
+                        if (inTrack.id != cur.id) idRemap[inTrack.id] = cur.id
+                    } else {
+                        val sanitized = inTrack.copy(localMediaPath = "", localCoverPath = "", isMissing = false)
+                        existingTracks.add(sanitized)
+                        existingByKey[key] = sanitized
+                    }
+                }
+                _tracks.value = existingTracks
+                if (idRemap.isNotEmpty()) {
+                    _playlists.value = _playlists.value.map { pl ->
+                        pl.copy(trackIds = pl.trackIds.map { idRemap[it] ?: it }.distinct())
+                    }
+                }
+            }
 
             // 2. Idempotent merge of Playlists by name (preserving existing playlists & merging track IDs)
             val existingByName = _playlists.value.associateBy { it.name.lowercase() }.toMutableMap()

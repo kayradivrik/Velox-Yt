@@ -185,7 +185,7 @@ bool is_likely_music_track(std::string_view title,
     if (std::regex_search(combined, non_music) && !std::regex_search(t, strong_title)) {
         return false;
     }
-    if (duration_seconds >= 1 && duration_seconds <= 44) return false;
+    if (duration_seconds == 0 || (duration_seconds >= 1 && duration_seconds <= 44)) return false;
     if (duration_seconds > 900) return false;
     if (duration_seconds > 660 && !has_music_sig) return false;
     if (!has_music_sig && duration_seconds > 390 &&
@@ -199,13 +199,23 @@ Result<std::vector<SearchTrack>> search_youtube(const HttpClient& http,
                                                 std::string_view query,
                                                 std::string_view lang,
                                                 std::stop_token stop) {
+    std::string hl = "en";
+    std::string gl = "US";
+    if (lang == "tr") { hl = "tr"; gl = "TR"; }
+    else if (lang == "de") { hl = "de"; gl = "DE"; }
+    else if (lang == "es") { hl = "es"; gl = "ES"; }
+    else if (lang == "fr") { hl = "fr"; gl = "FR"; }
+    else if (lang == "pt") { hl = "pt"; gl = "BR"; }
+    else if (lang == "it") { hl = "it"; gl = "IT"; }
+    else if (lang == "ru") { hl = "ru"; gl = "RU"; }
+
     nlohmann::json payload = {
         {"context", {
             {"client", {
                 {"clientName", "WEB"},
                 {"clientVersion", kWebClientVer},
-                {"hl", lang == "en" ? "en" : "tr"},
-                {"gl", lang == "en" ? "US" : "TR"}
+                {"hl", hl},
+                {"gl", gl}
             }}
         }},
         {"query", std::string(query)}

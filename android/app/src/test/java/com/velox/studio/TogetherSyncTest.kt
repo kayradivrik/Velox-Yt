@@ -634,4 +634,74 @@ class TogetherSyncTest {
         val paused = TogetherSyncClient.computeSyncCorrection(localPosMs = 10_000L, expectedPosMs = 10_500L, isPlaying = false)
         assertEquals(10_500L, paused.hardSeekToMs)
     }
+
+    @Test
+    fun tasteProfileEngineBlendsMultiSignalHistoryAndCapsArtistRepetition() {
+        val recent = listOf(
+            LibraryTrack(id = "r1", videoId = "vidRecent01", title = "One Off Song", artist = "RandomArtist", durationSeconds = 200L, thumbnailUrl = ""),
+            LibraryTrack(id = "r2", videoId = "vidKayra001", title = "Mesela Yani", artist = "Kayra", durationSeconds = 218L, thumbnailUrl = "")
+        )
+        val lib = listOf(
+            LibraryTrack(id = "l1", videoId = "vidRedd0001", title = "Prensesin Uykusuyum", artist = "Redd", durationSeconds = 215L, thumbnailUrl = "")
+        )
+        val stats = com.velox.studio.data.ListeningStats(
+            totalPlays = 50,
+            totalListenedSeconds = 9000L,
+            trackStats = mapOf(
+                "vidKayra001" to com.velox.studio.data.TrackPlayStat("vidKayra001", "Mesela Yani", "Kayra", playCount = 25, listenedSeconds = 4500L),
+                "vidRedd0001" to com.velox.studio.data.TrackPlayStat("vidRedd0001", "Prensesin Uykusuyum", "Redd", playCount = 18, listenedSeconds = 3200L)
+            ),
+            artistSeconds = mapOf("Kayra" to 4500L, "Redd" to 3200L),
+            artistPlays = mapOf("Kayra" to 25, "Redd" to 18)
+        )
+        val profile = com.velox.studio.core.TasteProfileEngine.buildProfile(
+            recentlyPlayed = recent,
+            libraryTracks = lib,
+            likedIds = setOf("vidKayra001", "vidRedd0001"),
+            playlists = emptyList(),
+            stats = stats,
+            refreshNonce = 0,
+            maxSeeds = 3
+        )
+        // Must pick diverse seeds across distinct artists (not just the 1 random recent click!)
+        assertEquals(3, profile.seeds.size)
+        assertTrue(profile.topArtistDisplayNames.first() == "Kayra")
+
+        // Candidate pools: 4 songs by Kayra + 2 consensus hits by Farazi + 1 by Duman
+        val pool1 = listOf(
+            com.velox.studio.data.SearchItem("vidCand0001", "Track 1", "Kayra", 200L, ""),
+            com.velox.studio.data.SearchItem("vidCand0002", "Track 2", "Kayra", 200L, ""),
+            com.velox.studio.data.SearchItem("vidCand0003", "Track 3", "Kayra", 200L, ""),
+            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", 240L, "")
+        )
+        val pool2 = listOf(
+            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", 240L, ""),
+            com.velox.studio.data.SearchItem("vidDuman001", "Senden Daha Güzel", "Duman", 210L, "")
+        )
+        val blended = com.velox.studio.core.TasteProfileEngine.rankAndBlend(
+            seedPools = listOf(pool1, pool2),
+            profile = profile,
+            maxPerArtist = 2,
+            limit = 4
+        )
+        assertEquals(4, blended.size)
+        // Diversity cap: at most 2 songs from Kayra in top 4!
+        assertTrue(blended.count { it.artist == "Kayra" } <= 2)
+        // Co-occurrence consensus hit ("Tortu") must be included near the top!
+        assertTrue(blended.any { it.videoId == "vidConsen01" })
+    }
+
+    @Test
+    fun playlistTextImporterImportsAllM3uPathsWithoutExtInf() {
+        val m3u = """
+            #EXTM3U
+            /music/Kayra - Mesela Yani.mp3
+            /music/Redd - Nefes Bile Almadan.m4a
+            /music/Duman - Kufi.flac
+        """.trimIndent()
+        assertEquals(
+            listOf("Kayra - Mesela Yani", "Redd - Nefes Bile Almadan", "Duman - Kufi"),
+            com.velox.studio.core.PlaylistTextImporter.parseTrackQueries(m3u)
+        )
+    }
 }

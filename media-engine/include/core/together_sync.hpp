@@ -111,6 +111,7 @@ private:
     TogetherSnapshot state_;
     std::string active_base_url_;
     std::string active_key_;
+    std::string active_display_name_;
     std::int64_t last_seq_{0};
     std::int64_t last_applied_server_ms_{0};
     std::optional<TogetherTrackState> pending_remote_state_;
@@ -120,7 +121,7 @@ private:
     std::unique_ptr<std::thread> poll_thread_;
 
     void stop_poll_thread();
-    void start_poll_loop(std::uint64_t gen);
+    void start_poll_loop(std::shared_ptr<std::atomic<bool>> alive, std::uint64_t gen);
     void calibrate_clock_locked_async(std::uint64_t gen, std::string base_url, std::string key);
     void apply_room_json_locked(const std::string& body, bool deliver_state_if_remote);
 };

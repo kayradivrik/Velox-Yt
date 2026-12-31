@@ -288,20 +288,30 @@ Result<std::filesystem::path> UpdateChecker::download_and_verify_update(
 
     std::error_code ec;
     std::filesystem::create_directories(dest_dir, ec);
-    const std::string fname = info.asset_name.empty()
+    const std::string raw_fname = info.asset_name.empty()
         ? std::format("VELOX-Setup-v{}-win64.exe", info.latest_version)
         : info.asset_name;
+    // Strip any directory traversal components from remote JSON asset_name
+    const std::string fname = std::filesystem::path(raw_fname).filename().string();
+    if (fname.empty() || fname == "." || fname == "..") {
+        return make_error(ErrorCode::IoError, "Invalid update asset filename");
+    }
     const auto out_path = dest_dir / fname;
 
-    // 1. Download expected SHA256SUMS.txt if published alongside release
+    // 1. Download expected SHA256SUMS.txt if published alongside release (FAIL-CLOSED!)
     std::optional<std::string> expected_sha;
     if (!info.checksums_download_url.empty()) {
         HttpRequest csum_req;
         csum_req.url = info.checksums_download_url;
         csum_req.method = "GET";
         csum_req.timeout_ms = 10000;
-        if (auto cres = http_.request(csum_req, stop); cres && cres->status_code == 200) {
-            expected_sha = find_expected_sha256(cres->body, fname);
+        auto cres = http_.request(csum_req, stop);
+        if (!cres || cres->status_code != 200) {
+            return make_error(ErrorCode::TlsError, "Could not fetch SHA256SUMS.txt for update verification");
+        }
+        expected_sha = find_expected_sha256(cres->body, fname);
+        if (!expected_sha.has_value()) {
+            return make_error(ErrorCode::TlsError, "Update asset missing from SHA256SUMS.txt");
         }
     }
 

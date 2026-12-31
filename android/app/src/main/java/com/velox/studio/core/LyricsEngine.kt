@@ -168,8 +168,7 @@ class LyricsEngine(
             if (cached != null) return@withContext cached
         }
 
-        val artist = cleanArtistName(rawArtist)
-        val title = cleanTrackTitle(rawTitle, rawArtist)
+        val (title, artist) = cleanDisplayMetadata(rawTitle, rawArtist)
         if (title.isBlank()) return@withContext null
 
         val shortClient = httpClient.newBuilder()

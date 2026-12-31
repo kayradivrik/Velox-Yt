@@ -301,15 +301,17 @@ class MediaDownloadEngine(
 
     fun removeJob(jobId: String) {
         activeJobs.remove(jobId)?.cancel()
-        _jobs.value = _jobs.value.filterNot { it.id == jobId }
+        _jobs.update { list -> list.filterNot { it.id == jobId } }
     }
 
     fun clearFinished() {
-        _jobs.value = _jobs.value.filterNot {
-            it.state == DownloadState.COMPLETED ||
-                it.state == DownloadState.SKIPPED_DUPLICATE ||
-                it.state == DownloadState.FAILED ||
-                it.state == DownloadState.CANCELLED
+        _jobs.update { list ->
+            list.filterNot {
+                it.state == DownloadState.COMPLETED ||
+                    it.state == DownloadState.SKIPPED_DUPLICATE ||
+                    it.state == DownloadState.FAILED ||
+                    it.state == DownloadState.CANCELLED
+            }
         }
     }
 
@@ -646,6 +648,7 @@ class MediaDownloadEngine(
                             }
                         }
 
+                        if (!coroutineContext.isActive) throw CancellationException("Download cancelled")
                         if (resp.code == 200 || (totalSize > 0L && offset >= totalSize) || (totalSize <= 0L && bytesThisResp == 0L)) {
                             fos.flush()
                             fos.fd.sync()
@@ -653,6 +656,7 @@ class MediaDownloadEngine(
                         }
                     }
 
+                    if (!coroutineContext.isActive) throw CancellationException("Download cancelled")
                     if (completedStream) return
                     if (shouldRetryLoop) {
                         delay(250L)
@@ -749,6 +753,7 @@ class MediaDownloadEngine(
                     )
                 }
             }
+            if (!coroutineContext.isActive) throw CancellationException("HLS download cancelled")
             fos.flush()
             fos.fd.sync()
         }
@@ -822,10 +827,20 @@ class MediaDownloadEngine(
                 while (true) {
                     val sampleSize = extractor.readSampleData(buffer, 0)
                     if (sampleSize < 0) break
+                    val pts = extractor.sampleTime
+                    if (pts < 0L) {
+                        extractor.advance()
+                        continue
+                    }
                     info.offset = 0
                     info.size = sampleSize
-                    info.presentationTimeUs = extractor.sampleTime
-                    info.flags = extractor.sampleFlags
+                    info.presentationTimeUs = pts
+                    // Map MediaExtractor flags explicitly to MediaCodec flags (SAMPLE_FLAG_PARTIAL_FRAME == BUFFER_FLAG_END_OF_STREAM!)
+                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
                     muxer.writeSampleData(outTrack, buffer, info)
                     extractor.advance()
                 }

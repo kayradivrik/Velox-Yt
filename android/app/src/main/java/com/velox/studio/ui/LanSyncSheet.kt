@@ -149,6 +149,8 @@ fun LanSyncSheet(
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var isDraggingVol by remember { mutableStateOf(false) }
     var dragVol by remember { mutableFloatStateOf(0.9f) }
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragSeekMs by remember { mutableLongStateOf(0L) }
 
     fun savePairedPc(ip: String, port: Int, pin: String, hostName: String) {
         viewModel.libraryStore.updateSettings { cur ->
@@ -228,7 +230,7 @@ fun LanSyncSheet(
         while (isActive) {
             delay(1100L)
             LanSyncClient.fetchConnectState(ipText, portNum, pinText).onSuccess { fresh ->
-                pcState = fresh
+                pcState = if (isDraggingSeek) fresh.copy(positionMs = dragSeekMs) else fresh
                 if (!isDraggingVol) dragVol = fresh.volume
             }
         }
@@ -677,13 +679,18 @@ fun LanSyncSheet(
                                     Spacer(Modifier.height(10.dp))
                                     val frac = (activePc.positionMs.toFloat() / activePc.durationMs.toFloat()).coerceIn(0f, 1f)
                                     Slider(
-                                        value = frac,
+                                        value = if (isDraggingSeek && activePc.durationMs > 0L) {
+                                            (dragSeekMs.toFloat() / activePc.durationMs.toFloat()).coerceIn(0f, 1f)
+                                        } else frac,
                                         onValueChange = { f ->
+                                            isDraggingSeek = true
                                             val target = (f * activePc.durationMs).toLong()
+                                            dragSeekMs = target
                                             pcState = activePc.copy(positionMs = target)
                                         },
                                         onValueChangeFinished = {
-                                            val curPos = pcState?.positionMs ?: return@Slider
+                                            val curPos = dragSeekMs
+                                            isDraggingSeek = false
                                             scope.launch {
                                                 LanSyncClient.sendConnectCommand(
                                                     ipText, portNum, pinText, "seek", positionMs = curPos

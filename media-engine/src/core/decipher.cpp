@@ -277,7 +277,9 @@ struct SignatureDecipherer::Impl {
         InterruptState interrupt{std::chrono::steady_clock::now() + timeout, false};
         JS_SetInterruptHandler(runtime.get(), js_interrupt_handler, &interrupt);
 
-        JSValue val = JS_Eval(context.get(), code.data(), code.size(), filename, JS_EVAL_TYPE_GLOBAL);
+        // QuickJS requires input[input_len] == '\0'; copy string_view into null-terminated buffer!
+        const std::string code_buf(code);
+        JSValue val = JS_Eval(context.get(), code_buf.c_str(), code_buf.size(), filename, JS_EVAL_TYPE_GLOBAL);
 
         JS_SetInterruptHandler(runtime.get(), nullptr, nullptr);
 

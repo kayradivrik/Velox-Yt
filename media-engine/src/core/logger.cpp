@@ -104,9 +104,7 @@ LONG WINAPI velox_unhandled_exception_filter(EXCEPTION_POINTERS* ep) {
         CloseHandle(hFile);
     }
 
-    Logger::instance().error("Crash", "Unhandled exception captured — minidump written to {}",
-                             dmp_path.string());
-    Logger::instance().flush();
+    // Never lock Logger::mutex_ inside SEH crash filter (avoids deadlock if crash occurred inside Logger!)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -185,11 +183,14 @@ std::filesystem::path Logger::export_diagnostics_report(const std::filesystem::p
     out << "\n--- Recent Log (" << log_p.string() << ") ---\n";
     if (std::ifstream in(log_p, std::ios::binary | std::ios::ate); in) {
         const auto sz = in.tellg();
-        const std::streamoff tail = std::min<std::streamoff>(sz, 65536);
-        in.seekg(sz - tail);
-        std::string buf(static_cast<std::size_t>(tail), '\0');
-        in.read(buf.data(), tail);
-        out << buf << "\n";
+        if (sz > 0) {
+            const std::streamoff tail = std::min<std::streamoff>(sz, 65536);
+            in.seekg(sz - tail);
+            std::string buf(static_cast<std::size_t>(tail), '\0');
+            in.read(buf.data(), tail);
+            buf.resize(static_cast<std::size_t>(in.gcount()));
+            out << buf << "\n";
+        }
     } else {
         out << "  (No log file yet)\n";
     }

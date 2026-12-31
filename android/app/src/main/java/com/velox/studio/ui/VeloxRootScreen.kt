@@ -777,7 +777,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         VeloxHaptics.confirm(rootView)
-                                        viewModel.libraryStore.addTrackToPlaylist(pl.id, track.id)
+                                        val indexed = viewModel.libraryStore.ensureStreamTrackIndexed(track)
+                                        viewModel.libraryStore.addTrackToPlaylist(pl.id, indexed.id)
                                         trackForPlaylistDialog = null
                                     }
                                     .padding(horizontal = 6.dp, vertical = 14.dp),

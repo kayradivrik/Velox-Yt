@@ -125,7 +125,7 @@ fun DownloadsScreen(
                         },
                         onRetry = {
                             VeloxHaptics.tick(view)
-                            viewModel.downloadEngine.retryJob(job.id)
+                            viewModel.retryDownload(job.id)
                         },
                         onPlay = {
                             val track = if (job.isAudioOnly) {

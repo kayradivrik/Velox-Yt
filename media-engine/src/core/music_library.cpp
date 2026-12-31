@@ -226,6 +226,15 @@ void MusicLibrary::upsert_track(const LibraryTrack& track) {
     LibraryTrack copy = track;
     if (copy.id.empty()) copy.id = make_uid();
     if (copy.added_at_ms == 0) copy.added_at_ms = now_epoch_ms();
+    // Preserve existing track ID when updating same video_id so playlists never orphan!
+    if (!copy.video_id.empty()) {
+        for (const auto& t : tracks_) {
+            if (t.video_id == copy.video_id && t.is_video == copy.is_video && !t.id.empty()) {
+                copy.id = t.id;
+                break;
+            }
+        }
+    }
     tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(), [&](const LibraryTrack& t) {
         return (!copy.video_id.empty() && t.video_id == copy.video_id && t.is_video == copy.is_video) ||
                t.id == copy.id;

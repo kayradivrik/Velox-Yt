@@ -790,10 +790,22 @@ class YouTubeEngine(
                     )
                 } else {
                     val preferMp4 = vf.container == "mp4"
-                    val af = pickAudio(preferMp4)
-                    val outExt = if (vf.container == "mp4" && af?.container == "m4a") "mp4"
-                    else if (vf.container == "webm" && af?.container == "webm") "webm"
-                    else "mp4"
+                    // Strictly pair compatible containers for Android MediaMuxer (mp4+m4a or webm+webm)
+                    val matchingAudio = if (preferMp4) {
+                        audioOnly.firstOrNull { it.container == "m4a" || it.container == "mp4" }
+                    } else {
+                        audioOnly.firstOrNull { it.container == "webm" }
+                    }
+                    val af = matchingAudio ?: pickAudio(preferMp4)
+                    val outExt = when {
+                        vf.container == "webm" && af?.container == "webm" -> "webm"
+                        vf.container == "mp4" && (af == null || af.container == "m4a" || af.container == "mp4") -> "mp4"
+                        vf.container == "webm" -> "webm"
+                        else -> "mp4"
+                    }
+                    // Skip mismatched codec pairs that Android MediaMuxer rejects (e.g. VP9+AAC in MP4)
+                    if (vf.container == "webm" && af != null && af.container != "webm") continue
+                    if (vf.container == "mp4" && af != null && af.container == "webm") continue
                     options.add(
                         QualityOption(
                             label = "${h}p",
@@ -974,11 +986,16 @@ class YouTubeEngine(
                 .build()
             shortClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return
-                // Read at most 512 KB so ytcfg scraping never causes OOM
+                // Read up to 512 KB in a loop (a single read() returns only the first TLS record!)
                 val html = resp.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { reader ->
                     val buf = CharArray(512 * 1024)
-                    val n = reader.read(buf)
-                    if (n > 0) String(buf, 0, n) else ""
+                    var total = 0
+                    while (total < buf.size) {
+                        val r = reader.read(buf, total, buf.size - total)
+                        if (r <= 0) break
+                        total += r
+                    }
+                    if (total > 0) String(buf, 0, total) else ""
                 }.orEmpty()
                 Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.[0-9.]+)"""").find(html)
                     ?.groupValues?.getOrNull(1)?.let { ver ->
@@ -1647,6 +1664,13 @@ class YouTubeEngine(
             val result = extractInternal(videoId, forceFresh)
             if (registered) deferred.complete(result)
             result
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // Never poison other callers waiting on the shared in-flight extraction!
+            if (registered) {
+                extractInFlight.remove(videoId, deferred)
+                deferred.cancel(ce)
+            }
+            throw ce
         } catch (t: Throwable) {
             val fail = Result.failure<ExtractedMedia>(t)
             if (registered) deferred.complete(fail)

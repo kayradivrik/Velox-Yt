@@ -31,28 +31,33 @@ object AtomicFiles {
             throw IOException("Failed to create directory: ${parent.absolutePath}")
         }
 
-        val tmp = File(parent, "${target.name}.tmp")
+        val tmp = File.createTempFile("${target.name}.", ".tmp", parent)
         val bak = File(parent, "${target.name}.bak")
 
-        FileOutputStream(tmp).use { fos ->
-            fos.write(bytes)
-            fos.flush()
-            fos.fd.sync()
-        }
-
-        if (target.exists() && target.length() > 0L) {
-            try {
-                Files.copy(
-                    target.toPath(),
-                    bak.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            } catch (e: Throwable) {
-                VeloxLog.warn("AtomicFiles", "Backup copy failed for ${target.name}", "BAK_WARN", e)
+        try {
+            FileOutputStream(tmp).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
             }
-        }
 
-        promoteFileAtomic(tmp, target)
+            if (target.exists() && target.length() > 0L) {
+                try {
+                    Files.copy(
+                        target.toPath(),
+                        bak.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                } catch (e: Throwable) {
+                    VeloxLog.warn("AtomicFiles", "Backup copy failed for ${target.name}", "BAK_WARN", e)
+                }
+            }
+
+            promoteFileAtomic(tmp, target)
+        } catch (t: Throwable) {
+            runCatching { if (tmp.exists()) tmp.delete() }
+            throw t
+        }
     }
 
     /**

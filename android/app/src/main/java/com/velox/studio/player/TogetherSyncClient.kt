@@ -163,6 +163,7 @@ class TogetherSyncClient(
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
     private var bestRttMs: Long = Long.MAX_VALUE
+    private val ntpLock = Any()
     private val ntpSamples = ArrayDeque<Pair<Long, Long>>() // (rttMs, offsetMs)
     private var reconnectAttempts: Int = 0
 
@@ -553,7 +554,7 @@ class TogetherSyncClient(
         }
         webSocket = null
         bestRttMs = Long.MAX_VALUE
-        ntpSamples.clear()
+        synchronized(ntpLock) { ntpSamples.clear() }
         pendingRoomCode = ""
         pendingAfterAuthAction = ""
         wasHostInRoom = false
@@ -738,7 +739,7 @@ class TogetherSyncClient(
 
     private fun startClockSyncPings() {
         pingJob?.cancel()
-        ntpSamples.clear()
+        synchronized(ntpLock) { ntpSamples.clear() }
         pingJob = scope.launch {
             repeat(6) {
                 if (!isActive) return@launch
@@ -843,10 +844,12 @@ class TogetherSyncClient(
                     val serverTime = root["serverTimeMs"]?.jsonPrimitive?.longOrNull ?: return
                     val t1 = System.currentTimeMillis()
                     val (rtt, offset) = computeClockOffset(t0, t1, serverTime)
-                    if (ntpSamples.size >= 8) ntpSamples.removeFirst()
-                    ntpSamples.addLast(rtt to offset)
-                    val lowestOffsets = ntpSamples.sortedBy { it.first }.take(3).map { it.second }.sorted()
-                    val filteredOffset = lowestOffsets[lowestOffsets.size / 2]
+                    val filteredOffset = synchronized(ntpLock) {
+                        if (ntpSamples.size >= 8) ntpSamples.removeFirst()
+                        ntpSamples.addLast(rtt to offset)
+                        val lowestOffsets = ntpSamples.sortedBy { it.first }.take(3).map { it.second }.sorted()
+                        if (lowestOffsets.isNotEmpty()) lowestOffsets[lowestOffsets.size / 2] else offset
+                    }
                     bestRttMs = minOf(bestRttMs, rtt)
                     _state.value = _state.value.copy(rttMs = rtt, clockOffsetMs = filteredOffset)
                 }

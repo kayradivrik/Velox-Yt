@@ -589,6 +589,11 @@ void LanSyncServer::udp_discovery_loop() {
                    reinterpret_cast<sockaddr*>(&peer), peer_len);
         }
     }
+    // Always close UDP socket if stop() didn't already exchange & close it (prevents port 48722 leak!)
+    const auto remaining = static_cast<NativeSocket>(udp_sock_.exchange(static_cast<std::intptr_t>(kInvalidSock)));
+    if (remaining != kInvalidSock) {
+        close_native_socket(remaining);
+    }
 }
 
 void LanSyncServer::http_accept_loop() {
@@ -1213,28 +1218,34 @@ void LanSyncServer::handle_http_client(std::intptr_t sock_raw, std::string peer_
 
             Sha256Hasher hasher;
             std::uint64_t written = 0;
+            bool write_ok = true;
             if (!body_prefix.empty()) {
                 const auto take = std::min<std::uint64_t>(body_prefix.size(), content_len);
                 out.write(body_prefix.data(), static_cast<std::streamsize>(take));
+                if (!out) write_ok = false;
                 hasher.update(reinterpret_cast<const std::uint8_t*>(body_prefix.data()), static_cast<std::size_t>(take));
                 written += take;
             }
             std::vector<char> io_buf(65536);
-            while (written < content_len && running_.load()) {
+            while (write_ok && written < content_len && running_.load()) {
                 const auto to_read = static_cast<int>(std::min<std::uint64_t>(io_buf.size(), content_len - written));
                 const int n = recv(cs, io_buf.data(), to_read, 0);
                 if (n <= 0) break;
                 out.write(io_buf.data(), n);
+                if (!out) { write_ok = false; break; }
                 hasher.update(reinterpret_cast<const std::uint8_t*>(io_buf.data()), static_cast<std::size_t>(n));
                 written += static_cast<std::uint64_t>(n);
             }
             out.flush();
+            if (!out) write_ok = false;
             out.close();
 
             const std::string actual_sha = hasher.final_hex();
-            if (written != content_len) {
+            if (!write_ok || written != content_len) {
                 std::filesystem::remove(part_path, ec);
-                send_json_response(cs, 400, "Bad Request", R"({"ok":false,"error":"Incomplete transfer"})");
+                send_json_response(cs, write_ok ? 400 : 507, write_ok ? "Bad Request" : "Insufficient Storage",
+                                   write_ok ? R"({"ok":false,"error":"Incomplete transfer"})"
+                                            : R"({"ok":false,"error":"Disk write failed - existing file preserved"})");
                 guard();
                 return;
             }

@@ -336,7 +336,9 @@ fun VeloxVideoPlayerScreen(
     DisposableEffect(lifecycleOwner) {
         viewModel.playerController.pauseIfPlaying()
         val lifecycleObs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && !latestInPip) {
+            // Entering PiP only delivers ON_PAUSE; ON_STOP always means either user backgrounded
+            // without PiP OR explicitly dismissed the PiP window (X) — pause unconditionally!
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 exoPlayer.pause()
             }
         }

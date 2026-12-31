@@ -23,6 +23,7 @@ object PlaylistTextImporter {
 
         val out = linkedSetOf<String>()
         val isM3u = lines.any { it.startsWith("#EXTM3U", true) || it.startsWith("#EXTINF:", true) }
+        var sawExtInfForNext = false
 
         for (line in lines) {
             if (out.size >= maxCount) break
@@ -30,17 +31,20 @@ object PlaylistTextImporter {
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
                     val label = line.substringAfter(",", "").trim()
                     cleanQueryLine(label)?.let { out.add(it) }
+                    sawExtInfForNext = true
                 }
                 line.startsWith("#") -> continue
                 isM3u && (line.contains("/") || line.contains("\\") || line.endsWith(".mp3", true) || line.endsWith(".m4a", true) || line.endsWith(".flac", true)) -> {
-                    // Fallback if an M3U had no #EXTINF line before a filename
-                    if (out.isEmpty()) {
+                    // Fallback when an M3U entry has no preceding #EXTINF line
+                    if (!sawExtInfForNext) {
                         val base = line.substringAfterLast("/").substringAfterLast("\\").substringBeforeLast(".")
                         cleanQueryLine(base)?.let { out.add(it) }
                     }
+                    sawExtInfForNext = false
                 }
                 else -> {
                     cleanQueryLine(line)?.let { out.add(it) }
+                    sawExtInfForNext = false
                 }
             }
         }

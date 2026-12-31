@@ -5,7 +5,7 @@
 
 #define MyAppName      "VELOX Studio"
 #ifndef MyAppVersion
-#define MyAppVersion   "7.0.0"
+#define MyAppVersion   "7.1.0"
 #endif
 #define MyAppPublisher "VELOX Media Labs"
 #define MyAppURL       "https://github.com/kayradivrik/Velox-Yt"
