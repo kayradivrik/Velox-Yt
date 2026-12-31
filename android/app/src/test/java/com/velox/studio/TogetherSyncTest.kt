@@ -648,8 +648,8 @@ class TogetherSyncTest {
             totalPlays = 50,
             totalListenedSeconds = 9000L,
             trackStats = mapOf(
-                "vidKayra001" to com.velox.studio.data.TrackPlayStat("vidKayra001", "Mesela Yani", "Kayra", playCount = 25, listenedSeconds = 4500L),
-                "vidRedd0001" to com.velox.studio.data.TrackPlayStat("vidRedd0001", "Prensesin Uykusuyum", "Redd", playCount = 18, listenedSeconds = 3200L)
+                "vidKayra001" to com.velox.studio.data.TrackStatEntry("vidKayra001", "Mesela Yani", "Kayra", playCount = 25, listenedSeconds = 4500L),
+                "vidRedd0001" to com.velox.studio.data.TrackStatEntry("vidRedd0001", "Prensesin Uykusuyum", "Redd", playCount = 18, listenedSeconds = 3200L)
             ),
             artistSeconds = mapOf("Kayra" to 4500L, "Redd" to 3200L),
             artistPlays = mapOf("Kayra" to 25, "Redd" to 18)
@@ -669,14 +669,14 @@ class TogetherSyncTest {
 
         // Candidate pools: 4 songs by Kayra + 2 consensus hits by Farazi + 1 by Duman
         val pool1 = listOf(
-            com.velox.studio.data.SearchItem("vidCand0001", "Track 1", "Kayra", 200L, ""),
-            com.velox.studio.data.SearchItem("vidCand0002", "Track 2", "Kayra", 200L, ""),
-            com.velox.studio.data.SearchItem("vidCand0003", "Track 3", "Kayra", 200L, ""),
-            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", 240L, "")
+            com.velox.studio.data.SearchItem("vidCand0001", "Track 1", "Kayra", "3:20", 200L, ""),
+            com.velox.studio.data.SearchItem("vidCand0002", "Track 2", "Kayra", "3:20", 200L, ""),
+            com.velox.studio.data.SearchItem("vidCand0003", "Track 3", "Kayra", "3:20", 200L, ""),
+            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", "4:00", 240L, "")
         )
         val pool2 = listOf(
-            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", 240L, ""),
-            com.velox.studio.data.SearchItem("vidDuman001", "Senden Daha Güzel", "Duman", 210L, "")
+            com.velox.studio.data.SearchItem("vidConsen01", "Tortu", "Farazi", "4:00", 240L, ""),
+            com.velox.studio.data.SearchItem("vidDuman001", "Senden Daha Güzel", "Duman", "3:30", 210L, "")
         )
         val blended = com.velox.studio.core.TasteProfileEngine.rankAndBlend(
             seedPools = listOf(pool1, pool2),
