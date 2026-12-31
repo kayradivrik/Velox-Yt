@@ -4461,11 +4461,16 @@ void VeloxApp::tick_together_sync(double now_s) {
     const std::int64_t pos_diff = static_cast<std::int64_t>(ps.position_ms) -
                                   static_cast<std::int64_t>(last_together_pos_ms_);
     const bool seek_jumped = (std::llabs(pos_diff) > 1800 && (now_s - last_together_heartbeat_sec_) < 1.2);
-    const bool heartbeat_due = (now_s - last_together_heartbeat_sec_) >= 3.0;
+    const bool has_partner = tog.members.size() >= 2;
+    const bool heartbeat_due = has_partner && (now_s - last_together_heartbeat_sec_) >= (ps.is_playing ? 1.8 : 8.0);
 
     if (track_changed || play_changed || seek_jumped || heartbeat_due) {
         core::TogetherTrackState st;
         st.video_id = ps.current_track.video_id;
+        if (ps.current_index >= 0 && static_cast<std::size_t>(ps.current_index + 1) < ps.queue.size()) {
+            const auto& nxt = ps.queue[static_cast<std::size_t>(ps.current_index + 1)];
+            if (nxt.video_id.size() == 11) st.next_video_id = nxt.video_id;
+        }
         st.title = ps.current_track.title;
         st.artist = ps.current_track.artist;
         st.duration_seconds = ps.current_track.duration_seconds > 0
@@ -4492,7 +4497,7 @@ void VeloxApp::render_together_modal() {
 
     ImGui::OpenPopup("##velox_together_modal");
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float modal_h = tog.in_room ? 390.0f : (together_show_server_drawer_ ? 470.0f : 310.0f);
+    const float modal_h = tog.in_room ? 434.0f : (together_show_server_drawer_ ? 470.0f : 310.0f);
     const ImVec2 sz(480.0f, modal_h);
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f,
                                    vp->Pos.y + (vp->Size.y - sz.y) * 0.5f), ImGuiCond_Always);
@@ -4587,6 +4592,19 @@ void VeloxApp::render_together_modal() {
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
+
+            // 1-Click Jam Invite Link Button (PC -> Phone WhatsApp/Discord invite!)
+            const std::string jam_url = core::TogetherSyncClient::build_jam_invite_url(
+                tog.server_url.empty() ? std::string(together_server_buf_) : tog.server_url,
+                tog.room_code);
+            if (!jam_url.empty()) {
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                if (draw_primary_button(tr ? "Jam Davet Linkini Kopyala" : "Copy Jam Invite Link", ImVec2(inner_w, 36.0f))) {
+                    ImGui::SetClipboardText(jam_url.c_str());
+                    library_status_toast_ = tr ? "Jam davet linki kopyalandı!" : "Jam invite link copied!";
+                    library_toast_until_ = ImGui::GetTime() + 3.0;
+                }
+            }
 
             ImGui::Dummy(ImVec2(0.0f, 10.0f));
 

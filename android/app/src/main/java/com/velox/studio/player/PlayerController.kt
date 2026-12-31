@@ -98,6 +98,10 @@ class PlayerController(
     @Volatile
     private var loadingVideoId: String = ""
     @Volatile
+    private var loadedVideoId: String = ""
+    @Volatile
+    private var lastSyncLoadAttemptMs: Long = 0L
+    @Volatile
     private var lastPrefetchedSyncNextId: String = ""
     @Volatile
     private var activePllSpeed: Float = 1.0f
@@ -617,6 +621,10 @@ class PlayerController(
         val nextQ = s.queue + track
         _state.value = s.copy(queue = nextQ)
         persistSessionAsync(immediate = true)
+        if (nextQ.size == s.currentIndex + 2 && track.localMediaPath.isBlank() && track.videoId.length == 11) {
+            ytEngine.prefetchMedia(track.videoId)
+            broadcastTogetherStateIfAllowed(isHeartbeat = true)
+        }
         VeloxLog.info("Player", "Added '${track.title}' to queue (size=${nextQ.size})", "QUEUE_ADD")
     }
 
@@ -630,6 +638,10 @@ class PlayerController(
         val nextQ = s.queue.toMutableList().apply { add(insertAt, track) }
         _state.value = s.copy(queue = nextQ)
         persistSessionAsync(immediate = true)
+        if (track.localMediaPath.isBlank() && track.videoId.length == 11) {
+            ytEngine.prefetchMedia(track.videoId)
+        }
+        broadcastTogetherStateIfAllowed(isHeartbeat = true)
         VeloxLog.info("Player", "Queued '${track.title}' as Play Next", "QUEUE_NEXT")
     }
 
@@ -797,6 +809,7 @@ class PlayerController(
 
             if (ctrl != null) {
                 loadedMediaOnce = true
+                loadedVideoId = activeTrack.videoId
                 if (loadingVideoId == activeTrack.videoId) loadingVideoId = ""
                 ctrl.volume = if (pendingFadeIn) (_state.value.volume * 0.08f) else _state.value.volume
                 ctrl.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch))
@@ -897,7 +910,23 @@ class PlayerController(
         }
     }
 
+    private fun isGuestLockedByHost(): Boolean {
+        val st = togetherClient?.state?.value ?: return false
+        return st.isInRoom && !st.canControlPlayback
+    }
+
+    private fun notifyGuestHostControlled() {
+        val isEn = libraryStore.settings.value.language == "en"
+        togetherClient?.onInfoBanner?.invoke(
+            if (isEn) "Host controls playback in this Jam" else "Bu Jam oturumunu Host yönetiyor"
+        )
+    }
+
     fun seekTo(positionMs: Long) {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         pendingSyncTarget = null
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)
@@ -993,9 +1022,17 @@ class PlayerController(
             return
         }
 
-        val sameTrack = cur != null && cur.videoId == remote.videoId && loadedMediaOnce
+        // Self-healing track match: rely on loadedVideoId (set ONLY after MediaItem actually loads!)
+        // so a transient 4G extraction error on Song B automatically retries on the next heartbeat!
+        val sameTrack = loadedMediaOnce && loadedVideoId == remote.videoId
 
         if (!sameTrack) {
+            val nowMs = System.currentTimeMillis()
+            if (cur?.videoId == remote.videoId && (nowMs - lastSyncLoadAttemptMs) < 3000L) {
+                // Cooldown before retrying a failed extraction so we never spam YouTube
+                return
+            }
+            lastSyncLoadAttemptMs = nowMs
             resetPllSpeedIfNeeded()
             val track = libraryStore.findDownloadedAudio(remote.videoId) ?: LibraryTrack(
                 id = "together_${remote.videoId}",
@@ -1132,6 +1169,10 @@ class PlayerController(
     }
 
     fun skipNext() {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         val s = _state.value
         if (s.queue.isEmpty()) return
         consecutiveFailures = 0
@@ -1154,6 +1195,10 @@ class PlayerController(
     }
 
     fun skipPrevious() {
+        if (isGuestLockedByHost()) {
+            notifyGuestHostControlled()
+            return
+        }
         val s = _state.value
         if (s.queue.isEmpty()) return
         pendingAutoPlayAfterLoad = true

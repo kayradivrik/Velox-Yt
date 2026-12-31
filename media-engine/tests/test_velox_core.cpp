@@ -1022,4 +1022,11 @@ TEST_CASE("TogetherSyncClient URL normalization, NTP clock offset & drift math",
 
     REQUIRE_FALSE(TogetherSyncClient::should_correct_drift(30250, 30500));
     REQUIRE(TogetherSyncClient::should_correct_drift(29900, 30500));
+
+    // Jam invite URL builder & smart room code parser (ignores port digits like :8765!)
+    REQUIRE(TogetherSyncClient::build_jam_invite_url("wss://sync.example.com/velox-sync", "482910") ==
+            "https://sync.example.com/velox-sync/join/482910");
+    REQUIRE(TogetherSyncClient::extract_room_code("http://192.0.2.10:8765/join/482910") == "482910");
+    REQUIRE(TogetherSyncClient::extract_room_code("velox://jam?room=918273&server=wss%3A%2F%2Fsync.example.com") == "918273");
+    REQUIRE(TogetherSyncClient::extract_room_code("482 910") == "482910");
 }

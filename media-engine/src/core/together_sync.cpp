@@ -37,6 +37,14 @@ std::string digits_only_6(std::string_view s) {
     return out;
 }
 
+bool is_6_digits(std::string_view s) {
+    if (s.size() != 6) return false;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+    }
+    return true;
+}
+
 } // namespace
 
 TogetherSyncClient::TogetherSyncClient() = default;
@@ -70,6 +78,36 @@ std::string TogetherSyncClient::normalize_http_base_url(std::string_view raw) {
     // Bare IP:port defaults to http://, bare domain defaults to https://
     const bool looks_ip = !s.empty() && std::isdigit(static_cast<unsigned char>(s[0]));
     return (looks_ip ? "http://" : "https://") + s;
+}
+
+std::string TogetherSyncClient::build_jam_invite_url(std::string_view server_url, std::string_view room_code) {
+    const std::string code = extract_room_code(room_code);
+    if (code.size() != 6) return {};
+    const std::string base = normalize_http_base_url(server_url);
+    if (base.empty()) return "velox://jam?room=" + code;
+    return base + "/join/" + code;
+}
+
+std::string TogetherSyncClient::extract_room_code(std::string_view raw) {
+    const std::string s = trim_copy(raw);
+    if (s.empty()) return {};
+    // 1. Check .../join/XXXXXX
+    if (const auto pos = s.find("/join/"); pos != std::string::npos && pos + 12 <= s.size()) {
+        const std::string_view cand(s.data() + pos + 6, 6);
+        if (is_6_digits(cand)) return std::string(cand);
+    }
+    // 2. Check room=XXXXXX or code=XXXXXX
+    for (const std::string_view needle : {"room=", "code="}) {
+        if (const auto pos = s.find(needle); pos != std::string::npos) {
+            const std::size_t start = pos + needle.size();
+            if (start + 6 <= s.size()) {
+                const std::string_view cand(s.data() + start, 6);
+                if (is_6_digits(cand)) return std::string(cand);
+            }
+        }
+    }
+    // 3. Plain 6-digit code (with optional spaces/dashes like "482 910")
+    return digits_only_6(s);
 }
 
 std::pair<std::int64_t, std::int64_t> TogetherSyncClient::compute_clock_offset(
@@ -269,7 +307,7 @@ void TogetherSyncClient::join_room(std::string server_url,
                                    std::string display_name) {
     const std::string base = normalize_http_base_url(server_url);
     const std::string key = trim_copy(access_key);
-    const std::string code = digits_only_6(room_code);
+    const std::string code = extract_room_code(room_code);
     if (base.empty() || key.empty()) {
         std::lock_guard lk(mutex_);
         state_.error_message = "Server URL & 32-char password required";
@@ -401,13 +439,35 @@ void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
 
         if (!res) {
             ++consecutive_errs;
-            if (consecutive_errs >= 5) {
+            const int wait_ms = std::min(6000, 1000 * consecutive_errs);
+            {
                 std::lock_guard lk(mutex_);
-                state_.in_room = false;
-                state_.error_message = "Lost connection to sync server";
-                return;
+                if (session_gen_.load() == gen) {
+                    state_.error_message = "Reconnecting...";
+                }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(800 * consecutive_errs));
+            std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+            // After brief Wi-Fi drop, silently re-register HTTP client in the same room!
+            if (consecutive_errs >= 2 && alive_->load() && session_gen_.load() == gen) {
+                HttpRequest rejoin;
+                rejoin.method = "POST";
+                rejoin.url = base + "/api/room/join";
+                rejoin.headers = {{"Content-Type", "application/json"}, {"X-Velox-Key", key}};
+                rejoin.timeout_ms = 6000L;
+                rejoin.body = nlohmann::json{
+                    {"clientId", cid},
+                    {"roomCode", room},
+                    {"displayName", "VELOX PC"}
+                }.dump();
+                if (auto rj = hc.request(rejoin); rj && rj->status_code == 200) {
+                    consecutive_errs = 0;
+                    std::lock_guard lk(mutex_);
+                    if (session_gen_.load() == gen) {
+                        state_.error_message.clear();
+                        apply_room_json_locked(rj->body, false);
+                    }
+                }
+            }
             continue;
         }
         if (res->status_code == 404 || res->status_code == 401) {
@@ -422,6 +482,7 @@ void TogetherSyncClient::start_poll_loop(std::uint64_t gen) {
             consecutive_errs = 0;
             std::lock_guard lk(mutex_);
             if (session_gen_.load() == gen) {
+                state_.error_message.clear();
                 apply_room_json_locked(res->body, true);
             }
         } else {
@@ -450,7 +511,7 @@ void TogetherSyncClient::broadcast_state(const TogetherTrackState& st) {
             req.url = base + "/api/room/state";
             req.headers = {{"Content-Type", "application/json"}, {"X-Velox-Key", key}};
             req.timeout_ms = 6000L;
-            req.body = nlohmann::json{
+            nlohmann::json payload{
                 {"clientId", cid},
                 {"videoId", st.video_id},
                 {"title", st.title},
@@ -460,7 +521,11 @@ void TogetherSyncClient::broadcast_state(const TogetherTrackState& st) {
                 {"isPlaying", st.is_playing},
                 {"positionMs", st.position_ms},
                 {"isHeartbeat", st.is_heartbeat}
-            }.dump();
+            };
+            if (st.next_video_id.size() == 11) {
+                payload["nextVideoId"] = st.next_video_id;
+            }
+            req.body = payload.dump();
             (void)hc.request(req);
         } catch (...) {}
     }).detach();

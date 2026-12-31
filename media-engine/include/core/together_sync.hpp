@@ -22,6 +22,7 @@ struct TogetherMember {
 
 struct TogetherTrackState {
     std::string video_id;
+    std::string next_video_id;
     std::string title;
     std::string artist;
     std::uint64_t duration_seconds{0};
@@ -71,8 +72,10 @@ public:
     TogetherSyncClient(const TogetherSyncClient&) = delete;
     TogetherSyncClient& operator=(const TogetherSyncClient&) = delete;
 
-    // Pure sync math helpers (matching Android TogetherSyncClient 1:1)
+    // Pure sync math & Jam invite link helpers (matching Android TogetherSyncClient 1:1)
     [[nodiscard]] static std::string normalize_http_base_url(std::string_view raw);
+    [[nodiscard]] static std::string build_jam_invite_url(std::string_view server_url, std::string_view room_code);
+    [[nodiscard]] static std::string extract_room_code(std::string_view raw);
     [[nodiscard]] static std::pair<std::int64_t, std::int64_t> compute_clock_offset(
         std::int64_t t0_ms, std::int64_t t1_ms, std::int64_t server_time_ms);
     [[nodiscard]] static std::uint64_t compute_expected_position_ms(
