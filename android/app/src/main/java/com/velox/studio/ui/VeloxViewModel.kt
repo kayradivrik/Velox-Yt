@@ -20,6 +20,7 @@ import com.velox.studio.core.VeloxLog
 import com.velox.studio.core.YouTubeEngine
 import com.velox.studio.data.AtomicFiles
 import com.velox.studio.data.AudioMoodPreset
+import com.velox.studio.data.DownloadState
 import com.velox.studio.data.EqPresetId
 import com.velox.studio.data.ExtractedMedia
 import com.velox.studio.data.ExtractedPlaylist
