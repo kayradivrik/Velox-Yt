@@ -940,7 +940,8 @@ class PlayerController(
             _state.value.positionMs
         }
         val playing = if (loadedMediaOnce) {
-            controller?.isPlaying ?: _state.value.isPlaying
+            controller?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) }
+                ?: _state.value.isPlaying
         } else {
             false
         }
@@ -1026,6 +1027,19 @@ class PlayerController(
             connect()
             return
         }
+        // If ExoPlayer is still buffering the same track, refresh pendingSyncTarget so STATE_READY
+        // snaps to the latest play/pause state instead of a stale earlier frame!
+        if (ctrl.playbackState == Player.STATE_BUFFERING) {
+            pendingAutoPlayAfterLoad = remote.isPlaying
+            pendingSyncTarget = remote to clockOffsetMs
+            if (remote.isPlaying && !ctrl.playWhenReady) {
+                ctrl.play()
+            } else if (!remote.isPlaying && ctrl.playWhenReady) {
+                ctrl.pause()
+            }
+            return
+        }
+        pendingSyncTarget = null
         if (remote.isPlaying && !ctrl.isPlaying) {
             ctrl.play()
         } else if (!remote.isPlaying && ctrl.isPlaying) {
