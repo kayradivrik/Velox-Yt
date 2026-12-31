@@ -105,9 +105,21 @@ class MainActivity : ComponentActivity() {
 
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null || intent.getBooleanExtra(EXTRA_INTENT_CONSUMED, false)) return
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            val rawUri = intent.data.toString()
+            if (com.velox.studio.player.TogetherSyncClient.parseJamInviteUri(rawUri) != null) {
+                intent.putExtra(EXTRA_INTENT_CONSUMED, true)
+                viewModel.handleJamDeepLink(rawUri)
+                return
+            }
+        }
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             intent.putExtra(EXTRA_INTENT_CONSUMED, true)
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if (com.velox.studio.player.TogetherSyncClient.parseJamInviteUri(sharedText) != null) {
+                viewModel.handleJamDeepLink(sharedText)
+                return
+            }
             val url = YouTubeEngine.extractFirstUrl(sharedText) ?: sharedText.trim()
             if (url.isNotBlank()) {
                 viewModel.inspectUrl(url)

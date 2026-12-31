@@ -826,8 +826,43 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _openTogetherSignal = MutableStateFlow(0)
+    val openTogetherSignal: StateFlow<Int> = _openTogetherSignal.asStateFlow()
+
+    private val _pendingJamJoinCode = MutableStateFlow("")
+    val pendingJamJoinCode: StateFlow<String> = _pendingJamJoinCode.asStateFlow()
+
     fun onAppForegrounded() {
         togetherClient.onAppForegrounded()
+    }
+
+    /**
+     * Handles 1-Tap Jam Invite links (`velox://jam?room=...` or `https://.../velox-sync/join/123456`).
+     * Auto-joins immediately if server password is already configured, otherwise opens TogetherSheet pre-filled!
+     */
+    fun handleJamDeepLink(rawUri: String) {
+        val parsed = com.velox.studio.player.TogetherSyncClient.parseJamInviteUri(rawUri) ?: return
+        val curSettings = libraryStore.settings.value
+        val resolvedServer = parsed.serverUrl.ifBlank { curSettings.togetherServerUrl }.trim()
+        val displayName = curSettings.profileName.ifBlank { curSettings.togetherDisplayName.ifBlank { "VELOX" } }
+        val isTr = curSettings.language != "en"
+
+        if (resolvedServer.isNotBlank() && resolvedServer != curSettings.togetherServerUrl) {
+            libraryStore.updateSettings { it.copy(togetherServerUrl = resolvedServer) }
+        }
+        _pendingJamJoinCode.value = parsed.roomCode
+        _openTogetherSignal.value = _openTogetherSignal.value + 1
+
+        if (resolvedServer.isNotBlank() && curSettings.togetherAccessKey.isNotBlank()) {
+            joinTogetherRoom(resolvedServer, curSettings.togetherAccessKey, parsed.roomCode, displayName)
+            showBanner(if (isTr) "Jam oturumuna katılınıyor (#${parsed.roomCode})..." else "Joining Jam session (#${parsed.roomCode})...")
+        } else {
+            showBanner(if (isTr) "Jam kodu hazır (#${parsed.roomCode}) · Sunucu şifresini gir" else "Jam code ready (#${parsed.roomCode}) · Enter server password")
+        }
+    }
+
+    fun clearPendingJamJoinCode() {
+        _pendingJamJoinCode.value = ""
     }
 
     fun leaveTogetherRoom() {

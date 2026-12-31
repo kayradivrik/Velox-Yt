@@ -50,6 +50,28 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!-- 1-Tap VELOX Jam Deep Links (velox://jam?room=123456&server=...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="jam"
+                    android:scheme="velox" />
+            </intent-filter>
+
+            <!-- Direct HTTPS/HTTP Jam Invite Links (https://<your-sync-host>/velox-sync/join/123456) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="*" />
+                <data android:pathPrefix="/velox-sync/join/" />
+                <data android:pathPrefix="/join/" />
+            </intent-filter>
         </activity>
 
         <!-- Android Auto Media App Declaration (Car Head-Unit Library Browsing) -->

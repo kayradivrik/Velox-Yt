@@ -33,8 +33,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,11 +85,12 @@ fun TogetherSheet(
     val settings by viewModel.libraryStore.settings.collectAsState()
     val friends by viewModel.libraryStore.friends.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
+    val pendingJamCode by viewModel.pendingJamJoinCode.collectAsState()
     val isTr = settings.language != "en"
 
     // 0 = Room (default, simplest), 1 = Friends
-    var activeTab by remember { mutableIntStateOf(if (friends.isNotEmpty() && !together.isInRoom) 1 else 0) }
-    var showServerDrawer by remember { mutableStateOf(settings.togetherServerUrl.isBlank()) }
+    var activeTab by remember { mutableIntStateOf(if (friends.isNotEmpty() && !together.isInRoom && pendingJamCode.isBlank()) 1 else 0) }
+    var showServerDrawer by remember { mutableStateOf(settings.togetherServerUrl.isBlank() || (pendingJamCode.isNotBlank() && settings.togetherAccessKey.isBlank())) }
     var showAddFriend by remember { mutableStateOf(false) }
 
     var serverUrl by remember(settings.togetherServerUrl) { mutableStateOf(settings.togetherServerUrl) }
@@ -95,8 +98,19 @@ fun TogetherSheet(
     var displayName by remember(settings.togetherDisplayName, settings.profileName) {
         mutableStateOf(settings.profileName.ifBlank { settings.togetherDisplayName.ifBlank { "VELOX" } })
     }
-    var joinCode by remember { mutableStateOf("") }
+    var joinCode by remember { mutableStateOf(pendingJamCode) }
     var hostOnlyOnCreate by remember { mutableStateOf(true) }
+
+    LaunchedEffect(pendingJamCode) {
+        if (pendingJamCode.length == 6) {
+            activeTab = 0
+            joinCode = pendingJamCode
+            if (settings.togetherAccessKey.isBlank()) {
+                showServerDrawer = true
+            }
+            viewModel.clearPendingJamJoinCode()
+        }
+    }
 
     var newFriendCode by remember { mutableStateOf("") }
     var newFriendName by remember { mutableStateOf("") }
@@ -251,6 +265,12 @@ fun TogetherSheet(
                     val formattedCode = if (together.roomCode.length == 6) {
                         "${together.roomCode.substring(0, 3)} ${together.roomCode.substring(3)}"
                     } else together.roomCode
+                    val jamInviteUrl = remember(together.serverUrl, settings.togetherServerUrl, together.roomCode) {
+                        com.velox.studio.player.TogetherSyncClient.buildJamInviteUrl(
+                            serverUrl = together.serverUrl.ifBlank { settings.togetherServerUrl },
+                            roomCode = together.roomCode
+                        )
+                    }
 
                     // Clean Room Code Stage
                     Column(
@@ -291,6 +311,35 @@ fun TogetherSheet(
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
+                        } else if (together.members.size >= 2 && !together.isHost && together.syncDriftMs > 0L) {
+                            val locked = together.isSyncLocked
+                            val badgeColor = if (locked) Color(0xFF22C55E) else Color(0xFFF59E0B)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(badgeColor.copy(alpha = 0.15f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(badgeColor)
+                                )
+                                Text(
+                                    text = if (locked) {
+                                        if (isTr) "Senkron Kilitli · ±${together.syncDriftMs} ms" else "Sync Locked · ±${together.syncDriftMs} ms"
+                                    } else {
+                                        if (isTr) "Eşitleniyor · ${together.syncDriftMs} ms" else "Syncing · ${together.syncDriftMs} ms"
+                                    },
+                                    color = badgeColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
                         }
                         Text(
                             text = formattedCode,
@@ -306,77 +355,103 @@ fun TogetherSheet(
                             color = pal.textMuted,
                             fontSize = 12.sp
                         )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = when {
-                                    together.isHost -> if (isTr) "Sen yönetiyorsun · Açtığın şarkı herkeste başlar" else "You're hosting · Tracks you play sync to everyone"
-                                    else -> if (isTr) "Odaya bağlısın · Host şarkı açınca başlar" else "Synced · Plays automatically when host plays"
-                                },
-                                color = pal.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = when {
+                                together.isHost -> if (isTr) "Sen yönetiyorsun · Şarkı değiştirince herkeste anında değişir" else "You're hosting · Track changes sync instantly"
+                                else -> if (isTr) "Jam oturumu aktif · Host şarkı açınca anında başlar" else "Jam active · Syncs automatically with host"
+                            },
+                            color = pal.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
-                    // Listeners Chips + 1-Tap Share Code Button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        LazyRow(
-                            modifier = Modifier.weight(1f),
+                    // 1-Tap Jam Invite Link Bar: Copy Link | Share Link
+                    if (jamInviteUrl.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(together.members, key = { it.id }) { m ->
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pal.bgCanvas)
+                                    .clickable {
+                                        VeloxHaptics.confirm(view)
+                                        runCatching {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("VELOX Jam Link", jamInviteUrl))
+                                        }
+                                        viewModel.notifyUser(if (isTr) "Jam davet linki kopyalandı!" else "Jam invite link copied!")
+                                    }
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Link, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (m.isHost) "${m.name} · Host" else m.name,
-                                    color = if (m.isHost) pal.accentFg else pal.textPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(if (m.isHost) pal.accentBg else pal.bgCanvas)
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    text = if (isTr) "Linki Kopyala" else "Copy Jam Link",
+                                    color = pal.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pal.bgSurfaceElevated)
+                                    .clickable {
+                                        VeloxHaptics.tick(view)
+                                        runCatching {
+                                            val shareText = if (isTr) {
+                                                "VELOX Jam'e katıl (tek tıkla birlikte dinleyelim):\n$jamInviteUrl"
+                                            } else {
+                                                "Join my VELOX Jam session:\n$jamInviteUrl"
+                                            }
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, if (isTr) "Jam Linkini Paylaş" else "Share Jam Link"))
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Share, null, tint = pal.textPrimary, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isTr) "Paylaş" else "Share",
+                                    color = pal.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(pal.bgCanvas)
-                                .clickable {
-                                    VeloxHaptics.tick(view)
-                                    runCatching {
-                                        val shareText = if (isTr) {
-                                            "VELOX Birlikte Dinle oda kodum: ${together.roomCode}"
-                                        } else {
-                                            "Join my VELOX Listen Together room: ${together.roomCode}"
-                                        }
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, if (isTr) "Oda Kodunu Paylaş" else "Share Room Code"))
-                                    }
-                                }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Share, null, tint = pal.textPrimary, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(5.dp))
+                    }
+
+                    // Listeners Chips
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(together.members, key = { it.id }) { m ->
                             Text(
-                                text = if (isTr) "Paylaş" else "Share",
-                                color = pal.textPrimary,
+                                text = if (m.isHost) "${m.name} · Host" else m.name,
+                                color = if (m.isHost) pal.accentFg else pal.textPrimary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (m.isHost) pal.accentBg else pal.bgCanvas)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -467,8 +542,11 @@ fun TogetherSheet(
                     ) {
                         OutlinedTextField(
                             value = joinCode,
-                            onValueChange = { joinCode = it.filter { c -> c.isDigit() }.take(6) },
-                            placeholder = { Text(if (isTr) "6 haneli oda kodu" else "6-digit room code", color = pal.textMuted, fontSize = 13.sp) },
+                            onValueChange = { raw ->
+                                val parsed = com.velox.studio.player.TogetherSyncClient.parseJamInviteUri(raw)
+                                joinCode = parsed?.roomCode ?: raw.filter { c -> c.isDigit() }.take(6)
+                            },
+                            placeholder = { Text(if (isTr) "6 haneli kod veya Jam linki" else "6-digit code or Jam link", color = pal.textMuted, fontSize = 13.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             colors = fieldColors,

@@ -589,4 +589,49 @@ class TogetherSyncTest {
         assertTrue(reconnectingHost.isInRoom)
         assertFalse(reconnectingHost.canControlPlayback)
     }
+
+    @Test
+    fun jamInviteLinksBuildAndParseCleanlyWithoutSecrets() {
+        val link = TogetherSyncClient.buildJamInviteUrl("wss://sync.example.com/velox-sync", "482910")
+        assertEquals("https://sync.example.com/velox-sync/join/482910", link)
+
+        val parsedHttp = TogetherSyncClient.parseJamInviteUri("Gel birlikte dinleyelim: $link")
+        assertEquals("482910", parsedHttp?.roomCode)
+        assertEquals("wss://sync.example.com/velox-sync", parsedHttp?.serverUrl)
+
+        val parsedScheme = TogetherSyncClient.parseJamInviteUri(
+            "velox://jam?room=918273&server=wss%3A%2F%2Fsync.example.com%2Fvelox-sync"
+        )
+        assertEquals("918273", parsedScheme?.roomCode)
+        assertEquals("wss://sync.example.com/velox-sync", parsedScheme?.serverUrl)
+
+        assertEquals(null, TogetherSyncClient.parseJamInviteUri("https://youtube.com/watch?v=dQw4w9WgXcQ"))
+    }
+
+    @Test
+    fun audioPllSyncCorrectionLocksSub55msNudgesMicroDriftAndHardSeeksLargeGaps() {
+        // Inside +-55ms deadzone: locked at 1.0x, zero hard seek
+        val locked = TogetherSyncClient.computeSyncCorrection(localPosMs = 30_000L, expectedPosMs = 30_040L, isPlaying = true)
+        assertEquals(null, locked.hardSeekToMs)
+        assertEquals(1.0f, locked.targetSpeed, 0.001f)
+
+        // Behind by 260ms: gentle speedup (1.02x..1.05x), zero hard seek glitch!
+        val behind = TogetherSyncClient.computeSyncCorrection(localPosMs = 30_000L, expectedPosMs = 30_260L, isPlaying = true)
+        assertEquals(null, behind.hardSeekToMs)
+        assertTrue(behind.targetSpeed in 1.015f..1.055f)
+
+        // Ahead by 260ms: gentle slowdown (0.95x..0.985x), zero hard seek glitch!
+        val ahead = TogetherSyncClient.computeSyncCorrection(localPosMs = 30_260L, expectedPosMs = 30_000L, isPlaying = true)
+        assertEquals(null, ahead.hardSeekToMs)
+        assertTrue(ahead.targetSpeed in 0.945f..0.985f)
+
+        // Large jump (>650ms): instant hard seek with +60ms audio pipeline lead compensation!
+        val jump = TogetherSyncClient.computeSyncCorrection(localPosMs = 10_000L, expectedPosMs = 45_000L, isPlaying = true)
+        assertEquals(45_000L + TogetherSyncClient.AUDIO_PIPELINE_LEAD_MS, jump.hardSeekToMs)
+        assertEquals(1.0f, jump.targetSpeed, 0.001f)
+
+        // Paused drift > 150ms seeks without lead compensation
+        val paused = TogetherSyncClient.computeSyncCorrection(localPosMs = 10_000L, expectedPosMs = 10_500L, isPlaying = false)
+        assertEquals(10_500L, paused.hardSeekToMs)
+    }
 }

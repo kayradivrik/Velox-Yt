@@ -63,6 +63,7 @@ data class PendingInvite(
 
 data class RemoteSyncState(
     val videoId: String,
+    val nextVideoId: String = "",
     val title: String,
     val artist: String,
     val durationSeconds: Long,
@@ -71,6 +72,17 @@ data class RemoteSyncState(
     val positionMs: Long,
     val updatedAtServerTimeMs: Long,
     val isHeartbeat: Boolean
+)
+
+data class JamInviteTarget(
+    val roomCode: String,
+    val serverUrl: String
+)
+
+data class SyncCorrection(
+    val hardSeekToMs: Long? = null,
+    val targetSpeed: Float = 1.0f,
+    val driftMs: Long = 0L
 )
 
 data class TogetherUiState(
@@ -86,6 +98,8 @@ data class TogetherUiState(
     val pendingInvite: PendingInvite? = null,
     val rttMs: Long = 0L,
     val clockOffsetMs: Long = 0L,
+    val syncDriftMs: Long = 0L,
+    val isSyncLocked: Boolean = false,
     val lastReaction: String = "",
     val errorMessage: String = ""
 ) {
@@ -149,6 +163,7 @@ class TogetherSyncClient(
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
     private var bestRttMs: Long = Long.MAX_VALUE
+    private val ntpSamples = ArrayDeque<Pair<Long, Long>>() // (rttMs, offsetMs)
     private var reconnectAttempts: Int = 0
 
     @Volatile
@@ -156,6 +171,9 @@ class TogetherSyncClient(
 
     @Volatile
     var onRoomJoined: ((isHost: Boolean) -> Unit)? = null
+
+    @Volatile
+    var onRoomLeft: (() -> Unit)? = null
 
     @Volatile
     var onStateRequested: (() -> Unit)? = null
@@ -168,6 +186,99 @@ class TogetherSyncClient(
 
     companion object {
         const val DRIFT_THRESHOLD_MS = 400L
+        const val PLL_DEADZONE_MS = 55L
+        const val PLL_HARD_SEEK_THRESHOLD_MS = 650L
+        const val AUDIO_PIPELINE_LEAD_MS = 60L
+
+        /**
+         * Phase-Locked Loop (PLL) audio sync controller:
+         * - <= 55ms drift: locked at baseSpeed (zero echo even on voice call!)
+         * - 55..650ms drift: gentle +-2%..+-5% time-stretched speed nudge (zero audible seek click!)
+         * - > 650ms drift: instant hard seek with +60ms ExoPlayer pipeline lead compensation.
+         */
+        fun computeSyncCorrection(
+            localPosMs: Long,
+            expectedPosMs: Long,
+            isPlaying: Boolean,
+            baseSpeed: Float = 1.0f
+        ): SyncCorrection {
+            val drift = expectedPosMs - localPosMs // positive = local is behind host
+            val absDrift = abs(drift)
+            if (!isPlaying) {
+                return if (absDrift > 150L) {
+                    SyncCorrection(hardSeekToMs = expectedPosMs.coerceAtLeast(0L), targetSpeed = baseSpeed, driftMs = drift)
+                } else {
+                    SyncCorrection(hardSeekToMs = null, targetSpeed = baseSpeed, driftMs = drift)
+                }
+            }
+            if (absDrift <= PLL_DEADZONE_MS) {
+                return SyncCorrection(hardSeekToMs = null, targetSpeed = baseSpeed, driftMs = drift)
+            }
+            if (absDrift > PLL_HARD_SEEK_THRESHOLD_MS) {
+                val leadTarget = (expectedPosMs + AUDIO_PIPELINE_LEAD_MS).coerceAtLeast(0L)
+                return SyncCorrection(hardSeekToMs = leadTarget, targetSpeed = baseSpeed, driftMs = drift)
+            }
+            val frac = (absDrift.toFloat() / PLL_HARD_SEEK_THRESHOLD_MS.toFloat()).coerceIn(0.35f, 1.0f)
+            val delta = 0.05f * frac // 1.75%..5.0% smooth nudge
+            val nudged = if (drift > 0L) baseSpeed + delta else baseSpeed - delta
+            return SyncCorrection(
+                hardSeekToMs = null,
+                targetSpeed = nudged.coerceIn(0.5f, 2.0f),
+                driftMs = drift
+            )
+        }
+
+        /**
+         * Builds a clickable HTTPS/HTTP Jam Invite URL derived dynamically from the user's
+         * configured sync server (zero secrets, zero hardcoded domains).
+         */
+        fun buildJamInviteUrl(serverUrl: String, roomCode: String): String {
+            val code = roomCode.filter { it.isDigit() }.take(6)
+            if (code.length != 6) return ""
+            val norm = normalizeServerUrl(serverUrl).trimEnd('/')
+            if (norm.isBlank()) return "velox://jam?room=$code"
+            val httpBase = when {
+                norm.startsWith("wss://", ignoreCase = true) -> "https://" + norm.substring(6)
+                norm.startsWith("ws://", ignoreCase = true) -> "http://" + norm.substring(5)
+                else -> norm
+            }
+            return "$httpBase/join/$code"
+        }
+
+        /**
+         * Parses both `velox://jam?room=123456&server=...` and clickable
+         * `https://<host>/velox-sync/join/123456` links (even embedded inside chat text).
+         */
+        fun parseJamInviteUri(raw: String): JamInviteTarget? {
+            val text = raw.trim()
+            if (text.isBlank()) return null
+
+            val veloxMatch = Regex("""velox://jam\?[^\s]+""", RegexOption.IGNORE_CASE).find(text)
+            if (veloxMatch != null) {
+                val query = veloxMatch.value.substringAfter("?", "")
+                var room = ""
+                var server = ""
+                for (part in query.split("&")) {
+                    val k = part.substringBefore("=").lowercase()
+                    val v = runCatching {
+                        java.net.URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
+                    }.getOrDefault(part.substringAfter("=", ""))
+                    when (k) {
+                        "room", "code" -> room = v.filter { it.isDigit() }.take(6)
+                        "server", "s" -> server = normalizeServerUrl(v)
+                    }
+                }
+                if (room.length == 6) return JamInviteTarget(roomCode = room, serverUrl = server)
+            }
+
+            val httpMatch = Regex("""(https?://[^\s/]+(?:/[^\s?#]*)?)/join/(\d{6})(?:[/?#]|$)""", RegexOption.IGNORE_CASE).find(text)
+            if (httpMatch != null) {
+                val base = httpMatch.groupValues[1].trimEnd('/')
+                val room = httpMatch.groupValues[2]
+                return JamInviteTarget(roomCode = room, serverUrl = normalizeServerUrl(base))
+            }
+            return null
+        }
 
         fun computeReconnectDelayMs(attempt: Int): Long {
             return when {
@@ -366,6 +477,15 @@ class TogetherSyncClient(
         }.toString())
     }
 
+    fun reportSyncDrift(absDriftMs: Long) {
+        val clamped = absDriftMs.coerceAtLeast(0L)
+        val locked = clamped <= PLL_DEADZONE_MS + 25L
+        val cur = _state.value
+        if (cur.syncDriftMs != clamped || cur.isSyncLocked != locked) {
+            _state.value = cur.copy(syncDriftMs = clamped, isSyncLocked = locked)
+        }
+    }
+
     fun broadcastPlaybackState(
         videoId: String,
         title: String,
@@ -374,13 +494,15 @@ class TogetherSyncClient(
         thumbnailUrl: String,
         isPlaying: Boolean,
         positionMs: Long,
-        isHeartbeat: Boolean = false
+        isHeartbeat: Boolean = false,
+        nextVideoId: String = ""
     ) {
         val st = _state.value
         if (!st.canControlPlayback || videoId.isBlank()) return
         sendJson(buildJsonObject {
             put("type", if (isHeartbeat) "HEARTBEAT" else "UPDATE_STATE")
             put("videoId", videoId)
+            if (nextVideoId.length == 11) put("nextVideoId", nextVideoId)
             put("title", title)
             put("artist", artist)
             put("durationSeconds", durationSeconds)
@@ -407,8 +529,11 @@ class TogetherSyncClient(
                 roomCode = "",
                 hostId = "",
                 members = emptyList(),
+                syncDriftMs = 0L,
+                isSyncLocked = false,
                 errorMessage = ""
             )
+            onRoomLeft?.invoke()
             if (webSocket == null) {
                 disconnectAll()
             }
@@ -428,11 +553,13 @@ class TogetherSyncClient(
         }
         webSocket = null
         bestRttMs = Long.MAX_VALUE
+        ntpSamples.clear()
         pendingRoomCode = ""
         pendingAfterAuthAction = ""
         wasHostInRoom = false
         reconnectAttempts = 0
         _state.value = TogetherUiState(serverUrl = activeServerUrl)
+        onRoomLeft?.invoke()
     }
 
     /**
@@ -611,14 +738,15 @@ class TogetherSyncClient(
 
     private fun startClockSyncPings() {
         pingJob?.cancel()
+        ntpSamples.clear()
         pingJob = scope.launch {
-            repeat(4) {
+            repeat(6) {
                 if (!isActive) return@launch
                 sendPing()
-                delay(350L)
+                delay(180L)
             }
             while (isActive) {
-                delay(12_000L)
+                delay(10_000L)
                 sendPing()
             }
         }
@@ -702,12 +830,12 @@ class TogetherSyncClient(
                     val serverTime = root["serverTimeMs"]?.jsonPrimitive?.longOrNull ?: return
                     val t1 = System.currentTimeMillis()
                     val (rtt, offset) = computeClockOffset(t0, t1, serverTime)
-                    if (rtt <= bestRttMs + 25L || bestRttMs == Long.MAX_VALUE) {
-                        bestRttMs = minOf(bestRttMs, rtt)
-                        _state.value = _state.value.copy(rttMs = rtt, clockOffsetMs = offset)
-                    } else {
-                        _state.value = _state.value.copy(rttMs = rtt)
-                    }
+                    if (ntpSamples.size >= 8) ntpSamples.removeFirst()
+                    ntpSamples.addLast(rtt to offset)
+                    val lowestOffsets = ntpSamples.sortedBy { it.first }.take(3).map { it.second }.sorted()
+                    val filteredOffset = lowestOffsets[lowestOffsets.size / 2]
+                    bestRttMs = minOf(bestRttMs, rtt)
+                    _state.value = _state.value.copy(rttMs = rtt, clockOffsetMs = filteredOffset)
                 }
                 "FRIENDS_SNAPSHOT" -> {
                     val arr = root["friends"] as? JsonArray ?: return
@@ -858,6 +986,7 @@ class TogetherSyncClient(
         if (vid.isBlank()) return null
         return RemoteSyncState(
             videoId = vid,
+            nextVideoId = o["nextVideoId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Track $vid" },
             artist = o["artist"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "YouTube" },
             durationSeconds = o["durationSeconds"]?.jsonPrimitive?.longOrNull ?: 0L,

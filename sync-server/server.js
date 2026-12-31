@@ -435,8 +435,11 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
   if (room.hostOnlyControl && room.hostId !== client.id) return { ignored: true, room };
 
   const serverNow = nowMs();
+  const rawNextVid = String(msg.nextVideoId || '').trim();
+  const nextVideoId = /^[a-zA-Z0-9_-]{11}$/.test(rawNextVid) ? rawNextVid : '';
   const nextState = {
     videoId: String(msg.videoId || '').slice(0, 64),
+    nextVideoId,
     title: String(msg.title || '').slice(0, 180),
     artist: String(msg.artist || '').slice(0, 120),
     durationSeconds: Math.max(0, Number(msg.durationSeconds || 0)),
@@ -518,12 +521,84 @@ function normalizeHttpPath(rawUrl) {
   }
 }
 
+function renderJamInviteHtml(code, wsUrl) {
+  const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
+  const encServer = encodeURIComponent(wsUrl);
+  const deepLink = `velox://jam?room=${code}&server=${encServer}`;
+  const intentLink = `intent://jam?room=${code}&server=${encServer}#Intent;scheme=velox;package=com.velox.studio;end`;
+  return `<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>VELOX Jam · ${spaced}</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0a0c;color:#f4f4f6;padding:24px}
+  .card{width:100%;max-width:360px;background:#141418;border:1px solid rgba(255,255,255,.08);border-radius:24px;padding:28px 22px;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,.55)}
+  .badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#ef253a;background:rgba(239,37,58,.14);padding:6px 12px;border-radius:999px;margin-bottom:16px}
+  h1{font-size:20px;font-weight:700;margin-bottom:8px}
+  p{font-size:13px;color:#9a9aa6;line-height:1.45;margin-bottom:20px}
+  .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:6px;background:#0c0c10;border-radius:16px;padding:16px 12px;margin-bottom:18px;color:#fff}
+  .btn{display:block;width:100%;padding:15px 16px;border-radius:14px;background:#ef253a;color:#fff;font-size:15px;font-weight:700;text-decoration:none;margin-bottom:10px}
+  .btn2{display:block;width:100%;padding:12px 16px;border-radius:12px;background:#1e1e24;color:#d4d4dc;font-size:13px;font-weight:600;text-decoration:none}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">VELOX JAM</div>
+    <h1>Birlikte Dinleme Daveti</h1>
+    <p>Aşağıdaki butona dokunduğunda VELOX otomatik açılır ve odaya anında bağlanırsın.</p>
+    <div class="code">${spaced}</div>
+    <a class="btn" id="openBtn" href="${intentLink}">VELOX ile Katıl</a>
+    <a class="btn2" href="${deepLink}">Uygulamayı Aç</a>
+  </div>
+  <script>
+    (function(){
+      var ua = navigator.userAgent || "";
+      var target = /Android/i.test(ua) ? "${intentLink}" : "${deepLink}";
+      setTimeout(function(){ window.location.href = target; }, 120);
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 const httpServer = http.createServer(async (req, res) => {
   const remoteIp = resolveRemoteIp(req);
   const { pathname, searchParams } = normalizeHttpPath(req.url || '/');
 
   if (pathname === '/health') {
     sendJsonHttp(res, 200, { status: 'ok' });
+    return;
+  }
+
+  // Clickable 1-Tap Jam Invite Link bridge (zero secrets, zero room metadata leaked)
+  const joinMatch = req.method === 'GET' ? pathname.match(/^\/join\/(\d{6})$/) : null;
+  if (joinMatch) {
+    if (!checkIpRateLimit(remoteIp)) {
+      res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Too many requests\n');
+      return;
+    }
+    const code = joinMatch[1];
+    const rawHost = String(req.headers.host || '').trim();
+    const safeHost = /^[a-zA-Z0-9._:\-]+$/.test(rawHost) ? rawHost : '';
+    const peer = String(req.socket?.remoteAddress || '');
+    const fwdProto = isLoopbackAddress(peer) ? String(req.headers['x-forwarded-proto'] || '').toLowerCase() : '';
+    const wsScheme = fwdProto === 'https' ? 'wss' : 'ws';
+    const hasPrefix = String(req.url || '').startsWith('/velox-sync/');
+    const wsUrl = safeHost ? `${wsScheme}://${safeHost}${hasPrefix ? '/velox-sync' : ''}` : '';
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    });
+    res.end(renderJamInviteHtml(code, wsUrl));
     return;
   }
 
@@ -1011,5 +1086,5 @@ wss.on('close', () => clearInterval(sweepInterval));
 
 httpServer.listen(PORT, HOST, () => {
   const mode = ALLOW_PUBLIC_OPEN ? 'LOCAL-OPEN' : 'PRIVATE FAIL-CLOSED (ACCESS_KEY enforced)';
-  console.log(`VELOX Together + Friends Relay v3.3.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
+  console.log(`VELOX Together + Friends Relay v3.4.0 listening on http://${HOST}:${PORT} [${mode}, maxRooms=${MAX_ROOMS}, maxUsers=${MAX_ONLINE_USERS}, grace=${ROOM_EMPTY_GRACE_MS / 1000}s]`);
 });

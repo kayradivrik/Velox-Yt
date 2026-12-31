@@ -191,6 +191,13 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val openTogetherSignal by viewModel.openTogetherSignal.collectAsState()
+
+    LaunchedEffect(openTogetherSignal) {
+        if (openTogetherSignal > 0) {
+            showTogetherSheet = true
+        }
+    }
 
     LaunchedEffect(banner) {
         if (banner.isNotBlank()) {
