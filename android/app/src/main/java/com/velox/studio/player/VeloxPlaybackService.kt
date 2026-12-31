@@ -39,13 +39,13 @@ import java.util.concurrent.TimeUnit
 object StreamHeaderRegistry {
     private const val MAX_ENTRIES = 64
     private val lock = Any()
-    private val lru = object : LinkedHashMap<String, String>(MAX_ENTRIES + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+    private val lru = object : LinkedHashMap<String, Pair<String, String>>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String>>?): Boolean {
             return size > MAX_ENTRIES
         }
     }
-    private val sigLru = object : LinkedHashMap<String, String>(MAX_ENTRIES + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+    private val sigLru = object : LinkedHashMap<String, Pair<String, String>>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String>>?): Boolean {
             return size > MAX_ENTRIES
         }
     }
@@ -62,22 +62,25 @@ object StreamHeaderRegistry {
         return "$ei:$itag"
     }
 
-    fun register(url: String, userAgent: String) {
-        if (url.isBlank() || userAgent.isBlank()) return
+    fun register(url: String, userAgent: String, referer: String = "") {
+        if (url.isBlank() || (userAgent.isBlank() && referer.isBlank())) return
         synchronized(lock) {
-            lru[url] = userAgent
-            streamSignature(url)?.let { sigLru[it] = userAgent }
-            if (url.contains("googlevideo.com", ignoreCase = true)) {
+            val entry = userAgent to referer
+            lru[url] = entry
+            streamSignature(url)?.let { sigLru[it] = entry }
+            if (url.contains("googlevideo.com", ignoreCase = true) && userAgent.isNotBlank()) {
                 lastYouTubeUa = userAgent
             }
         }
     }
 
-    fun lookup(url: String): String? = synchronized(lock) {
+    fun lookupHeaders(url: String): Pair<String, String>? = synchronized(lock) {
         lru[url]
             ?: streamSignature(url)?.let { sigLru[it] }
-            ?: if (url.contains("googlevideo.com", ignoreCase = true)) lastYouTubeUa else null
+            ?: if (url.contains("googlevideo.com", ignoreCase = true)) lastYouTubeUa?.let { it to "" } else null
     }
+
+    fun lookup(url: String): String? = lookupHeaders(url)?.first?.takeIf { it.isNotBlank() }
 
     fun size(): Int = synchronized(lock) { lru.size }
 
@@ -108,9 +111,12 @@ class VeloxPlaybackService : MediaLibraryService() {
             ?: OkHttpClient.Builder()
         val uaInterceptor = okhttp3.Interceptor { chain ->
             val orig = chain.request()
-            val customUa = StreamHeaderRegistry.lookup(orig.url.toString())
-            val next = if (!customUa.isNullOrBlank()) {
-                orig.newBuilder().header("User-Agent", customUa).build()
+            val hdrs = StreamHeaderRegistry.lookupHeaders(orig.url.toString())
+            val next = if (hdrs != null && (hdrs.first.isNotBlank() || hdrs.second.isNotBlank())) {
+                val b = orig.newBuilder()
+                if (hdrs.first.isNotBlank()) b.header("User-Agent", hdrs.first)
+                if (hdrs.second.isNotBlank()) b.header("Referer", hdrs.second)
+                b.build()
             } else {
                 orig
             }
@@ -186,19 +192,23 @@ class VeloxPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // Wrap ExoPlayer in a ForwardingPlayer so Android Lock Screen, Notification Shade,
-        // Bluetooth headsets, and Android Auto ALWAYS display BOTH Previous (|<) AND Next (>|)
-        // buttons — even when a single track is loaded in ExoPlayer while PlayerController
-        // manages the queue & Autoplay Radio!
+        // Wrap ExoPlayer in a ForwardingPlayer that intercepts BOTH getAvailableCommands() AND
+        // Player.Listener.onAvailableCommandsChanged() so Media3 MediaSession & Samsung One UI
+        // Lock Screen NEVER strip ACTION_SKIP_TO_NEXT (>|) when ExoPlayer holds a single track!
         val sessionPlayer = object : ForwardingPlayer(exo) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
+            private val listenerLock = Any()
+            private val wrappedListeners = java.util.IdentityHashMap<Player.Listener, Player.Listener>()
+
+            private fun augmentCommands(base: Player.Commands): Player.Commands {
+                return base.buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .build()
             }
+
+            override fun getAvailableCommands(): Player.Commands = augmentCommands(super.getAvailableCommands())
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
@@ -210,9 +220,35 @@ class VeloxPlaybackService : MediaLibraryService() {
                 }
             }
 
+            override fun addListener(listener: Player.Listener) {
+                val outerPlayer: Player = this
+                val proxy = object : Player.Listener by listener {
+                    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                        listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
+                    }
+
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        listener.onEvents(outerPlayer, events)
+                    }
+                }
+                synchronized(listenerLock) {
+                    wrappedListeners[listener] = proxy
+                }
+                super.addListener(proxy)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                val proxy = synchronized(listenerLock) { wrappedListeners.remove(listener) }
+                super.removeListener(proxy ?: listener)
+            }
+
             override fun hasNextMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasNextMediaItem()
 
             override fun hasPreviousMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasPreviousMediaItem()
+
+            override fun getNextMediaItemIndex(): Int = if (exo.mediaItemCount > 0) 0 else C.INDEX_UNSET
+
+            override fun getPreviousMediaItemIndex(): Int = if (exo.mediaItemCount > 0) 0 else C.INDEX_UNSET
 
             override fun seekToNext() {
                 val ctrl = (application as? VeloxApp)?.playerController
@@ -266,6 +302,23 @@ class VeloxPlaybackService : MediaLibraryService() {
         private fun libraryStore() = (application as? VeloxApp)?.libraryStore
 
         private fun isTurkish(): Boolean = libraryStore()?.settings?.value?.language != "en"
+
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val base = super.onConnect(session, controller)
+            val playerCommands = base.availablePlayerCommands.buildUpon()
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(base.availableSessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
+                .build()
+        }
 
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,

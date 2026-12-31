@@ -676,11 +676,11 @@ fun EditorialTrackRow(
             .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Pure clean square album cover (48dp, subtle 4dp Spotify radius, ZERO timestamp overlay!)
+        // Crisp enlarged square album cover (56dp, 6dp radius, ZERO black duration rectangle blocking cover art!)
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .size(56.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(pal.bgSurface)
         ) {
             AsyncImage(

@@ -386,62 +386,66 @@ void DownloadManager::load_queue(const std::filesystem::path& path) {
     }
     if (!root.is_object() || !root.contains("jobs") || !root["jobs"].is_array()) return;
 
-    std::scoped_lock lock(mutex_);
-    for (const auto& item : root["jobs"]) {
-        if (!item.is_object()) continue;
-        auto job = std::make_shared<JobInternal>();
-        job->snap.id = next_id_.fetch_add(1);
-        job->snap.title = item.value("title", "");
-        job->snap.author = item.value("author", "");
-        job->snap.source_url = item.value("source_url", "");
-        job->snap.extractor_name = item.value("extractor_name", "YouTube");
-        job->snap.duration_seconds = item.value("duration_seconds", 0ULL);
-        job->snap.quality_label = item.value("quality_label", "");
-        job->snap.codec_summary = item.value("codec_summary", "");
-        job->snap.container = item.value("container", "mp4");
-        job->snap.is_audio_only = item.value("is_audio_only", false);
-        job->snap.thumbnail_url = derive_thumbnail_url(
-            job->snap.source_url, item.value("thumbnail_url", ""));
-        if (auto yt = core::YouTubeExtractor::extract_video_id(job->snap.source_url)) {
-            job->video_id = *yt;
-        }
-        // Instant 0ms offline load from persistent disk thumbnail cache
-        if (auto cached = load_cached_thumbnail(
-                thumbnail_cache_key(job->snap.source_url, job->video_id));
-            !cached.empty()) {
-            job->thumbnail_bytes = std::move(cached);
-            job->snap.has_thumbnail = true;
-        }
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& item : root["jobs"]) {
+            if (!item.is_object()) continue;
+            try {
+                auto job = std::make_shared<JobInternal>();
+                job->snap.id = next_id_.fetch_add(1);
+                job->snap.title = item.value("title", "");
+                job->snap.author = item.value("author", "");
+                job->snap.source_url = item.value("source_url", "");
+                job->snap.extractor_name = item.value("extractor_name", "YouTube");
+                job->snap.duration_seconds = item.value("duration_seconds", 0ULL);
+                job->snap.quality_label = item.value("quality_label", "");
+                job->snap.codec_summary = item.value("codec_summary", "");
+                job->snap.container = item.value("container", "mp4");
+                job->snap.is_audio_only = item.value("is_audio_only", false);
+                job->snap.thumbnail_url = derive_thumbnail_url(
+                    job->snap.source_url, item.value("thumbnail_url", ""));
+                if (auto yt = core::YouTubeExtractor::extract_video_id(job->snap.source_url)) {
+                    job->video_id = *yt;
+                }
+                // Instant 0ms offline load from persistent disk thumbnail cache
+                if (auto cached = load_cached_thumbnail(
+                        thumbnail_cache_key(job->snap.source_url, job->video_id));
+                    !cached.empty()) {
+                    job->thumbnail_bytes = std::move(cached);
+                    job->snap.has_thumbnail = true;
+                }
 
-        const int raw_st = item.value("state", static_cast<int>(JobState::Paused));
-        auto st = static_cast<JobState>(std::clamp(raw_st, 0, static_cast<int>(JobState::Cancelled)));
-        if (st != JobState::Completed && st != JobState::Failed && st != JobState::Cancelled) {
-            st = JobState::Paused;
-        }
-        job->snap.state = st;
-        job->snap.progress = item.value("progress", 0.0f);
-        job->snap.downloaded_bytes = item.value("downloaded_bytes", 0ULL);
-        job->snap.total_bytes = item.value("total_bytes", 0ULL);
-        job->snap.output_path = std::filesystem::path(item.value("output_path", ""));
+                const int raw_st = item.value("state", static_cast<int>(JobState::Paused));
+                auto st = static_cast<JobState>(std::clamp(raw_st, 0, static_cast<int>(JobState::Cancelled)));
+                if (st != JobState::Completed && st != JobState::Failed && st != JobState::Cancelled) {
+                    st = JobState::Paused;
+                }
+                job->snap.state = st;
+                job->snap.progress = item.value("progress", 0.0f);
+                job->snap.downloaded_bytes = item.value("downloaded_bytes", 0ULL);
+                job->snap.total_bytes = item.value("total_bytes", 0ULL);
+                job->snap.output_path = core::utf8_to_path(item.value("output_path", ""));
 
-        job->opts.output_dir = std::filesystem::path(item.value("output_dir", ""));
-        job->opts.custom_filename = item.value("custom_filename", "");
-        job->opts.filename_template = item.value("filename_template", "{title}");
-        job->opts.preferred_codec = item.value("preferred_codec", "auto");
-        job->opts.auto_subtitle_lang = item.value("auto_subtitle_lang", "");
-        job->opts.threads = std::clamp<std::size_t>(item.value("threads", static_cast<std::size_t>(8)), 1, 64);
-        job->quick_pref = static_cast<core::QualityPreference>(item.value("quick_pref", 0));
-        job->opts.audio_format = static_cast<core::AudioOutputFormat>(item.value("audio_format", 0));
-        job->opts.collision = static_cast<core::FileCollisionPolicy>(item.value("collision", 0));
-        job->opts.embed_thumbnail = item.value("embed_thumbnail", true);
-        job->opts.embed_chapters = item.value("embed_chapters", true);
-        job->needs_extraction = true; // Re-resolve fresh stream URL on resume
+                job->opts.output_dir = core::utf8_to_path(item.value("output_dir", ""));
+                job->opts.custom_filename = item.value("custom_filename", "");
+                job->opts.filename_template = item.value("filename_template", "{title}");
+                job->opts.preferred_codec = item.value("preferred_codec", "auto");
+                job->opts.auto_subtitle_lang = item.value("auto_subtitle_lang", "");
+                job->opts.threads = std::clamp<std::size_t>(item.value("threads", static_cast<std::size_t>(8)), 1, 64);
+                job->quick_pref = static_cast<core::QualityPreference>(item.value("quick_pref", 0));
+                job->opts.audio_format = static_cast<core::AudioOutputFormat>(item.value("audio_format", 0));
+                job->opts.collision = static_cast<core::FileCollisionPolicy>(item.value("collision", 0));
+                job->opts.embed_thumbnail = item.value("embed_thumbnail", true);
+                job->opts.embed_chapters = item.value("embed_chapters", true);
+                job->needs_extraction = true; // Re-resolve fresh stream URL on resume
 
-        if (!job->snap.source_url.empty()) {
-            jobs_.push_back(std::move(job));
+                if (!job->snap.source_url.empty()) {
+                    jobs_.push_back(std::move(job));
+                }
+            } catch (...) {}
         }
     }
-    // Fetch any uncached thumbnails in the background (so existing downloaded items show real cover art!)
+    // Release mutex_ BEFORE calling hydrate_missing_thumbnails_async() to prevent join() deadlock!
     hydrate_missing_thumbnails_async();
 }
 

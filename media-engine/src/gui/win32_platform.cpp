@@ -456,6 +456,12 @@ bool Win32Platform::is_supported_media_url(std::string_view text) {
            low.find("youtube.com/playlist") != std::string::npos ||
            low.find("youtube.com/@") != std::string::npos ||
            low.find("music.youtube.com/watch") != std::string::npos ||
+           low.find("soundcloud.com/") != std::string::npos ||
+           low.find("bandcamp.com/") != std::string::npos ||
+           low.find("x.com/") != std::string::npos ||
+           low.find("twitter.com/") != std::string::npos ||
+           low.find("reddit.com/") != std::string::npos ||
+           low.find("tiktok.com/") != std::string::npos ||
            low.find(".m3u8") != std::string::npos ||
            low.find(".mpd") != std::string::npos ||
            low.find(".mp4") != std::string::npos ||

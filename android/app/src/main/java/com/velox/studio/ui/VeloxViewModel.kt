@@ -521,7 +521,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             thumbnailUrl = media.thumbnailUrl,
             qualityLabel = audio.container.uppercase()
         )
-        playerController.playDirectAudioStream(track, audio.url, audio.userAgent)
+        playerController.playDirectAudioStream(track, audio.url, audio.userAgent, audio.referer)
     }
 
     fun inspectPlaylist(urlOrListId: String) {

@@ -564,7 +564,7 @@ class PlayerController(
      * Plays a direct external audio stream (SoundCloud, Bandcamp, direct MP3/M4A/HLS)
      * in VELOX's background Media3 player without polluting YouTube Music Discover history.
      */
-    fun playDirectAudioStream(track: LibraryTrack, streamUrl: String, userAgent: String) {
+    fun playDirectAudioStream(track: LibraryTrack, streamUrl: String, userAgent: String, referer: String = "") {
         loadJob?.cancel()
         val myGen = ++loadGeneration
         consecutiveFailures = 0
@@ -586,8 +586,8 @@ class PlayerController(
         pushWidgetUpdate()
 
         loadJob = scope.launch {
-            if (userAgent.isNotBlank()) {
-                StreamHeaderRegistry.register(streamUrl, userAgent)
+            if (userAgent.isNotBlank() || referer.isNotBlank()) {
+                StreamHeaderRegistry.register(streamUrl, userAgent, referer)
             }
             val (cleanTitle, cleanArtist) = LyricsEngine.cleanDisplayMetadata(track.title, track.artist)
             val artUri = track.thumbnailUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }

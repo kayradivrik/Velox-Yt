@@ -287,12 +287,19 @@ fun LanSyncSheet(
                 val name = LanSyncClient.queryDisplayName(context, uri)
                 val transferDir = File(context.filesDir, "transfer").apply { mkdirs() }
                 val tmp = File(transferDir, LanSyncClient.sanitizeSafeFilename(name, "shared.bin"))
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { ins ->
-                        tmp.outputStream().use { out -> ins.copyTo(out, 65536) }
+                scope.launch {
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { ins ->
+                                tmp.outputStream().use { out -> ins.copyTo(out, 65536) }
+                            }
+                            tmp
+                        }
                     }
-                    LanSyncClient.shareFileViaBluetoothOrSystem(context, tmp)
-                }.onFailure { statusMsg = it.message }
+                    res.onSuccess { file ->
+                        LanSyncClient.shareFileViaBluetoothOrSystem(context, file)
+                    }.onFailure { statusMsg = it.message }
+                }
             }
         }
     }

@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -141,14 +142,22 @@ fun LibraryScreen(
     val textImportState by viewModel.textImportState.collectAsState()
     val libContext = LocalContext.current
 
+    val libScope = androidx.compose.runtime.rememberCoroutineScope()
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                libContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { text ->
-                if (text.isNotBlank()) importPlText = text.take(40_000)
+            libScope.launch {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        libContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                            val buf = CharArray(40_000)
+                            val n = reader.read(buf)
+                            if (n > 0) String(buf, 0, n) else ""
+                        }
+                    }.getOrNull()
+                }
+                if (!text.isNullOrBlank()) importPlText = text
             }
         }
     }

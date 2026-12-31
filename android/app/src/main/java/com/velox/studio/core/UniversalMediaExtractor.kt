@@ -687,7 +687,19 @@ class UniversalMediaExtractor(
         val clientId = resolveSoundCloudClientId(html)
 
         val sep = if (transcodeUrl.contains("?")) "&" else "?"
-        val resolveResp = fetchText("$transcodeUrl${sep}client_id=$clientId", BROWSER_UA)
+        val resolveResp = try {
+            fetchText("$transcodeUrl${sep}client_id=$clientId", BROWSER_UA)
+        } catch (t: Throwable) {
+            // Auto-invalidate rotated SoundCloud client_id on 401/403 and retry once!
+            val msg = t.message.orEmpty()
+            if (msg.contains("401") || msg.contains("403")) {
+                cachedSoundCloudClientId = ""
+                val freshId = resolveSoundCloudClientId(html)
+                fetchText("$transcodeUrl${sep}client_id=$freshId", BROWSER_UA)
+            } else {
+                throw t
+            }
+        }
         val mediaUrl = json.parseToJsonElement(resolveResp).jsonObject["url"]?.jsonPrimitive?.contentOrNull
             ?: error("SoundCloud CDN did not return stream URL")
 

@@ -1210,13 +1210,13 @@ fun VeloxVideoPlayerScreen(
                                         text = rel.durationText,
                                         color = Color.White,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
+                                        fontSize = 8.5.sp,
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color.Black.copy(alpha = 0.78f))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            .padding(3.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(Color.Black.copy(alpha = 0.68f))
+                                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
                                     )
                                 }
                             }
