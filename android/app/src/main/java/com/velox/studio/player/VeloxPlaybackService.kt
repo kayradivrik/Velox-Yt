@@ -246,13 +246,11 @@ class VeloxPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // Wrap ExoPlayer in a ForwardingPlayer that intercepts BOTH getAvailableCommands() AND
-        // Player.Listener.onAvailableCommandsChanged() so Media3 MediaSession & Samsung One UI
-        // Lock Screen NEVER strip ACTION_SKIP_TO_NEXT (>|) when ExoPlayer holds a single track!
+        // Wrap ExoPlayer in a clean ForwardingPlayer (NEVER override addListener with Kotlin
+        // `by listener` delegation — Kotlin does NOT delegate Java default interface methods on
+        // Player.Listener, which silently drops onIsPlayingChanged / onPlaybackStateChanged /
+        // onTimelineChanged and kills both MediaController state and the Media3 notification!).
         val sessionPlayer = object : ForwardingPlayer(exo) {
-            private val listenerLock = Any()
-            private val wrappedListeners = java.util.IdentityHashMap<Player.Listener, Player.Listener>()
-
             private fun augmentCommands(base: Player.Commands): Player.Commands {
                 return base.buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -272,28 +270,6 @@ class VeloxPlaybackService : MediaLibraryService() {
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
                     else -> super.isCommandAvailable(command)
                 }
-            }
-
-            override fun addListener(listener: Player.Listener) {
-                val outerPlayer: Player = this
-                val proxy = synchronized(listenerLock) {
-                    if (wrappedListeners.containsKey(listener)) return
-                    object : Player.Listener by listener {
-                        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
-                            listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
-                        }
-
-                        override fun onEvents(player: Player, events: Player.Events) {
-                            listener.onEvents(outerPlayer, events)
-                        }
-                    }.also { wrappedListeners[listener] = it }
-                }
-                super.addListener(proxy)
-            }
-
-            override fun removeListener(listener: Player.Listener) {
-                val proxy = synchronized(listenerLock) { wrappedListeners.remove(listener) }
-                super.removeListener(proxy ?: listener)
             }
 
             override fun hasNextMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasNextMediaItem()
