@@ -76,6 +76,7 @@ data class AppSettings(
     val loudnessNormalizationEnabled: Boolean = false,
     val sponsorBlockEnabled: Boolean = false,
     val dynamicCoverAccentEnabled: Boolean = true,
+    val animatedPlayerGlowEnabled: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
     val togetherServerUrl: String = "",
     val togetherAccessKey: String = "",

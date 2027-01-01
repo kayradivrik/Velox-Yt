@@ -766,6 +766,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAnimatedPlayerGlowEnabled(enabled: Boolean) {
+        libraryStore.updateSettings { it.copy(animatedPlayerGlowEnabled = enabled) }
+    }
+
     fun setWifiOnlyDownloads(enabled: Boolean) {
         libraryStore.updateSettings { it.copy(wifiOnlyDownloads = enabled) }
     }

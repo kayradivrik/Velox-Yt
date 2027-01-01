@@ -388,6 +388,35 @@ fun SettingsScreen(
                     )
                 )
             }
+            SettingsInsetDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(Icons.Rounded.GraphicEq, Color(0xFFEC4899))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = if (isTr) "Canlı Oynatıcı Işığı" else "Ambient Player Glow",
+                    color = pal.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = settings.animatedPlayerGlowEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setAnimatedPlayerGlowEnabled(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
+                )
+            }
         }
 
         if (showAllThemesSheet) {

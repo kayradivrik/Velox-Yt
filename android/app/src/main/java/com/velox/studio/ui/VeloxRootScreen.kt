@@ -5,10 +5,16 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -490,6 +496,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     loudnessEnabled = settings.loudnessNormalizationEnabled,
                     isEnglish = isEnglish,
                     accentColor = adaptiveAccent,
+                    animatedGlowEnabled = settings.animatedPlayerGlowEnabled,
                     togetherActive = together.isInRoom,
                     togetherCount = together.members.size,
                     strings = strings,
@@ -1238,6 +1245,7 @@ private fun NowPlayingSheet(
     loudnessEnabled: Boolean,
     isEnglish: Boolean,
     accentColor: Color,
+    animatedGlowEnabled: Boolean = true,
     togetherActive: Boolean,
     togetherCount: Int,
     strings: UiStrings,
@@ -1291,25 +1299,94 @@ private fun NowPlayingSheet(
             .fillMaxSize()
             .background(Color(0xFF0A0A0D))
     ) {
-        // Full-Screen Seamless Ambient Blurred Cover Backdrop (Zero harsh horizontal cutoff!)
+        // Full-Screen Seamless Ambient Blurred Cover Backdrop
         AsyncImage(
             model = coverModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .scale(1.25f)
-                .blur(72.dp)
+                .scale(1.28f)
+                .blur(80.dp)
         )
+        // Apple Music-inspired ultra-soft breathing Ambient Mesh Glow (only inside Now Playing!)
+        if (animatedGlowEnabled) {
+            val glowColor by animateColorAsState(
+                targetValue = accentColor,
+                animationSpec = tween(900),
+                label = "ambient_glow_color"
+            )
+            val glowAlpha by animateFloatAsState(
+                targetValue = if (playback.isPlaying) 1f else 0.42f,
+                animationSpec = tween(700),
+                label = "ambient_glow_alpha"
+            )
+            val inf = rememberInfiniteTransition(label = "apple_ambient_mesh")
+            val phase1 by inf.animateFloat(
+                initialValue = 0f,
+                targetValue = (Math.PI * 2.0).toFloat(),
+                animationSpec = infiniteRepeatable(tween(15_000, easing = LinearEasing), RepeatMode.Restart),
+                label = "mesh_p1"
+            )
+            val phase2 by inf.animateFloat(
+                initialValue = 0f,
+                targetValue = (Math.PI * 2.0).toFloat(),
+                animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Restart),
+                label = "mesh_p2"
+            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val c1 = androidx.compose.ui.geometry.Offset(
+                    x = w * (0.28f + 0.18f * kotlin.math.cos(phase1)),
+                    y = h * (0.26f + 0.12f * kotlin.math.sin(phase1))
+                )
+                val c2 = androidx.compose.ui.geometry.Offset(
+                    x = w * (0.74f + 0.16f * kotlin.math.sin(phase2)),
+                    y = h * (0.64f + 0.14f * kotlin.math.cos(phase2))
+                )
+                val c3 = androidx.compose.ui.geometry.Offset(
+                    x = w * (0.50f + 0.20f * kotlin.math.cos(phase2 * 0.8f)),
+                    y = h * (0.45f + 0.15f * kotlin.math.sin(phase1 * 0.7f))
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = 0.26f * glowAlpha), Color.Transparent),
+                        center = c1,
+                        radius = w * 0.85f
+                    ),
+                    radius = w * 0.85f,
+                    center = c1
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = 0.20f * glowAlpha), Color.Transparent),
+                        center = c2,
+                        radius = w * 0.90f
+                    ),
+                    radius = w * 0.90f,
+                    center = c2
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.06f * glowAlpha), Color.Transparent),
+                        center = c3,
+                        radius = w * 0.70f
+                    ),
+                    radius = w * 0.70f,
+                    center = c3
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x990A0B10),
-                            Color(0xCC0A0B10),
-                            Color(0xF008090D)
+                            Color(0x880A0B10),
+                            Color(0xBD0A0B10),
+                            Color(0xEE08090D)
                         )
                     )
                 )
