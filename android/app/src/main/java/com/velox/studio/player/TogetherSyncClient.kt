@@ -93,6 +93,14 @@ data class SyncCorrection(
     val driftMs: Long = 0L
 )
 
+data class TogetherChatMessage(
+    val id: String,
+    val senderId: String,
+    val senderName: String,
+    val text: String,
+    val timestampMs: Long
+)
+
 data class TogetherUiState(
     val connectionState: TogetherConnectionState = TogetherConnectionState.DISCONNECTED,
     val isReconnecting: Boolean = false,
@@ -105,6 +113,8 @@ data class TogetherUiState(
     val onlineUsers: List<FriendPresence> = emptyList(),
     val friendPresence: Map<String, FriendPresence> = emptyMap(),
     val pendingInvite: PendingInvite? = null,
+    val chatMessages: List<TogetherChatMessage> = emptyList(),
+    val unreadChatCount: Int = 0,
     val rttMs: Long = 0L,
     val clockOffsetMs: Long = 0L,
     val syncDriftMs: Long = 0L,
@@ -548,6 +558,22 @@ class TogetherSyncClient(
         }.toString())
     }
 
+    fun sendChatMessage(rawText: String) {
+        if (!_state.value.isInRoom) return
+        val clean = rawText.replace(Regex("\\s+"), " ").trim().take(240)
+        if (clean.isBlank()) return
+        sendJson(buildJsonObject {
+            put("type", "CHAT")
+            put("text", clean)
+        }.toString())
+    }
+
+    fun markChatRead() {
+        _state.update { cur ->
+            if (cur.unreadChatCount == 0) cur else cur.copy(unreadChatCount = 0)
+        }
+    }
+
     fun reportSyncDrift(absDriftMs: Long) {
         val clamped = absDriftMs.coerceAtLeast(0L)
         val locked = clamped <= PLL_DEADZONE_MS + 25L
@@ -606,6 +632,8 @@ class TogetherSyncClient(
                     roomCode = "",
                     hostId = "",
                     members = emptyList(),
+                    chatMessages = emptyList(),
+                    unreadChatCount = 0,
                     syncDriftMs = 0L,
                     isSyncLocked = false,
                     errorMessage = ""
@@ -1030,6 +1058,7 @@ class TogetherSyncClient(
                     val hostId = root["hostId"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val hostOnly = root["hostOnlyControl"]?.jsonPrimitive?.booleanOrNull ?: true
                     val members = parseMembers(root["members"] as? JsonArray)
+                    val initialChat = parseChatList(root["chat"] as? JsonArray)
                     val amHost = myId.isNotBlank() && myId == hostId
                     pendingRoomCode = code
                     wasHostInRoom = amHost
@@ -1043,6 +1072,7 @@ class TogetherSyncClient(
                             hostId = hostId,
                             hostOnlyControl = hostOnly,
                             members = members,
+                            chatMessages = if (initialChat.isNotEmpty()) initialChat else cur.chatMessages,
                             pendingInvite = null,
                             errorMessage = ""
                         )
@@ -1098,6 +1128,22 @@ class TogetherSyncClient(
                     val label = "$emoji $from"
                     _state.update { it.copy(lastReaction = label) }
                     onReactionReceived?.invoke(label)
+                }
+                "CHAT" -> {
+                    val msgObj = root["message"] as? JsonObject ?: return
+                    val chatMsg = parseChatMessage(msgObj) ?: return
+                    _state.update { cur ->
+                        if (cur.chatMessages.any { it.id == chatMsg.id }) {
+                            cur
+                        } else {
+                            val nextList = (cur.chatMessages + chatMsg).takeLast(50)
+                            val fromOther = chatMsg.senderId.isNotBlank() && chatMsg.senderId != cur.myClientId
+                            cur.copy(
+                                chatMessages = nextList,
+                                unreadChatCount = if (fromOther) cur.unreadChatCount + 1 else cur.unreadChatCount
+                            )
+                        }
+                    }
                 }
                 "ERROR" -> {
                     val msg = root["message"]?.jsonPrimitive?.contentOrNull ?: "Sync error"
@@ -1159,6 +1205,24 @@ class TogetherSyncClient(
                 isHost = o["isHost"]?.jsonPrimitive?.booleanOrNull ?: false
             )
         }
+    }
+
+    private fun parseChatMessage(o: JsonObject?): TogetherChatMessage? {
+        if (o == null) return null
+        val text = o["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        if (text.isBlank()) return null
+        return TogetherChatMessage(
+            id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "${System.currentTimeMillis()}_${text.hashCode()}" },
+            senderId = o["senderId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            senderName = o["senderName"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Listener" },
+            text = text,
+            timestampMs = o["timestampMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun parseChatList(arr: JsonArray?): List<TogetherChatMessage> {
+        if (arr == null) return emptyList()
+        return arr.mapNotNull { el -> parseChatMessage(el as? JsonObject) }.takeLast(50)
     }
 
     private fun parseRemoteState(o: JsonObject): RemoteSyncState? {

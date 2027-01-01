@@ -250,6 +250,7 @@ fun VeloxVideoPlayerScreen(
     var skippedSponsorKeys by remember(request.videoId) { mutableStateOf<Set<Long>>(emptySet()) }
     var sponsorSkipToast by remember { mutableStateOf("") }
     val settings by viewModel.libraryStore.settings.collectAsState()
+    val together by viewModel.togetherClient.state.collectAsState()
     val isTr = settings.language != "en"
     val chapters = extractedMedia?.chapters.orEmpty()
     val activeChapter = remember(chapters, positionMs / 1000L) {
@@ -1163,6 +1164,23 @@ fun VeloxVideoPlayerScreen(
                         }
                     }
                     HorizontalDivider(color = pal.border.copy(alpha = 0.5f), thickness = 0.5.dp)
+                }
+
+                if (together.isInRoom) {
+                    item(key = "together_video_chat") {
+                        TogetherMiniChatCard(
+                            messages = together.chatMessages,
+                            myClientId = together.myClientId,
+                            unreadCount = together.unreadChatCount,
+                            isTurkish = isTr,
+                            initiallyExpanded = true,
+                            listMaxHeight = 165.dp,
+                            onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
+                            onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                            onMarkRead = { viewModel.togetherClient.markChatRead() },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
                 }
 
                 if (relatedVideos.isNotEmpty()) {

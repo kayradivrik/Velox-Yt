@@ -178,6 +178,7 @@ function roomSnapshotPayload(room, clientId = '') {
     hostOnlyControl: room.hostOnlyControl,
     members: memberList(room),
     state: room.state,
+    chat: room.chat || [],
     seq: room.seq,
     lastReaction: room.lastReaction || '',
     serverTimeMs: nowMs()
@@ -409,6 +410,7 @@ function createRoomFor(client, displayName, hostOnlyControl, requestedCode = '')
     hostOnlyControl: hostOnlyControl !== false,
     members: new Map([[client.id, client]]),
     state: null,
+    chat: [],
     seq: 1,
     stateSeq: 0,
     lastExplicitStateAtMs: 0,
@@ -1179,6 +1181,27 @@ wss.on('connection', (ws, req) => {
         from: client.name,
         serverTimeMs: nowMs()
       }, client.id);
+      return;
+    }
+
+    if (type === 'CHAT') {
+      const text = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (!text) return;
+      const chatMsg = {
+        id: crypto.randomUUID().slice(0, 10),
+        senderId: client.id,
+        senderName: client.name,
+        text,
+        timestampMs: nowMs()
+      };
+      if (!Array.isArray(room.chat)) room.chat = [];
+      room.chat.push(chatMsg);
+      if (room.chat.length > 40) room.chat.splice(0, room.chat.length - 40);
+      broadcastRoom(room, {
+        type: 'CHAT',
+        message: chatMsg,
+        serverTimeMs: nowMs()
+      });
     }
   });
 

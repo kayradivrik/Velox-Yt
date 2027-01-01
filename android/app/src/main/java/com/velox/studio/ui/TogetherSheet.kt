@@ -527,6 +527,18 @@ fun TogetherSheet(
                             Text(strings.togetherLeave, color = pal.danger, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         }
                     }
+
+                    TogetherMiniChatCard(
+                        messages = together.chatMessages,
+                        myClientId = together.myClientId,
+                        unreadCount = together.unreadChatCount,
+                        isTurkish = isTr,
+                        initiallyExpanded = true,
+                        listMaxHeight = 180.dp,
+                        onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
+                        onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                        onMarkRead = { viewModel.togetherClient.markChatRead() }
+                    )
                 }
 
                 TogetherConnectionState.ONLINE, TogetherConnectionState.DISCONNECTED -> {

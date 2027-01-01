@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -171,6 +172,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     var showEqSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showTogetherSheet by remember { mutableStateOf(false) }
+    var showTogetherChatSheet by remember { mutableStateOf(false) }
     var showConnectSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var activeVideoRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
@@ -545,6 +547,8 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     },
                     onOpenEqualizer = { showEqSheet = true },
                     onOpenTogether = { showTogetherSheet = true },
+                    unreadChatCount = togetherState.unreadChatCount,
+                    onOpenTogetherChat = { showTogetherChatSheet = true },
                     onWatchVideo = {
                         VeloxHaptics.tick(rootView)
                         val offlineVid = libraryTracks.firstOrNull {
@@ -650,6 +654,27 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 containerColor = pal.bgSurface
             ) {
                 TogetherSheet(viewModel = viewModel, strings = strings)
+            }
+        }
+
+        // VELOX Together Live Room Chat Sheet (over Now Playing music screen)
+        if (showTogetherChatSheet && togetherState.isInRoom) {
+            val chatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showTogetherChatSheet = false },
+                sheetState = chatSheetState,
+                containerColor = pal.bgSurface
+            ) {
+                TogetherChatSheetContent(
+                    roomCode = togetherState.roomCode,
+                    memberCount = togetherState.members.size.coerceAtLeast(1),
+                    messages = togetherState.chatMessages,
+                    myClientId = togetherState.myClientId,
+                    isTurkish = !isEnglish,
+                    onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
+                    onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                    onMarkRead = { viewModel.togetherClient.markChatRead() }
+                )
             }
         }
 
@@ -1187,6 +1212,8 @@ private fun NowPlayingSheet(
     onOpenSimilar: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenTogether: () -> Unit,
+    unreadChatCount: Int = 0,
+    onOpenTogetherChat: () -> Unit = {},
     onWatchVideo: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
@@ -1469,6 +1496,22 @@ private fun NowPlayingSheet(
                         iconTint = if (togetherActive) Color(0xFF4ADE80) else Color.White,
                         onClick = onOpenTogether
                     )
+                }
+                if (togetherActive) {
+                    item {
+                        val chatLabel = when {
+                            unreadChatCount > 0 -> if (isEnglish) "Chat ($unreadChatCount)" else "Sohbet ($unreadChatCount)"
+                            else -> if (isEnglish) "Chat" else "Sohbet"
+                        }
+                        TranslucentActionPill(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            label = chatLabel,
+                            active = unreadChatCount > 0,
+                            bg = if (unreadChatCount > 0) accentColor.copy(alpha = 0.45f) else pillBg,
+                            iconTint = Color.White,
+                            onClick = onOpenTogetherChat
+                        )
+                    }
                 }
                 item {
                     TranslucentActionPill(
