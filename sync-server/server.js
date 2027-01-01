@@ -410,6 +410,8 @@ function createRoomFor(client, displayName, hostOnlyControl, requestedCode = '')
     members: new Map([[client.id, client]]),
     state: null,
     seq: 1,
+    stateSeq: 0,
+    lastExplicitStateAtMs: 0,
     lastReaction: '',
     updatedAt: nowMs(),
     waiters: new Set()
@@ -500,12 +502,36 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
   const room = client.roomCode ? rooms.get(client.roomCode) : null;
   if (!room) return { error: 'Not in an active room' };
   if (room.hostOnlyControl && room.hostId !== client.id) return { ignored: true, room };
+  // Single Heartbeat Authority: only the active Host emits periodic heartbeats.
+  // Non-host members in open-control mode still send explicit UPDATE_STATE (track switch/seek/play/pause)!
+  if (isHeartbeat && room.hostId && room.hostId !== client.id) return { ignored: true, room };
 
   const serverNow = nowMs();
+  const nextVideoIdClean = String(msg.videoId || '').slice(0, 64);
+  if (!nextVideoIdClean) return { error: 'videoId required' };
+
+  // Never allow a delayed/in-flight HEARTBEAT for an older track to overwrite a recent explicit track switch!
+  if (isHeartbeat && room.state && room.state.videoId && room.state.videoId !== nextVideoIdClean &&
+      (serverNow - (room.lastExplicitStateAtMs || 0)) < 10_000) {
+    return { ignored: true, room };
+  }
+
+  // Compensate for mobile uplink stalls using sender's NTP-aligned sample timestamp (strictly bounded)
+  const rawSampled = Number(msg.sampledAtServerTimeMs);
+  const effectiveTimestamp = (Number.isFinite(rawSampled) &&
+      rawSampled >= serverNow - 4_000 &&
+      rawSampled <= serverNow + 250)
+    ? Math.round(rawSampled)
+    : serverNow;
+
   const rawNextVid = String(msg.nextVideoId || '').trim();
   const nextVideoId = /^[a-zA-Z0-9_-]{11}$/.test(rawNextVid) ? rawNextVid : '';
+  room.stateSeq = (room.stateSeq || 0) + 1;
+  if (!isHeartbeat) {
+    room.lastExplicitStateAtMs = serverNow;
+  }
   const nextState = {
-    videoId: String(msg.videoId || '').slice(0, 64),
+    videoId: nextVideoIdClean,
     nextVideoId,
     title: String(msg.title || '').slice(0, 180),
     artist: String(msg.artist || '').slice(0, 120),
@@ -513,12 +539,12 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
     thumbnailUrl: String(msg.thumbnailUrl || '').slice(0, 260),
     isPlaying: Boolean(msg.isPlaying),
     positionMs: Math.max(0, Number(msg.positionMs || 0)),
-    updatedAtServerTimeMs: serverNow,
+    updatedAtServerTimeMs: effectiveTimestamp,
     senderId: client.id,
     senderName: client.name,
-    isHeartbeat: Boolean(isHeartbeat)
+    isHeartbeat: Boolean(isHeartbeat),
+    stateSeq: room.stateSeq
   };
-  if (!nextState.videoId) return { error: 'videoId required' };
 
   room.state = nextState;
   const presenceChanged =

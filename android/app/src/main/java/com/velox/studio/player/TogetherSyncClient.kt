@@ -78,7 +78,8 @@ data class RemoteSyncState(
     val isPlaying: Boolean,
     val positionMs: Long,
     val updatedAtServerTimeMs: Long,
-    val isHeartbeat: Boolean
+    val isHeartbeat: Boolean,
+    val stateSeq: Long = 0L
 )
 
 data class JamInviteTarget(
@@ -115,6 +116,10 @@ data class TogetherUiState(
     val isInRoom: Boolean get() = connectionState == TogetherConnectionState.IN_ROOM && roomCode.isNotBlank()
     val isHost: Boolean get() = isInRoom && myClientId.isNotBlank() && myClientId == hostId
     val canControlPlayback: Boolean get() = isInRoom && !isReconnecting && (isHost || !hostOnlyControl)
+    /** Only the single room Host emits periodic heartbeats to prevent dual-heartbeat ping-pong loops. */
+    val canSendHeartbeat: Boolean get() = isInRoom && !isReconnecting && isHost
+    /** True ONLY when this device is a Guest restricted by hostOnlyControl (never locks Host during brief reconnects!). */
+    val isLockedByHostOnly: Boolean get() = isInRoom && hostOnlyControl && hostId.isNotBlank() && myClientId.isNotBlank() && !isHost
 }
 
 /**
@@ -207,26 +212,30 @@ class TogetherSyncClient(
 
     companion object {
         const val DRIFT_THRESHOLD_MS = 400L
-        const val PLL_DEADZONE_MS = 55L
+        const val PLL_DEADZONE_MS = 75L
         const val PLL_HARD_SEEK_THRESHOLD_MS = 650L
+        const val PLL_HEARTBEAT_HARD_SEEK_FORWARD_MS = 1_800L
+        const val PLL_HEARTBEAT_HARD_SEEK_BACKWARD_MS = 2_500L
         const val AUDIO_PIPELINE_LEAD_MS = 60L
 
         /**
          * Phase-Locked Loop (PLL) audio sync controller:
-         * - <= 55ms drift: locked at baseSpeed (zero echo even on voice call!)
-         * - 55..650ms drift: gentle +-2%..+-5% time-stretched speed nudge (zero audible seek click!)
-         * - > 650ms drift: instant hard seek with +60ms ExoPlayer pipeline lead compensation.
+         * - <= 75ms drift: locked at baseSpeed (zero echo even on voice call!)
+         * - Explicit commands (seek/play/track change): hard-seek above 650ms, smooth PLL below.
+         * - Periodic heartbeats: wide smooth PLL zone (up to 1.8s behind / 2.5s ahead) at +-1.8%..+-6%
+         *   so mobile 4G jitter NEVER causes audible rewinds or stutter loops!
          */
         fun computeSyncCorrection(
             localPosMs: Long,
             expectedPosMs: Long,
             isPlaying: Boolean,
-            baseSpeed: Float = 1.0f
+            baseSpeed: Float = 1.0f,
+            isHeartbeat: Boolean = false
         ): SyncCorrection {
             val drift = expectedPosMs - localPosMs // positive = local is behind host
             val absDrift = abs(drift)
             if (!isPlaying) {
-                return if (absDrift > 150L) {
+                return if (absDrift > 200L) {
                     SyncCorrection(hardSeekToMs = expectedPosMs.coerceAtLeast(0L), targetSpeed = baseSpeed, driftMs = drift)
                 } else {
                     SyncCorrection(hardSeekToMs = null, targetSpeed = baseSpeed, driftMs = drift)
@@ -235,12 +244,18 @@ class TogetherSyncClient(
             if (absDrift <= PLL_DEADZONE_MS) {
                 return SyncCorrection(hardSeekToMs = null, targetSpeed = baseSpeed, driftMs = drift)
             }
-            if (absDrift > PLL_HARD_SEEK_THRESHOLD_MS) {
+            val hardThreshold = if (isHeartbeat) {
+                if (drift >= 0L) PLL_HEARTBEAT_HARD_SEEK_FORWARD_MS else PLL_HEARTBEAT_HARD_SEEK_BACKWARD_MS
+            } else {
+                PLL_HARD_SEEK_THRESHOLD_MS
+            }
+            if (absDrift > hardThreshold) {
                 val leadTarget = (expectedPosMs + AUDIO_PIPELINE_LEAD_MS).coerceAtLeast(0L)
                 return SyncCorrection(hardSeekToMs = leadTarget, targetSpeed = baseSpeed, driftMs = drift)
             }
-            val frac = (absDrift.toFloat() / PLL_HARD_SEEK_THRESHOLD_MS.toFloat()).coerceIn(0.35f, 1.0f)
-            val delta = 0.05f * frac // 1.75%..5.0% smooth nudge
+            val maxDelta = if (isHeartbeat) 0.06f else 0.05f
+            val frac = (absDrift.toFloat() / hardThreshold.toFloat()).coerceIn(0.35f, 1.0f)
+            val delta = maxDelta * frac
             val nudged = if (drift > 0L) baseSpeed + delta else baseSpeed - delta
             return SyncCorrection(
                 hardSeekToMs = null,
@@ -554,7 +569,11 @@ class TogetherSyncClient(
         nextVideoId: String = ""
     ) {
         val st = _state.value
-        if (!st.canControlPlayback || videoId.isBlank()) return
+        if (videoId.isBlank()) return
+        if (isHeartbeat && !st.canSendHeartbeat) return
+        if (!isHeartbeat && !st.canControlPlayback) return
+        val hasClock = bestRttMs < Long.MAX_VALUE
+        val sampledAtServerMs = System.currentTimeMillis() + st.clockOffsetMs
         sendJson(buildJsonObject {
             put("type", if (isHeartbeat) "HEARTBEAT" else "UPDATE_STATE")
             put("videoId", videoId)
@@ -565,6 +584,7 @@ class TogetherSyncClient(
             put("thumbnailUrl", thumbnailUrl)
             put("isPlaying", isPlaying)
             put("positionMs", positionMs.coerceAtLeast(0L))
+            if (hasClock) put("sampledAtServerTimeMs", sampledAtServerMs)
         }.toString())
     }
 
@@ -939,10 +959,23 @@ class TogetherSyncClient(
                     val t1 = System.currentTimeMillis()
                     val (rtt, offset) = computeClockOffset(t0, t1, serverTime)
                     val filteredOffset = synchronized(ntpLock) {
-                        if (ntpSamples.size >= 8) ntpSamples.removeFirst()
-                        ntpSamples.addLast(rtt to offset)
+                        val prevBest = bestRttMs
+                        val isOutlierSpike = ntpSamples.size >= 3 &&
+                            prevBest < Long.MAX_VALUE &&
+                            rtt > maxOf(prevBest * 3L + 250L, 1_200L)
+                        if (!isOutlierSpike) {
+                            if (ntpSamples.size >= 10) ntpSamples.removeFirst()
+                            ntpSamples.addLast(rtt to offset)
+                        }
                         val lowestOffsets = ntpSamples.sortedBy { it.first }.take(3).map { it.second }.sorted()
-                        if (lowestOffsets.isNotEmpty()) lowestOffsets[lowestOffsets.size / 2] else offset
+                        val median = if (lowestOffsets.isNotEmpty()) lowestOffsets[lowestOffsets.size / 2] else offset
+                        val prevOffset = _state.value.clockOffsetMs
+                        if (ntpSamples.size >= 4 && prevBest < Long.MAX_VALUE && abs(median - prevOffset) < 2_000L) {
+                            // Smooth slew so mobile RTT jitter never teleports the playhead
+                            (prevOffset * 3L + median) / 4L
+                        } else {
+                            median
+                        }
                     }
                     bestRttMs = minOf(bestRttMs, rtt)
                     _state.update { it.copy(rttMs = rtt, clockOffsetMs = filteredOffset) }
@@ -1142,7 +1175,8 @@ class TogetherSyncClient(
             isPlaying = o["isPlaying"]?.jsonPrimitive?.booleanOrNull ?: false,
             positionMs = o["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L,
             updatedAtServerTimeMs = o["updatedAtServerTimeMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis(),
-            isHeartbeat = o["isHeartbeat"]?.jsonPrimitive?.booleanOrNull ?: false
+            isHeartbeat = o["isHeartbeat"]?.jsonPrimitive?.booleanOrNull ?: false,
+            stateSeq = o["stateSeq"]?.jsonPrimitive?.longOrNull ?: 0L
         )
     }
 

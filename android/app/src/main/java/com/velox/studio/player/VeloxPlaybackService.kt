@@ -192,12 +192,12 @@ class VeloxPlaybackService : MediaLibraryService() {
 
         val fastAudioLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs
-                35_000, // maxBufferMs
-                200,    // ultra-instant first audio frame (200ms vs 2500ms default)
-                500     // rapid seek recovery
+                20_000, // minBufferMs — generous mobile buffer to eliminate 4G micro-stalls
+                50_000, // maxBufferMs
+                450,    // fast first audio frame (<0.5s) without starving on cellular jitter
+                1_500   // solid rebuffer cushion so playback never enters a stutter loop
             )
-            .setBackBuffer(10_000, true)
+            .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

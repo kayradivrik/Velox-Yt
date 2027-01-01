@@ -630,9 +630,62 @@ class TogetherSyncTest {
         assertEquals(45_000L + TogetherSyncClient.AUDIO_PIPELINE_LEAD_MS, jump.hardSeekToMs)
         assertEquals(1.0f, jump.targetSpeed, 0.001f)
 
-        // Paused drift > 150ms seeks without lead compensation
+        // Paused drift > 200ms seeks without lead compensation
         val paused = TogetherSyncClient.computeSyncCorrection(localPosMs = 10_000L, expectedPosMs = 10_500L, isPlaying = false)
         assertEquals(10_500L, paused.hardSeekToMs)
+
+        // Heartbeat with 1.4s behind or 1.9s ahead must NEVER hard-rewind/seek; uses smooth PLL nudge!
+        val hbBehind = TogetherSyncClient.computeSyncCorrection(
+            localPosMs = 30_000L,
+            expectedPosMs = 31_400L,
+            isPlaying = true,
+            isHeartbeat = true
+        )
+        assertEquals(null, hbBehind.hardSeekToMs)
+        assertTrue(hbBehind.targetSpeed in 1.02f..1.065f)
+
+        val hbAhead = TogetherSyncClient.computeSyncCorrection(
+            localPosMs = 31_900L,
+            expectedPosMs = 30_000L,
+            isPlaying = true,
+            isHeartbeat = true
+        )
+        assertEquals(null, hbAhead.hardSeekToMs)
+        assertTrue(hbAhead.targetSpeed in 0.935f..0.98f)
+
+        // Heartbeat > 2.5s ahead finally hard-seeks
+        val hbFarAhead = TogetherSyncClient.computeSyncCorrection(
+            localPosMs = 33_000L,
+            expectedPosMs = 30_000L,
+            isPlaying = true,
+            isHeartbeat = true
+        )
+        assertEquals(30_000L + TogetherSyncClient.AUDIO_PIPELINE_LEAD_MS, hbFarAhead.hardSeekToMs)
+    }
+
+    @Test
+    fun singleHeartbeatAuthorityAndReconnectNonLockingGuardsWork() {
+        val hostOpenControl = com.velox.studio.player.TogetherUiState(
+            connectionState = com.velox.studio.player.TogetherConnectionState.IN_ROOM,
+            isReconnecting = false,
+            roomCode = "482910",
+            myClientId = "host1",
+            hostId = "host1",
+            hostOnlyControl = false
+        )
+        val guestOpenControl = hostOpenControl.copy(myClientId = "guest1")
+        val guestLocked = guestOpenControl.copy(hostOnlyControl = true)
+        val hostReconnecting = hostOpenControl.copy(isReconnecting = true, hostOnlyControl = true)
+
+        // Only Host emits periodic heartbeats, even when everyone can control!
+        assertTrue(hostOpenControl.canSendHeartbeat)
+        assertFalse(guestOpenControl.canSendHeartbeat)
+        assertTrue(guestOpenControl.canControlPlayback)
+
+        // Host must NEVER be locked out from tapping a new song during a brief reconnect blip!
+        assertFalse(hostReconnecting.isLockedByHostOnly)
+        assertFalse(guestOpenControl.isLockedByHostOnly)
+        assertTrue(guestLocked.isLockedByHostOnly)
     }
 
     @Test
