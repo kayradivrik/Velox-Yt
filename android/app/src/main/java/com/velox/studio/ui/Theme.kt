@@ -84,19 +84,19 @@ fun paletteFor(theme: ThemeId): VeloxPalette = when (theme) {
 
     ThemeId.OBSIDIAN -> VeloxPalette(
         isDark = true,
-        bgCanvas = Color(0xFF09090B),
-        bgHeader = Color(0xFF0D0D10),
-        bgSurface = Color(0xFF141418),
-        bgSurfaceElevated = Color(0xFF1D1D23),
-        bgInput = Color(0xFF0F0F13),
-        border = Color(0xFF25252B),
-        textPrimary = Color(0xFFFAFAFB),
-        textSecondary = Color(0xFFA1A1AA),
-        textMuted = Color(0xFF666670),
-        accentBg = Color(0xFFFAFAFB),
-        accentFg = Color(0xFF09090B),
-        badgeBg = Color(0xFF23232A),
-        badgeFg = Color(0xFFE4E4E7),
+        bgCanvas = Color(0xFF121212),
+        bgHeader = Color(0xFF121212),
+        bgSurface = Color(0xFF1B1B1B),
+        bgSurfaceElevated = Color(0xFF282828),
+        bgInput = Color(0xFF181818),
+        border = Color(0xFF2E2E2E),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFB3B3B3),
+        textMuted = Color(0xFF7A7A7A),
+        accentBg = Color(0xFF1ED760),
+        accentFg = Color(0xFF000000),
+        badgeBg = Color(0xFF1B3A26),
+        badgeFg = Color(0xFF86EFAC),
         danger = Color(0xFFEF4444)
     )
 

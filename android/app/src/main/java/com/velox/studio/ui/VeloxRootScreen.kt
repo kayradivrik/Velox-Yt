@@ -299,64 +299,59 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                             }
                         )
                     }
-                    HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp)
-                    NavigationBar(
-                        containerColor = pal.bgHeader,
-                        tonalElevation = 0.dp
+                    HorizontalDivider(color = pal.border.copy(alpha = 0.35f), thickness = 0.5.dp)
+                    // Clean Spotify-grade flat bottom navigation bar (zero chunky Material3 pill ovals!)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .background(pal.bgHeader),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val itemColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = pal.accentBg,
-                            selectedTextColor = pal.textPrimary,
-                            unselectedIconColor = pal.textMuted,
-                            unselectedTextColor = pal.textMuted,
-                            indicatorColor = pal.accentBg.copy(alpha = 0.14f)
+                        val navItems = listOf(
+                            Triple(0, Icons.Rounded.Home, strings.navDiscover),
+                            Triple(1, Icons.Rounded.Search, strings.navSearch),
+                            Triple(2, Icons.Rounded.LibraryMusic, strings.navLibrary),
+                            Triple(3, Icons.Rounded.Download, strings.navDownloads),
+                            Triple(4, Icons.Rounded.Settings, strings.navSettings)
                         )
-                        NavigationBarItem(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            icon = { Icon(Icons.Rounded.Home, contentDescription = strings.navDiscover) },
-                            label = { Text(strings.navDiscover, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                            colors = itemColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
-                            icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navSearch) },
-                            label = { Text(strings.navSearch, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                            colors = itemColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 },
-                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = strings.navLibrary) },
-                            label = { Text(strings.navLibrary, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                            colors = itemColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 3,
-                            onClick = { selectedTab = 3 },
-                            icon = {
-                                BadgedBox(badge = {
-                                    if (activeDownloadCount > 0) {
-                                        Badge(
-                                            containerColor = pal.accentBg,
-                                            contentColor = pal.accentFg
-                                        ) { Text("$activeDownloadCount") }
+                        navItems.forEach { (idx, icon, label) ->
+                            val selected = selectedTab == idx
+                            val tint = if (selected) pal.textPrimary else pal.textMuted
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        if (selectedTab != idx) VeloxHaptics.tick(rootView)
+                                        selectedTab = idx
                                     }
-                                }) {
-                                    Icon(Icons.Rounded.Download, contentDescription = strings.navDownloads)
+                                    .padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                if (idx == 3 && activeDownloadCount > 0) {
+                                    BadgedBox(badge = {
+                                        Badge(containerColor = pal.accentBg, contentColor = pal.accentFg) {
+                                            Text("$activeDownloadCount")
+                                        }
+                                    }) {
+                                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
+                                    }
+                                } else {
+                                    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
                                 }
-                            },
-                            label = { Text(strings.navDownloads, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                            colors = itemColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 4,
-                            onClick = { selectedTab = 4 },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = strings.navSettings) },
-                            label = { Text(strings.navSettings, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                            colors = itemColors
-                        )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = label,
+                                    color = tint,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

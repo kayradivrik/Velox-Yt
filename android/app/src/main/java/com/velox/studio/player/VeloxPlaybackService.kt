@@ -27,6 +27,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -321,6 +322,10 @@ class VeloxPlaybackService : MediaLibraryService() {
                 if (ctrl != null) ctrl.skipPrevious() else super.seekToPreviousMediaItem()
             }
         }
+
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).build()
+        )
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, VeloxAutoLibraryCallback())
             .setSessionActivity(sessionActivityIntent)

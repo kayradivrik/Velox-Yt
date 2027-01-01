@@ -13,19 +13,25 @@ object AppIconManager {
         return runCatching {
             val pm = context.packageManager
             val pkg = context.packageName
-            // Enable the selected alias FIRST so the launcher never sees zero active entrypoints
-            pm.setComponentEnabledSetting(
-                ComponentName(pkg, target.aliasClassName),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-            )
+            val targetComp = ComponentName(pkg, target.aliasClassName)
+            if (pm.getComponentEnabledSetting(targetComp) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                pm.setComponentEnabledSetting(
+                    targetComp,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
             for (icon in AppIconId.entries) {
                 if (icon != target) {
-                    pm.setComponentEnabledSetting(
-                        ComponentName(pkg, icon.aliasClassName),
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                        PackageManager.DONT_KILL_APP
-                    )
+                    val comp = ComponentName(pkg, icon.aliasClassName)
+                    val cur = pm.getComponentEnabledSetting(comp)
+                    if (cur != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                        pm.setComponentEnabledSetting(
+                            comp,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP
+                        )
+                    }
                 }
             }
             true

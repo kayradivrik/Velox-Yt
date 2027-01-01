@@ -156,97 +156,236 @@ fun SettingsScreen(
         )
 
         // 0. Profile Row
+        // Spotify-style Flat Editorial Profile Row (56dp avatar + 20sp Bold name + "Profili Görüntüle" + >)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(pal.bgSurface)
                 .clickable { onOpenProfile() }
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             VeloxAvatar(
                 avatarPath = settings.profileAvatarPath,
                 displayName = settings.profileName,
                 ringHex = settings.profileAvatarRingHex,
-                size = 48.dp
+                size = 56.dp
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = settings.profileName.ifBlank { strings.profileGuestName },
                     color = pal.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val profileSub = listOf(settings.profileStatusBadge, settings.profileBio)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                    .ifBlank { strings.profileSectionHeader }
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = profileSub,
-                    color = pal.textMuted,
-                    fontSize = 13.sp,
+                    text = if (isTr) "Profili Görüntüle" else "View Profile",
+                    color = pal.textSecondary,
+                    fontSize = 13.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(22.dp))
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // 1. APPEARANCE — 16 Curated Themes Visual Carousel + "Show All" 3-Column Grid + App Icon Switcher
+        // 1. APPEARANCE — Cohesive Native Card (16 Themes Carousel + 3-Col Grid Modal + App Icon + Language)
         var showAllThemesSheet by remember { mutableStateOf(false) }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 16.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = (if (isTr) "Görünüm" else "Appearance").uppercase(),
-                color = pal.textMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.9.sp
-            )
-            Text(
-                text = if (isTr) "Tümünü Göster (${ThemeId.entries.size})" else "Show All (${ThemeId.entries.size})",
-                color = pal.accentBg,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        VeloxHaptics.tick(view)
-                        showAllThemesSheet = true
-                    }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-        }
+        SettingsSectionTitle(if (isTr) "Görünüm" else "Appearance")
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(ThemeId.entries) { tid ->
-                ThemePreviewTile(
-                    themeId = tid,
-                    active = settings.theme == tid,
-                    activeBorderColor = pal.accentBg,
-                    activeTextColor = pal.textPrimary,
-                    inactiveTextColor = pal.textMuted,
-                    modifier = Modifier.width(82.dp),
-                    onClick = {
-                        VeloxHaptics.tick(view)
-                        viewModel.setTheme(tid)
+        SettingsGroupCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isTr) "Temalar" else "Themes",
+                    color = pal.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isTr) "Tümü (${ThemeId.entries.size})" else "All (${ThemeId.entries.size})",
+                    color = pal.accentBg,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            VeloxHaptics.tick(view)
+                            showAllThemesSheet = true
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(ThemeId.entries) { tid ->
+                    ThemePreviewTile(
+                        themeId = tid,
+                        active = settings.theme == tid,
+                        activeBorderColor = pal.accentBg,
+                        activeTextColor = pal.textPrimary,
+                        inactiveTextColor = pal.textMuted,
+                        modifier = Modifier.width(96.dp),
+                        onClick = {
+                            VeloxHaptics.tick(view)
+                            viewModel.setTheme(tid)
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = pal.border.copy(alpha = 0.45f), thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+            Text(
+                text = if (isTr) "Uygulama Logosu" else "App Icon",
+                color = pal.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 10.dp)
+            )
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(AppIconId.entries) { iconId ->
+                    val selected = settings.appIcon == iconId
+                    val drawableRes = when (iconId) {
+                        AppIconId.CLASSIC -> R.drawable.ic_launcher_foreground
+                        AppIconId.CAPTAIN -> R.drawable.ic_launcher_captain_fg
+                        AppIconId.STEALTH -> R.drawable.ic_launcher_stealth_fg
+                        AppIconId.ROYAL -> R.drawable.ic_launcher_royal_fg
+                        AppIconId.EMERALD -> R.drawable.ic_launcher_emerald_fg
+                        AppIconId.SAKURA -> R.drawable.ic_launcher_sakura_fg
                     }
+                    val iconBg = when (iconId) {
+                        AppIconId.CAPTAIN -> Color(0xFF08142C)
+                        AppIconId.ROYAL -> Color(0xFF0D0A06)
+                        AppIconId.EMERALD -> Color(0xFF05130D)
+                        AppIconId.SAKURA -> Color(0xFF140910)
+                        else -> Color(0xFF0A0A0D)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .width(62.dp)
+                            .clickable {
+                                VeloxHaptics.confirm(view)
+                                viewModel.setAppIcon(iconId)
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(iconBg)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) pal.accentBg else pal.border,
+                                    shape = RoundedCornerShape(15.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(drawableRes),
+                                contentDescription = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(pal.accentBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Check, null, tint = pal.accentFg, modifier = Modifier.size(10.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
+                            color = if (selected) pal.textPrimary else pal.textMuted,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingsInsetDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(Icons.Rounded.Language, Color(0xFF3B82F6))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = if (isTr) "Dil" else "Language",
+                    color = pal.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactSegmentPicker(
+                    options = listOf("tr" to "TR", "en" to "EN"),
+                    selected = settings.language,
+                    onSelect = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setLanguage(it)
+                    }
+                )
+            }
+            SettingsInsetDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(Icons.Rounded.Palette, Color(0xFFA855F7))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = if (isTr) "Dinamik Kapak Rengi" else "Adaptive Cover Accent",
+                    color = pal.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = settings.dynamicCoverAccentEnabled,
+                    onCheckedChange = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setDynamicCoverAccentEnabled(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = pal.accentFg,
+                        checkedTrackColor = pal.accentBg
+                    )
                 )
             }
         }
@@ -273,13 +412,13 @@ fun SettingsScreen(
                     ) {
                         Column {
                             Text(
-                                text = if (isTr) "Tüm Temalar" else "All Themes",
+                                text = if (isTr) "Temalar" else "Themes",
                                 color = pal.textPrimary,
-                                fontSize = 19.sp,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (isTr) "${ThemeId.entries.size} özel tasarım tema" else "${ThemeId.entries.size} curated themes",
+                                text = if (isTr) "${ThemeId.entries.size} tema" else "${ThemeId.entries.size} themes",
                                 color = pal.textMuted,
                                 fontSize = 12.sp
                             )
@@ -301,7 +440,7 @@ fun SettingsScreen(
                                     activeBorderColor = pal.accentBg,
                                     activeTextColor = pal.textPrimary,
                                     inactiveTextColor = pal.textMuted,
-                                    cardHeight = 68.dp,
+                                    cardHeight = 78.dp,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         VeloxHaptics.confirm(view)
@@ -315,206 +454,46 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                 }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // App Launcher Icon Picker ("Uygulama Logosu")
-        SettingsSectionTitle(if (isTr) "Uygulama Logosu" else "App Icon")
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(AppIconId.entries) { iconId ->
-                val selected = settings.appIcon == iconId
-                val drawableRes = when (iconId) {
-                    AppIconId.CLASSIC -> R.drawable.ic_launcher_foreground
-                    AppIconId.CAPTAIN -> R.drawable.ic_launcher_captain_fg
-                    AppIconId.STEALTH -> R.drawable.ic_launcher_stealth_fg
-                    AppIconId.ROYAL -> R.drawable.ic_launcher_royal_fg
-                    AppIconId.EMERALD -> R.drawable.ic_launcher_emerald_fg
-                    AppIconId.SAKURA -> R.drawable.ic_launcher_sakura_fg
-                }
-                val iconBg = when (iconId) {
-                    AppIconId.CAPTAIN -> Color(0xFF08142C)
-                    AppIconId.ROYAL -> Color(0xFF0D0A06)
-                    AppIconId.EMERALD -> Color(0xFF05130D)
-                    AppIconId.SAKURA -> Color(0xFF140910)
-                    else -> Color(0xFF0A0A0D)
-                }
-                Column(
-                    modifier = Modifier
-                        .width(66.dp)
-                        .clickable {
-                            VeloxHaptics.confirm(view)
-                            viewModel.setAppIcon(iconId)
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(iconBg)
-                            .border(
-                                width = if (selected) 2.2.dp else 1.dp,
-                                color = if (selected) pal.accentBg else pal.border,
-                                shape = RoundedCornerShape(16.dp)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(drawableRes),
-                            contentDescription = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (selected) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.accentBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Check, null, tint = pal.accentFg, modifier = Modifier.size(11.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
-                        color = if (selected) pal.textPrimary else pal.textMuted,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        SettingsGroupCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Language, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    text = if (isTr) "Dil" else "Language",
-                    color = pal.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                CompactSegmentPicker(
-                    options = listOf("tr" to "TR", "en" to "EN"),
-                    selected = settings.language,
-                    onSelect = {
-                        VeloxHaptics.tick(view)
-                        viewModel.setLanguage(it)
-                    }
-                )
-            }
-            SettingsInsetDivider()
-
-            // Dynamic Cover Accent (Adaptive Theme from Album Artwork)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Palette, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Dinamik Kapak Rengi" else "Adaptive Cover Accent",
-                        color = pal.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (isTr) "Oynatıcı vurgusu çalan şarkının kapağına uyar" else "Adapts player accent to current album art",
-                        color = pal.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = settings.dynamicCoverAccentEnabled,
-                    onCheckedChange = {
-                        VeloxHaptics.tick(view)
-                        viewModel.setDynamicCoverAccentEnabled(it)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
-                )
             }
         }
 
         Spacer(Modifier.height(22.dp))
 
-        // 2. PLAYBACK — Grouped List
+        // 2. PLAYBACK — Clean 1-Line Rows with Native Tinted Icon Badges
         SettingsSectionTitle(if (isTr) "Oynatma" else "Playback")
 
         SettingsGroupCard {
-            // Autoplay Radio
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Radio, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.autoplayRadio, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(strings.autoplayRadioDesc, color = pal.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(8.dp))
+                SettingsIconBadge(Icons.Rounded.Radio, Color(0xFFEF4444))
+                Spacer(Modifier.width(12.dp))
+                Text(strings.autoplayRadio, color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = settings.autoplayRadioEnabled,
                     onCheckedChange = {
                         VeloxHaptics.tick(view)
                         viewModel.setAutoplayRadio(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
+                    colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
                 )
             }
             SettingsInsetDivider()
 
-            // Crossfade
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.GraphicEq, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    text = "Crossfade",
-                    color = pal.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
+                SettingsIconBadge(Icons.Rounded.GraphicEq, Color(0xFF10B981))
+                Spacer(Modifier.width(12.dp))
+                Text("Crossfade", color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 CompactSegmentPicker(
                     options = listOf(0 to (if (isTr) "Yok" else "Off"), 3 to "3s", 5 to "5s", 8 to "8s"),
                     selected = settings.crossfadeSeconds,
@@ -526,85 +505,46 @@ fun SettingsScreen(
             }
             SettingsInsetDivider()
 
-            // Loudness Normalization (Android native LoudnessEnhancer)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.VolumeUp, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Ses Dengele" else "Normalize Volume",
-                        color = pal.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (isTr) "Kısık ve yüksek şarkıların sesini eşitler" else "Balances quiet and loud tracks smoothly",
-                        color = pal.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                SettingsIconBadge(Icons.Rounded.VolumeUp, Color(0xFFF59E0B))
+                Spacer(Modifier.width(12.dp))
+                Text(if (isTr) "Ses Dengele" else "Normalize Volume", color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = settings.loudnessNormalizationEnabled,
                     onCheckedChange = {
                         VeloxHaptics.tick(view)
                         viewModel.setLoudnessNormalization(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
+                    colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
                 )
             }
             SettingsInsetDivider()
 
-            // Optional SponsorBlock Auto-Skip for YouTube Videos
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.SkipNext, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Sponsor Atla (SponsorBlock)" else "Skip Sponsors (SponsorBlock)",
-                        color = pal.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (isTr) "Videolardaki sponsor ve intro bölümlerini atlar" else "Automatically skips sponsor & intro segments in videos",
-                        color = pal.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                SettingsIconBadge(Icons.Rounded.SkipNext, Color(0xFF06B6D4))
+                Spacer(Modifier.width(12.dp))
+                Text(if (isTr) "Sponsor Atla" else "Skip Sponsors", color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = settings.sponsorBlockEnabled,
                     onCheckedChange = {
                         VeloxHaptics.tick(view)
                         viewModel.setSponsorBlockEnabled(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
+                    colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
                 )
             }
             SettingsInsetDivider()
 
-            // Sleep Timer
             val sleepSel = when {
                 playback.sleepAtEndOfTrack -> -1
                 playback.sleepTimerRemainingSec > 0 -> ((playback.sleepTimerRemainingSec + 59) / 60).let { m ->
@@ -622,22 +562,13 @@ fun SettingsScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Bedtime, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
+                SettingsIconBadge(Icons.Rounded.Bedtime, Color(0xFF6366F1))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Uyku" else "Sleep",
-                        color = pal.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Text(if (isTr) "Uyku" else "Sleep", color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                     if (playback.sleepTimerRemainingSec > 0 || playback.sleepAtEndOfTrack) {
                         Text(
-                            text = if (playback.sleepAtEndOfTrack) {
-                                strings.sleepEndOfTrack
-                            } else {
-                                formatDuration(playback.sleepTimerRemainingSec.toLong())
-                            },
+                            text = if (playback.sleepAtEndOfTrack) strings.sleepEndOfTrack else formatDuration(playback.sleepTimerRemainingSec.toLong()),
                             color = pal.accentBg,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
@@ -655,100 +586,79 @@ fun SettingsScreen(
             }
             SettingsInsetDivider()
 
-            // Equalizer
             SettingsNavRow(
                 icon = Icons.Rounded.Equalizer,
+                badgeColor = Color(0xFFEC4899),
                 title = strings.eqTitle,
                 trailing = if (settings.eqEnabled) settings.eqPreset.displayName else (if (isTr) "Kapalı" else "Off"),
                 onClick = onOpenEqualizer
             )
             SettingsInsetDivider()
 
-            // VELOX Wrapped
             SettingsNavRow(
                 icon = Icons.Rounded.BarChart,
+                badgeColor = Color(0xFF8B5CF6),
                 title = "VELOX Wrapped",
-                trailing = if (isTr) "İstatistikler" else "Stats",
+                trailing = "",
                 onClick = onOpenStats
             )
         }
 
         Spacer(Modifier.height(22.dp))
 
-        // 3. OFFLINE & STORAGE — Grouped List
-        SettingsSectionTitle(if (isTr) "Çevrimdışı & Depolama" else "Offline & Storage")
+        // 3. OFFLINE & STORAGE — Clean Native Grouped List
+        SettingsSectionTitle(if (isTr) "İndirme & Depolama" else "Downloads & Storage")
 
         SettingsGroupCard {
-            // Wi-Fi Only Downloads Lock (Mobile Data Guard)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.WifiLock, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Yalnızca Wi-Fi'da İndir" else "Wi-Fi Only Downloads",
-                        color = pal.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (isTr) "Mobil veride yanlışlıkla indirmeyi engeller" else "Prevents accidental downloads on mobile data",
-                        color = pal.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                SettingsIconBadge(Icons.Rounded.WifiLock, Color(0xFF0EA5E9))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = if (isTr) "Yalnızca Wi-Fi'da İndir" else "Wi-Fi Only Downloads",
+                    color = pal.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
                 Switch(
                     checked = settings.wifiOnlyDownloads,
                     onCheckedChange = {
                         VeloxHaptics.tick(view)
                         viewModel.setWifiOnlyDownloads(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
+                    colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
                 )
             }
             SettingsInsetDivider()
 
-            // Smart Wi-Fi Auto-Download Liked
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Wifi, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.smartSyncTitle, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(strings.smartSyncDesc, color = pal.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(8.dp))
+                SettingsIconBadge(Icons.Rounded.Wifi, Color(0xFF22C55E))
+                Spacer(Modifier.width(12.dp))
+                Text(strings.smartSyncTitle, color = pal.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = settings.autoDownloadLikedOnWifi,
                     onCheckedChange = {
                         VeloxHaptics.tick(view)
                         viewModel.setAutoDownloadLikedOnWifi(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = pal.accentFg,
-                        checkedTrackColor = pal.accentBg
-                    )
+                    colors = SwitchDefaults.colors(checkedThumbColor = pal.accentFg, checkedTrackColor = pal.accentBg)
                 )
             }
             SettingsInsetDivider()
 
-            // Sync Liked Now
             SettingsNavRow(
                 icon = Icons.Rounded.CloudDone,
+                badgeColor = Color(0xFF14B8A6),
                 title = strings.syncLikedNow,
                 trailing = "",
                 onClick = {
@@ -758,11 +668,11 @@ fun SettingsScreen(
             )
             SettingsInsetDivider()
 
-            // VELOX Connect (PC Remote Control, 1-Tap Handoff & Local File Transfer)
             SettingsNavRow(
                 icon = Icons.Rounded.Devices,
-                title = if (isTr) "VELOX Connect & Dosya Transferi" else "VELOX Connect & File Transfer",
-                trailing = settings.lastConnectPcName.ifBlank { if (isTr) "Wi-Fi / BT" else "Wi-Fi / BT" },
+                badgeColor = Color(0xFF6366F1),
+                title = "VELOX Connect",
+                trailing = settings.lastConnectPcName.ifBlank { "PC" },
                 onClick = {
                     VeloxHaptics.tick(view)
                     showLanSyncSheet = true
@@ -770,19 +680,18 @@ fun SettingsScreen(
             )
             SettingsInsetDivider()
 
-            // Backup & Restore (clean inline 2-action row)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Backup, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
+                SettingsIconBadge(Icons.Rounded.Backup, Color(0xFFF59E0B))
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = if (isTr) "Yedekleme" else "Backup",
                     color = pal.textPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f)
                 )
@@ -799,7 +708,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (isTr) "Geri Yükle" else "Import",
+                    text = if (isTr) "Yükle" else "Import",
                     color = pal.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -812,29 +721,28 @@ fun SettingsScreen(
             }
             SettingsInsetDivider()
 
-            // Storage Breakdown + Clear Cache
             val musicTxt = formatBytes(storageSummary.musicBytes).let { if (it == "—") "0 B" else it }
             val videoTxt = formatBytes(storageSummary.videoBytes).let { if (it == "—") "0 B" else it }
             val cacheTxt = formatBytes(storageSummary.cacheBytes).let { if (it == "—") "0 B" else it }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Storage, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(14.dp))
+                SettingsIconBadge(Icons.Rounded.Storage, Color(0xFF64748B))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isTr) "Depolama" else "Storage",
                         color = pal.textPrimary,
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "${strings.storageMusic} $musicTxt · ${strings.storageVideos} $videoTxt · ${strings.storageCache} $cacheTxt",
+                        text = "$musicTxt · $videoTxt · $cacheTxt",
                         color = pal.textMuted,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1136,34 +1044,43 @@ private fun SettingsSectionTitle(title: String) {
     val pal = LocalVeloxPalette.current
     Text(
         text = title,
-        color = pal.textMuted,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 8.dp)
+        color = pal.textPrimary,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
     )
 }
 
 @Composable
 private fun SettingsGroupCard(content: @Composable () -> Unit) {
-    val pal = LocalVeloxPalette.current
+    // Authentic Spotify-style open-air flat layout directly on canvas (zero boxed AI-slop cards!)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(pal.bgSurface)
+            .padding(horizontal = 6.dp)
     ) {
         content()
     }
 }
 
 @Composable
+private fun SettingsIconBadge(
+    icon: ImageVector,
+    tint: Color
+) {
+    val pal = LocalVeloxPalette.current
+    // Clean minimalist monochrome native icon (no gaudy colored square boxes!)
+    Icon(icon, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(21.dp))
+}
+
+@Composable
 private fun SettingsInsetDivider() {
     val pal = LocalVeloxPalette.current
     HorizontalDivider(
-        color = pal.border.copy(alpha = 0.55f),
+        color = pal.border.copy(alpha = 0.28f),
         thickness = 0.5.dp,
-        modifier = Modifier.padding(start = 48.dp, end = 14.dp)
+        modifier = Modifier.padding(horizontal = 14.dp)
     )
 }
 
@@ -1172,6 +1089,7 @@ private fun SettingsNavRow(
     icon: ImageVector,
     title: String,
     trailing: String,
+    badgeColor: Color? = null,
     onClick: () -> Unit
 ) {
     val pal = LocalVeloxPalette.current
@@ -1179,15 +1097,15 @@ private fun SettingsNavRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = pal.textSecondary, modifier = Modifier.size(20.dp))
+        SettingsIconBadge(icon, badgeColor ?: pal.textSecondary)
         Spacer(Modifier.width(14.dp))
         Text(
             text = title,
             color = pal.textPrimary,
-            fontSize = 14.sp,
+            fontSize = 15.5.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -1198,13 +1116,13 @@ private fun SettingsNavRow(
             Text(
                 text = trailing,
                 color = pal.textMuted,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(6.dp))
+        Icon(Icons.Rounded.ChevronRight, null, tint = pal.textMuted, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -1248,7 +1166,7 @@ private fun ThemePreviewTile(
     activeBorderColor: Color,
     activeTextColor: Color,
     inactiveTextColor: Color,
-    cardHeight: androidx.compose.ui.unit.Dp = 58.dp,
+    cardHeight: androidx.compose.ui.unit.Dp = 68.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -1257,6 +1175,7 @@ private fun ThemePreviewTile(
         modifier = modifier.clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Real mini music-player mockup preview (album square + track bars + accent progress + play circle)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1268,7 +1187,7 @@ private fun ThemePreviewTile(
                     color = if (active) activeBorderColor else previewPal.border,
                     shape = RoundedCornerShape(14.dp)
                 )
-                .padding(8.dp)
+                .padding(7.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -1276,51 +1195,90 @@ private fun ThemePreviewTile(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 28.dp, height = 5.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(previewPal.textPrimary.copy(alpha = 0.78f))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(previewPal.accentBg)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(previewPal.bgSurfaceElevated)
-                        .padding(horizontal = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 20.dp, height = 3.5.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(previewPal.textSecondary.copy(alpha = 0.65f))
-                    )
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(previewPal.badgeBg)
+                            .border(0.75.dp, previewPal.accentBg.copy(alpha = 0.55f), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(previewPal.accentBg)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.85f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPal.textPrimary.copy(alpha = 0.82f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPal.textSecondary.copy(alpha = 0.55f))
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(width = 10.dp, height = 5.dp)
-                            .clip(RoundedCornerShape(2.5.dp))
-                            .background(previewPal.badgeBg)
-                    )
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(previewPal.bgSurfaceElevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPal.accentBg)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(previewPal.bgSurface)
+                            .padding(horizontal = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 18.dp, height = 3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPal.textMuted.copy(alpha = 0.65f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(previewPal.accentBg)
+                        )
+                    }
                 }
             }
             if (active) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(15.dp)
+                        .size(16.dp)
                         .clip(CircleShape)
                         .background(activeBorderColor),
                     contentAlignment = Alignment.Center
@@ -1338,7 +1296,7 @@ private fun ThemePreviewTile(
         Text(
             text = themeId.displayName,
             color = if (active) activeTextColor else inactiveTextColor,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

@@ -122,6 +122,8 @@ class PlayerController(
     private var consecutiveFailures: Int = 0
     private var restoredPendingSeekMs: Long = 0L
     private var loadedMediaOnce: Boolean = false
+    @Volatile
+    private var pendingTogglePlayOnConnect: Boolean = false
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -274,6 +276,18 @@ class PlayerController(
             pushWidgetUpdate()
             broadcastTogetherStateIfAllowed(isHeartbeat = false)
             pushFriendNowPlayingPresence()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Reflect Pause/Play intent immediately even while STATE_BUFFERING so the button never feels stuck!
+            val st = controller?.playbackState ?: Player.STATE_IDLE
+            if (!playWhenReady) {
+                _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                pushWidgetUpdate()
+            } else if (st == Player.STATE_READY) {
+                _state.value = _state.value.copy(isPlaying = true)
+                pushWidgetUpdate()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -442,18 +456,17 @@ class PlayerController(
         val future = MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(controller: MediaController) {
-                    VeloxLog.warn("Player", "MediaController disconnected; resetting for clean auto-reconnect", "SVC_DISCONN")
+                    VeloxLog.warn("Player", "MediaController disconnected; auto-reconnecting", "SVC_DISCONN")
                     this@PlayerController.controller = null
                     this@PlayerController.controllerFuture = null
                     loadedMediaOnce = false
                     loadedVideoId = ""
                     restoredPendingSeekMs = _state.value.positionMs.coerceAtLeast(0L)
                     _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
-                    if (togetherClient?.state?.value?.isInRoom == true) {
-                        scope.launch {
-                            delay(400L)
-                            connect()
-                        }
+                    // Always auto-reconnect so Play/Pause & lock-screen notification NEVER die after service restarts or icon switches!
+                    scope.launch {
+                        delay(350L)
+                        connect()
                     }
                 }
             })
@@ -468,6 +481,19 @@ class PlayerController(
                 ctrl.addListener(playerListener)
                 startProgressTicker()
                 VeloxLog.info("Player", "Connected to VeloxPlaybackService", "SVC_CONN")
+                // Sync UI immediately if service was already playing in background
+                if (ctrl.mediaItemCount > 0) {
+                    loadedMediaOnce = true
+                    loadedVideoId = ctrl.currentMediaItem?.mediaId.orEmpty()
+                    _state.value = _state.value.copy(
+                        isPlaying = ctrl.isPlaying,
+                        isBuffering = ctrl.playbackState == Player.STATE_BUFFERING
+                    )
+                }
+                if (pendingTogglePlayOnConnect) {
+                    pendingTogglePlayOnConnect = false
+                    togglePlayPause()
+                }
                 val pending = pendingSyncTarget
                 if (pending != null && loadingVideoId.isBlank()) {
                     applyRemoteSyncState(pending.first, pending.second)
@@ -1035,20 +1061,29 @@ class PlayerController(
         }
         val s = _state.value
         val ctrl = controller
-        if (!loadedMediaOnce && s.currentTrack != null && s.currentIndex in s.queue.indices) {
-            val resumeAt = restoredPendingSeekMs
-            restoredPendingSeekMs = 0L
-            loadAndPlayIndex(s.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
-            return
-        }
         if (ctrl == null) {
+            pendingTogglePlayOnConnect = true
             connect()
             return
         }
-        if (ctrl.isPlaying) {
+        val needsReload = !loadedMediaOnce ||
+            ctrl.mediaItemCount == 0 ||
+            ctrl.playbackState == Player.STATE_IDLE
+        if (needsReload && s.currentTrack != null && s.currentIndex in s.queue.indices) {
+            val resumeAt = if (restoredPendingSeekMs > 0L) restoredPendingSeekMs else s.positionMs
+            restoredPendingSeekMs = 0L
+            pendingAutoPlayAfterLoad = true
+            loadAndPlayIndex(s.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
+            return
+        }
+        if (ctrl.isPlaying || (ctrl.playWhenReady && ctrl.playbackState == Player.STATE_BUFFERING)) {
             ctrl.pause()
+            _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
             persistSessionAsync(immediate = true)
         } else {
+            if (ctrl.playbackState == Player.STATE_ENDED) {
+                ctrl.seekTo(0L)
+            }
             ctrl.play()
         }
     }
