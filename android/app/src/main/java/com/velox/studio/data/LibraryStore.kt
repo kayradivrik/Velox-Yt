@@ -750,6 +750,51 @@ class LibraryStore(private val baseDir: File) {
         }
     }
 
+    @Volatile
+    private var cachedMiniAvatarKey: String = ""
+    @Volatile
+    private var cachedMiniAvatarB64: String = ""
+
+    /**
+     * Produces a compact 128x128 JPEG Base64 string (~6-12 KB) of the user's local profile photo
+     * for ephemeral live sharing in Together rooms, chat bubbles, and Active Friends (zero DB/disk on server).
+     */
+    fun loadMiniAvatarBase64(): String {
+        val path = _settings.value.profileAvatarPath
+        if (path.isBlank()) {
+            cachedMiniAvatarKey = ""
+            cachedMiniAvatarB64 = ""
+            return ""
+        }
+        val f = File(path)
+        if (!f.exists() || f.length() <= 0L) return ""
+        val key = "${f.absolutePath}:${f.lastModified()}"
+        if (key == cachedMiniAvatarKey && cachedMiniAvatarB64.isNotBlank()) {
+            return cachedMiniAvatarB64
+        }
+        return runCatching {
+            val src = BitmapFactory.decodeFile(f.absolutePath) ?: return ""
+            val mini = Bitmap.createScaledBitmap(src, 128, 128, true)
+            if (mini !== src) src.recycle()
+            var quality = 74
+            var b64 = ""
+            while (quality >= 42) {
+                val baos = java.io.ByteArrayOutputStream()
+                mini.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                val encoded = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                if (encoded.length <= 17_500) {
+                    b64 = encoded
+                    break
+                }
+                quality -= 12
+            }
+            mini.recycle()
+            cachedMiniAvatarKey = key
+            cachedMiniAvatarB64 = b64
+            b64
+        }.getOrDefault("")
+    }
+
     fun findExistingTrack(videoId: String, isVideo: Boolean): LibraryTrack? {
         return _tracks.value.firstOrNull { t ->
             t.videoId == videoId && t.isVideo == isVideo && !t.isMissing &&

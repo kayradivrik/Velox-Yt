@@ -547,7 +547,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     },
                     onOpenEqualizer = { showEqSheet = true },
                     onOpenTogether = { showTogetherSheet = true },
-                    unreadChatCount = togetherState.unreadChatCount,
+                    unreadChatCount = together.unreadChatCount,
                     onOpenTogetherChat = { showTogetherChatSheet = true },
                     onWatchVideo = {
                         VeloxHaptics.tick(rootView)
@@ -658,7 +658,7 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
         }
 
         // VELOX Together Live Room Chat Sheet (over Now Playing music screen)
-        if (showTogetherChatSheet && togetherState.isInRoom) {
+        if (showTogetherChatSheet && together.isInRoom) {
             val chatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showTogetherChatSheet = false },
@@ -666,11 +666,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 containerColor = pal.bgSurface
             ) {
                 TogetherChatSheetContent(
-                    roomCode = togetherState.roomCode,
-                    memberCount = togetherState.members.size.coerceAtLeast(1),
-                    messages = togetherState.chatMessages,
-                    myClientId = togetherState.myClientId,
+                    roomCode = together.roomCode,
+                    memberCount = together.members.size.coerceAtLeast(1),
+                    messages = together.chatMessages,
+                    myClientId = together.myClientId,
                     isTurkish = !isEnglish,
+                    members = together.members,
                     onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
                     onSendReaction = { viewModel.togetherClient.sendReaction(it) },
                     onMarkRead = { viewModel.togetherClient.markChatRead() }

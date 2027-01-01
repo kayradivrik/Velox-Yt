@@ -164,6 +164,10 @@ function memberList(room) {
       id: m.id,
       veloxId: m.veloxId || '',
       name: m.name,
+      bio: m.bio || '',
+      statusBadge: m.statusBadge || '',
+      avatarRingHex: m.avatarRingHex || '',
+      avatarB64: m.avatarB64 || '',
       isHost: m.id === room.hostId
     });
   }
@@ -213,6 +217,12 @@ function sanitizeHexColor(raw) {
   return HEX_COLOR_RE.test(clean) ? clean.toUpperCase() : '';
 }
 
+function sanitizeAvatarB64(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > 18_000) return '';
+  return /^[A-Za-z0-9+/=]+$/.test(clean) ? clean : '';
+}
+
 function presencePayloadFor(c) {
   return {
     veloxId: c.veloxId,
@@ -220,6 +230,7 @@ function presencePayloadFor(c) {
     bio: c.bio || '',
     statusBadge: c.statusBadge || '',
     avatarRingHex: c.avatarRingHex || '',
+    avatarB64: c.avatarB64 || '',
     online: true,
     roomCode: c.roomCode || '',
     trackTitle: c.nowPlayingTitle || '',
@@ -894,7 +905,7 @@ const httpServer = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({
   server: httpServer,
-  maxPayload: 8 * 1024 // 8 KiB strict cap
+  maxPayload: 32 * 1024 // 32 KiB cap (supports compact 128x128 base64 profile avatars)
 });
 
 wss.on('connection', (ws, req) => {
@@ -920,6 +931,7 @@ wss.on('connection', (ws, req) => {
     bio: '',
     statusBadge: '',
     avatarRingHex: '',
+    avatarB64: '',
     authenticated: false,
     roomCode: null,
     nowPlayingTitle: '',
@@ -966,6 +978,7 @@ wss.on('connection', (ws, req) => {
     if (typeof msg.bio === 'string') client.bio = msg.bio.trim().slice(0, 48);
     if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
     if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
+    if (typeof msg.avatarB64 === 'string') client.avatarB64 = sanitizeAvatarB64(msg.avatarB64);
     if (Array.isArray(msg.friendIds)) {
       client.watchList.clear();
       for (const rawId of msg.friendIds.slice(0, 32)) {
@@ -1053,7 +1066,19 @@ wss.on('connection', (ws, req) => {
       if (typeof msg.bio === 'string') client.bio = msg.bio.trim().slice(0, 48);
       if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
       if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
+      if (typeof msg.avatarB64 === 'string') client.avatarB64 = sanitizeAvatarB64(msg.avatarB64);
       notifyWatchersOf(client, true);
+      if (client.roomCode && rooms.has(client.roomCode)) {
+        const activeRoom = rooms.get(client.roomCode);
+        broadcastRoom(activeRoom, {
+          type: 'ROOM_MEMBERS',
+          roomCode: activeRoom.code,
+          hostId: activeRoom.hostId,
+          hostOnlyControl: activeRoom.hostOnlyControl,
+          members: memberList(activeRoom),
+          serverTimeMs: nowMs()
+        });
+      }
       return;
     }
 

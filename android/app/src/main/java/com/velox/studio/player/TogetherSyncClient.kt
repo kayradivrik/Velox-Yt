@@ -43,6 +43,10 @@ data class TogetherMember(
     val id: String,
     val veloxId: String = "",
     val name: String,
+    val bio: String = "",
+    val statusBadge: String = "",
+    val avatarRingHex: String = "",
+    val avatarB64: String = "",
     val isHost: Boolean
 )
 
@@ -52,6 +56,7 @@ data class FriendPresence(
     val bio: String = "",
     val statusBadge: String = "",
     val avatarRingHex: String = "",
+    val avatarB64: String = "",
     val online: Boolean = false,
     val roomCode: String = "",
     val trackTitle: String = "",
@@ -176,6 +181,8 @@ class TogetherSyncClient(
     private var activeStatusBadge: String = ""
     @Volatile
     private var activeAvatarRingHex: String = ""
+    @Volatile
+    private var activeAvatarB64: String = ""
     @Volatile
     private var activeFriendIds: List<String> = emptyList()
 
@@ -386,7 +393,8 @@ class TogetherSyncClient(
         friendIds: List<String>,
         bio: String = activeBio,
         statusBadge: String = activeStatusBadge,
-        avatarRingHex: String = activeAvatarRingHex
+        avatarRingHex: String = activeAvatarRingHex,
+        avatarB64: String = activeAvatarB64
     ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
@@ -403,10 +411,11 @@ class TogetherSyncClient(
         activeBio = bio.trim().take(48)
         activeStatusBadge = statusBadge.trim().take(28)
         activeAvatarRingHex = avatarRingHex.trim().uppercase()
+        activeAvatarB64 = avatarB64.trim().take(18_000)
         activeFriendIds = friendIds
         // Already online on the same server with same credentials? Just push profile update!
         if (sameServerAndKey) {
-            updateProfile(activeDisplayName, activeBio, activeStatusBadge, activeAvatarRingHex)
+            updateProfile(activeDisplayName, activeBio, activeStatusBadge, activeAvatarRingHex, activeAvatarB64)
             return
         }
         pendingAfterAuthAction = ""
@@ -418,12 +427,14 @@ class TogetherSyncClient(
         displayName: String,
         bio: String,
         statusBadge: String,
-        avatarRingHex: String
+        avatarRingHex: String,
+        avatarB64: String = activeAvatarB64
     ) {
         activeDisplayName = displayName.trim().ifBlank { activeDisplayName }
         activeBio = bio.trim().take(48)
         activeStatusBadge = statusBadge.trim().take(28)
         activeAvatarRingHex = avatarRingHex.trim().uppercase()
+        activeAvatarB64 = avatarB64.trim().take(18_000)
         if (!_state.value.isOnline) return
         sendJson(buildJsonObject {
             put("type", "UPDATE_PROFILE")
@@ -431,6 +442,7 @@ class TogetherSyncClient(
             put("bio", activeBio)
             put("statusBadge", activeStatusBadge)
             put("avatarRingHex", activeAvatarRingHex)
+            put("avatarB64", activeAvatarB64)
         }.toString())
     }
 
@@ -809,6 +821,7 @@ class TogetherSyncClient(
                         if (activeBio.isNotBlank()) put("bio", activeBio)
                         if (activeStatusBadge.isNotBlank()) put("statusBadge", activeStatusBadge)
                         if (activeAvatarRingHex.isNotBlank()) put("avatarRingHex", activeAvatarRingHex)
+                        if (activeAvatarB64.isNotBlank()) put("avatarB64", activeAvatarB64)
                         putJsonArray("friendIds") {
                             activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
                         }
@@ -1186,6 +1199,7 @@ class TogetherSyncClient(
             bio = o["bio"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             statusBadge = o["statusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             avatarRingHex = o["avatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatarB64 = o["avatarB64"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             online = o["online"]?.jsonPrimitive?.booleanOrNull ?: false,
             roomCode = o["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             trackTitle = o["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1202,6 +1216,10 @@ class TogetherSyncClient(
                 id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 veloxId = o["veloxId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Listener" },
+                bio = o["bio"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                statusBadge = o["statusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatarRingHex = o["avatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatarB64 = o["avatarB64"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 isHost = o["isHost"]?.jsonPrimitive?.booleanOrNull ?: false
             )
         }

@@ -189,6 +189,88 @@ fun VeloxAvatar(
 }
 
 /**
+ * Circular avatar for remote Together room members, Active Friends, and Chat bubbles.
+ * Decodes compact 128x128 Base64 JPEG bytes in memory (memoized by Base64 string) and falls back
+ * gracefully to clean typographic initials when the peer hasn't set a photo yet.
+ */
+@Composable
+fun VeloxRemoteAvatar(
+    avatarB64: String,
+    displayName: String,
+    size: Dp = 38.dp,
+    ringHex: String = "",
+    showOnlineDot: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalVeloxPalette.current
+    val decodedBytes = remember(avatarB64) {
+        if (avatarB64.isNotBlank()) {
+            runCatching { android.util.Base64.decode(avatarB64, android.util.Base64.DEFAULT) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        } else null
+    }
+    val initial = remember(displayName) {
+        displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: ""
+    }
+    val ringColor = remember(ringHex) { parseHexRingColor(ringHex) }
+
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(pal.bgSurfaceElevated)
+                .then(
+                    if (ringColor != null) {
+                        Modifier.border(
+                            width = if (size >= 44.dp) 2.2.dp else 1.5.dp,
+                            color = ringColor,
+                            shape = CircleShape
+                        )
+                    } else {
+                        Modifier.border(0.75.dp, pal.border, CircleShape)
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (decodedBytes != null) {
+                AsyncImage(
+                    model = decodedBytes,
+                    contentDescription = displayName.ifBlank { "Member" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (initial.isNotBlank()) {
+                Text(
+                    text = initial,
+                    color = pal.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (size.value * 0.40f).sp
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = "Member",
+                    tint = pal.textSecondary,
+                    modifier = Modifier.size(size * 0.48f)
+                )
+            }
+        }
+        if (showOnlineDot) {
+            Box(
+                modifier = Modifier
+                    .size((size.value * 0.27f).coerceIn(8f, 12f).dp)
+                    .align(Alignment.BottomEnd)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E))
+                    .border(1.5.dp, pal.bgCanvas, CircleShape)
+            )
+        }
+    }
+}
+
+/**
  * Clean 2-Step First-Launch Onboarding:
  * Step 1: Personalized Local Profile (Photo, Name, Bio, Ring Accent, Status Pill)
  * Step 2: Private Sync Server Setup ("Hadi sunucu ayarlarımızı kuralım") with live auth verify & Skip

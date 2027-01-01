@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velox.studio.player.TogetherChatMessage
+import com.velox.studio.player.TogetherMember
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,6 +69,7 @@ fun TogetherMiniChatCard(
     myClientId: String,
     unreadCount: Int,
     isTurkish: Boolean,
+    members: List<TogetherMember> = emptyList(),
     initiallyExpanded: Boolean = true,
     listMaxHeight: Dp = 175.dp,
     onSendMessage: (String) -> Unit,
@@ -155,6 +157,7 @@ fun TogetherMiniChatCard(
                 TogetherChatMessageList(
                     messages = messages,
                     myClientId = myClientId,
+                    members = members,
                     isTurkish = isTurkish,
                     maxHeight = listMaxHeight
                 )
@@ -192,6 +195,7 @@ fun TogetherChatSheetContent(
     messages: List<TogetherChatMessage>,
     myClientId: String,
     isTurkish: Boolean,
+    members: List<TogetherMember> = emptyList(),
     onSendMessage: (String) -> Unit,
     onSendReaction: (String) -> Unit,
     onMarkRead: () -> Unit
@@ -242,6 +246,7 @@ fun TogetherChatSheetContent(
         TogetherChatMessageList(
             messages = messages,
             myClientId = myClientId,
+            members = members,
             isTurkish = isTurkish,
             maxHeight = 290.dp
         )
@@ -274,12 +279,14 @@ fun TogetherChatSheetContent(
 private fun TogetherChatMessageList(
     messages: List<TogetherChatMessage>,
     myClientId: String,
+    members: List<TogetherMember>,
     isTurkish: Boolean,
     maxHeight: Dp
 ) {
     val pal = LocalVeloxPalette.current
     val listState = rememberLazyListState()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val memberById = remember(members) { members.associateBy { it.id } }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -317,6 +324,7 @@ private fun TogetherChatMessageList(
     ) {
         items(messages, key = { it.id }) { msg ->
             val isMine = myClientId.isNotBlank() && msg.senderId == myClientId
+            val senderMember = memberById[msg.senderId]
             val timeStr = remember(msg.timestampMs) {
                 runCatching { timeFmt.format(Date(msg.timestampMs)) }.getOrDefault("")
             }
@@ -330,19 +338,27 @@ private fun TogetherChatMessageList(
                         color = pal.textMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+                        modifier = Modifier.padding(start = 34.dp, bottom = 2.dp)
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (!isMine) {
+                        VeloxRemoteAvatar(
+                            avatarB64 = senderMember?.avatarB64.orEmpty(),
+                            displayName = msg.senderName,
+                            ringHex = senderMember?.avatarRingHex.orEmpty(),
+                            size = 26.dp
+                        )
+                    }
                     if (isMine && timeStr.isNotBlank()) {
                         Text(text = timeStr, color = pal.textMuted, fontSize = 9.5.sp)
                     }
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 250.dp)
+                            .widthIn(max = 240.dp)
                             .clip(
                                 RoundedCornerShape(
                                     topStart = 14.dp,

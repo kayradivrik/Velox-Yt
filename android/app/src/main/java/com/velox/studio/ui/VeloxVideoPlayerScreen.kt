@@ -1173,6 +1173,7 @@ fun VeloxVideoPlayerScreen(
                             myClientId = together.myClientId,
                             unreadCount = together.unreadChatCount,
                             isTurkish = isTr,
+                            members = together.members,
                             initiallyExpanded = true,
                             listMaxHeight = 165.dp,
                             onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },

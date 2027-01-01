@@ -241,7 +241,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             friendIds = friendIds,
             bio = s.profileBio,
             statusBadge = s.profileStatusBadge,
-            avatarRingHex = s.profileAvatarRingHex
+            avatarRingHex = s.profileAvatarRingHex,
+            avatarB64 = libraryStore.loadMiniAvatarBase64()
         )
     }
 
@@ -830,7 +831,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             friendIds = friendIds,
             bio = s.profileBio,
             statusBadge = s.profileStatusBadge,
-            avatarRingHex = s.profileAvatarRingHex
+            avatarRingHex = s.profileAvatarRingHex,
+            avatarB64 = libraryStore.loadMiniAvatarBase64()
         )
     }
 
@@ -846,7 +848,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64())
         togetherClient.createRoom(serverUrl, cleanName, accessKey, s.myVeloxId, friendIds, hostOnlyControl)
         viewModelScope.launch {
             delay(800L)
@@ -866,7 +868,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64())
         togetherClient.joinRoom(serverUrl, roomCode, cleanName, accessKey, s.myVeloxId, friendIds)
     }
 
@@ -1348,7 +1350,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         )
         val s = libraryStore.settings.value
         val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
-        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex)
+        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64())
     }
 
     fun saveServerFromOnboarding(serverUrl: String, accessKey: String, displayName: String) {
@@ -1371,6 +1373,10 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
                 libraryStore.saveProfileAvatarFromUri(app, uri)
             }
             res.onSuccess {
+                val miniB64 = withContext(Dispatchers.IO) { libraryStore.loadMiniAvatarBase64() }
+                val s = libraryStore.settings.value
+                val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+                togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, miniB64)
                 onDone(null)
             }.onFailure { err ->
                 val msg = err.message ?: "Fotoğraf yüklenemedi"
@@ -1382,6 +1388,9 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeProfileAvatar() {
         libraryStore.clearProfileAvatar()
+        val s = libraryStore.settings.value
+        val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, "")
     }
 
     fun refreshStorageSummary() {

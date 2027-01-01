@@ -453,22 +453,135 @@ fun TogetherSheet(
                         }
                     }
 
-                    // Listeners Chips
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Room Member Profile Cards (Avatar + Ring + Status Badge + Bio + 1-Tap Add Friend!)
+                    val savedFriendIds = remember(friends) { friends.map { it.veloxId }.toSet() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pal.bgCanvas)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        itemsIndexed(together.members, key = { idx, m -> "${m.id.ifBlank { m.veloxId }}_$idx" }) { _, m ->
-                            Text(
-                                text = if (m.isHost) "${m.name} · Host" else m.name,
-                                color = if (m.isHost) pal.accentFg else pal.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (m.isHost) pal.accentBg else pal.bgCanvas)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                        Text(
+                            text = if (isTr) "Odadakiler (${together.members.size})" else "In Room (${together.members.size})",
+                            color = pal.textMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp
+                        )
+                        together.members.forEachIndexed { idx, m ->
+                            val isMe = m.id == together.myClientId || (m.veloxId.isNotBlank() && m.veloxId == settings.myVeloxId)
+                            val canAddFriend = !isMe && m.veloxId.isNotBlank() && !savedFriendIds.contains(m.veloxId)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isMe && settings.profileAvatarPath.isNotBlank()) {
+                                    Box {
+                                        VeloxAvatar(
+                                            avatarPath = settings.profileAvatarPath,
+                                            displayName = m.name,
+                                            ringHex = settings.profileAvatarRingHex.ifBlank { m.avatarRingHex },
+                                            size = 44.dp
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(11.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF22C55E))
+                                        )
+                                    }
+                                } else {
+                                    VeloxRemoteAvatar(
+                                        avatarB64 = m.avatarB64,
+                                        displayName = m.name,
+                                        ringHex = m.avatarRingHex,
+                                        size = 44.dp,
+                                        showOnlineDot = true
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isMe) "${m.name} (${if (isTr) "Sen" else "You"})" else m.name,
+                                            color = pal.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (m.isHost) {
+                                            Text(
+                                                text = "HOST",
+                                                color = pal.accentFg,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(pal.accentBg)
+                                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                            )
+                                        }
+                                        val badge = if (isMe) settings.profileStatusBadge.ifBlank { m.statusBadge } else m.statusBadge
+                                        if (badge.isNotBlank()) {
+                                            Text(
+                                                text = badge,
+                                                color = Color(0xFF4ADE80),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0x1F22C55E))
+                                                    .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                            )
+                                        }
+                                    }
+                                    val bioText = if (isMe) settings.profileBio.ifBlank { m.bio } else m.bio
+                                    if (bioText.isNotBlank()) {
+                                        Text(
+                                            text = bioText,
+                                            color = pal.textSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (canAddFriend) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(pal.bgSurfaceElevated)
+                                            .clickable {
+                                                VeloxHaptics.confirm(view)
+                                                viewModel.addVeloxFriend(m.veloxId, m.name)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Add, null, tint = pal.accentBg, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = if (isTr) "Ekle" else "Add",
+                                            color = pal.textPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            if (idx < together.members.lastIndex) {
+                                HorizontalDivider(color = pal.border.copy(alpha = 0.4f), thickness = 0.5.dp)
+                            }
                         }
                     }
 
@@ -533,6 +646,7 @@ fun TogetherSheet(
                         myClientId = together.myClientId,
                         unreadCount = together.unreadChatCount,
                         isTurkish = isTr,
+                        members = together.members,
                         initiallyExpanded = true,
                         listMaxHeight = 180.dp,
                         onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
@@ -885,22 +999,13 @@ fun TogetherSheet(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box {
-                                VeloxAvatar(
-                                    avatarPath = "",
-                                    displayName = shownName,
-                                    ringHex = user.avatarRingHex,
-                                    size = 40.dp,
-                                    showBorder = false
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .align(Alignment.BottomEnd)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E))
-                                )
-                            }
+                            VeloxRemoteAvatar(
+                                avatarB64 = user.avatarB64,
+                                displayName = shownName,
+                                ringHex = user.avatarRingHex,
+                                size = 42.dp,
+                                showOnlineDot = true
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
