@@ -279,21 +279,45 @@ class PlayerController(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            // Reflect Pause/Play intent immediately even while STATE_BUFFERING so the button never feels stuck!
-            val st = controller?.playbackState ?: Player.STATE_IDLE
+            val switchingTrack = loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId
+            val ctrl = controller
+            val st = ctrl?.playbackState ?: Player.STATE_IDLE
             if (!playWhenReady) {
-                _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    isBuffering = if (switchingTrack) _state.value.isBuffering else false
+                )
                 pushWidgetUpdate()
-            } else if (st == Player.STATE_READY) {
-                _state.value = _state.value.copy(isPlaying = true)
+                if (!switchingTrack) {
+                    broadcastTogetherStateIfAllowed(isHeartbeat = false, overrideIsPlaying = false)
+                }
+            } else {
+                val actuallyPlaying = ctrl?.isPlaying == true ||
+                    (st == Player.STATE_READY && ctrl?.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                _state.value = _state.value.copy(
+                    isPlaying = actuallyPlaying,
+                    isBuffering = st == Player.STATE_BUFFERING
+                )
                 pushWidgetUpdate()
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            val buffering = playbackState == Player.STATE_BUFFERING
-            val dur = controller?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
-            _state.value = _state.value.copy(isBuffering = buffering, durationMs = dur)
+            val ctrl = controller
+            val switchingTrack = loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId
+            val buffering = (playbackState == Player.STATE_BUFFERING && ctrl?.playWhenReady == true) || switchingTrack
+            val dur = ctrl?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
+            val livePlaying = when (playbackState) {
+                Player.STATE_READY -> ctrl?.isPlaying == true ||
+                    (ctrl?.playWhenReady == true && ctrl.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                Player.STATE_IDLE, Player.STATE_ENDED -> false
+                else -> _state.value.isPlaying
+            }
+            _state.value = _state.value.copy(
+                isPlaying = livePlaying,
+                isBuffering = buffering,
+                durationMs = dur
+            )
             if (playbackState == Player.STATE_READY) {
                 consecutiveFailures = 0
                 streamRefreshRetryTrackId = ""
@@ -451,7 +475,8 @@ class PlayerController(
     }
 
     fun connect() {
-        if (controllerFuture != null) return
+        if (controller != null) return
+        if (controllerFuture?.let { !it.isDone && !it.isCancelled } == true) return
         val token = SessionToken(context, ComponentName(context, VeloxPlaybackService::class.java))
         val future = MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
@@ -484,10 +509,13 @@ class PlayerController(
                 // Sync UI immediately if service was already playing in background
                 if (ctrl.mediaItemCount > 0) {
                     loadedMediaOnce = true
-                    loadedVideoId = ctrl.currentMediaItem?.mediaId.orEmpty()
+                    loadedVideoId = ctrl.currentMediaItem?.mediaId.orEmpty().removePrefix(VeloxPlaybackService.PREFIX_TRACK)
+                    val dur = ctrl.duration.takeIf { it > 0L } ?: _state.value.durationMs
                     _state.value = _state.value.copy(
                         isPlaying = ctrl.isPlaying,
-                        isBuffering = ctrl.playbackState == Player.STATE_BUFFERING
+                        isBuffering = ctrl.playbackState == Player.STATE_BUFFERING && ctrl.playWhenReady,
+                        positionMs = ctrl.currentPosition.coerceAtLeast(0L),
+                        durationMs = dur
                     )
                 }
                 if (pendingTogglePlayOnConnect) {
@@ -500,10 +528,15 @@ class PlayerController(
                 }
             } catch (t: Throwable) {
                 controllerFuture = null
+                pendingTogglePlayOnConnect = false
                 VeloxLog.error("Player", "Failed to bind MediaSessionService", "SVC_BIND_ERR", t)
                 _state.value = _state.value.copy(
                     playbackError = "Audio service unavailable: ${t.message ?: t::class.java.simpleName}"
                 )
+                scope.launch {
+                    delay(1_200L)
+                    if (controller == null) connect()
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -514,14 +547,31 @@ class PlayerController(
             while (isActive) {
                 val ctrl = controller
                 val extractingNextTrack = loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId
-                val curVid = _state.value.currentTrack?.videoId.orEmpty()
-                val mediaMatchesCurrent = curVid.isBlank() || ctrl?.currentMediaItem?.mediaId == curVid
+                val curTrack = _state.value.currentTrack
+                val curVid = curTrack?.videoId.orEmpty()
+                val ctrlMediaId = ctrl?.currentMediaItem?.mediaId.orEmpty()
+                val mediaMatchesCurrent = curVid.isBlank() ||
+                    ctrlMediaId == curVid ||
+                    (curTrack != null && ctrlMediaId == "${VeloxPlaybackService.PREFIX_TRACK}${curTrack.id}") ||
+                    (loadedMediaOnce && (ctrl?.mediaItemCount ?: 0) > 0 && loadingVideoId.isBlank())
                 if (ctrl != null && loadedMediaOnce && !extractingNextTrack && mediaMatchesCurrent) {
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L }
-                        ?: ((_state.value.currentTrack?.durationSeconds ?: 0L) * 1000L)
-                    if (pos != _state.value.positionMs || dur != _state.value.durationMs) {
-                        _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
+                        ?: ((curTrack?.durationSeconds ?: 0L) * 1000L)
+                    val livePlaying = ctrl.isPlaying
+                    val liveBuffering = ctrl.playbackState == Player.STATE_BUFFERING && ctrl.playWhenReady
+                    val curState = _state.value
+                    if (pos != curState.positionMs ||
+                        dur != curState.durationMs ||
+                        livePlaying != curState.isPlaying ||
+                        liveBuffering != curState.isBuffering
+                    ) {
+                        _state.value = curState.copy(
+                            positionMs = pos,
+                            durationMs = dur,
+                            isPlaying = livePlaying,
+                            isBuffering = liveBuffering
+                        )
                     }
                     val now = System.currentTimeMillis()
                     if (ctrl.isPlaying) {
@@ -917,6 +967,7 @@ class PlayerController(
         }
 
         loadJob = scope.launch {
+            try {
             val resolved: Result<Pair<Uri, String?>> = withContext(Dispatchers.IO) {
                 val localFile = activeTrack.localMediaPath.takeIf { it.isNotBlank() }?.let { File(it) }
                 if (localFile != null && localFile.exists() && localFile.length() > 0L) {
@@ -984,8 +1035,12 @@ class PlayerController(
             var ctrl = controller
             if (ctrl == null) {
                 connect()
-                delay(450L)
-                if (myGen != loadGeneration) return@launch
+                var waitedMs = 0L
+                while (controller == null && waitedMs < 2_000L) {
+                    delay(100L)
+                    waitedMs += 100L
+                    if (myGen != loadGeneration) return@launch
+                }
                 ctrl = controller
             }
 
@@ -1026,6 +1081,11 @@ class PlayerController(
                     playbackError = "Audio service did not respond"
                 )
             }
+            } finally {
+                if (myGen == loadGeneration && loadingVideoId == activeTrack.videoId) {
+                    loadingVideoId = ""
+                }
+            }
         }
     }
 
@@ -1059,6 +1119,11 @@ class PlayerController(
             notifyGuestHostControlled()
             return
         }
+        // If a new track is currently extracting, never resume the stale previous MediaItem underneath!
+        if (loadingVideoId.isNotBlank() && loadingVideoId != loadedVideoId) {
+            pendingAutoPlayAfterLoad = !pendingAutoPlayAfterLoad
+            return
+        }
         val s = _state.value
         val ctrl = controller
         if (ctrl == null) {
@@ -1066,17 +1131,26 @@ class PlayerController(
             connect()
             return
         }
+        val curTrack = s.currentTrack
+        val ctrlMediaId = ctrl.currentMediaItem?.mediaId.orEmpty()
+        val mediaMismatch = curTrack != null && ctrlMediaId.isNotBlank() &&
+            ctrlMediaId != curTrack.videoId &&
+            ctrlMediaId != "${VeloxPlaybackService.PREFIX_TRACK}${curTrack.id}"
         val needsReload = !loadedMediaOnce ||
             ctrl.mediaItemCount == 0 ||
-            ctrl.playbackState == Player.STATE_IDLE
-        if (needsReload && s.currentTrack != null && s.currentIndex in s.queue.indices) {
+            ctrl.playbackState == Player.STATE_IDLE ||
+            mediaMismatch
+        if (needsReload && curTrack != null && s.currentIndex in s.queue.indices) {
             val resumeAt = if (restoredPendingSeekMs > 0L) restoredPendingSeekMs else s.positionMs
             restoredPendingSeekMs = 0L
             pendingAutoPlayAfterLoad = true
             loadAndPlayIndex(s.currentIndex, skipDepth = 0, initialSeekMs = resumeAt)
             return
         }
-        if (ctrl.isPlaying || (ctrl.playWhenReady && ctrl.playbackState == Player.STATE_BUFFERING)) {
+        val shouldPause = ctrl.isPlaying ||
+            (ctrl.playWhenReady && ctrl.playbackState != Player.STATE_ENDED) ||
+            s.isPlaying
+        if (shouldPause) {
             ctrl.pause()
             _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
             persistSessionAsync(immediate = true)
@@ -1085,6 +1159,10 @@ class PlayerController(
                 ctrl.seekTo(0L)
             }
             ctrl.play()
+            _state.value = _state.value.copy(
+                isPlaying = ctrl.playbackState == Player.STATE_READY,
+                isBuffering = ctrl.playbackState == Player.STATE_BUFFERING
+            )
         }
     }
 
@@ -1475,10 +1553,9 @@ class PlayerController(
     private fun onTrackEnded() {
         val s = _state.value
         if (s.queue.isEmpty()) return
-        // Guest stability guard: never auto-advance to a random local/radio song in a Jam room!
-        // Wait calmly for Host to push the next track so both phones stay 100% in lockstep.
+        // Single auto-advance authority in a Jam room: only the Host advances when a track ends!
         val jamState = togetherClient?.state?.value
-        if (jamState != null && jamState.isInRoom && !jamState.canControlPlayback) {
+        if (jamState != null && jamState.isInRoom && !jamState.isHost) {
             resetPllSpeedIfNeeded()
             _state.value = s.copy(isPlaying = false)
             return

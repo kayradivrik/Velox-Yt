@@ -133,10 +133,6 @@ fun TogetherFloatingReactionBurst(
         repeat(4) { idx ->
             val p = FloatingParticle(id = ts + idx, emoji = emoji, xSeed = (idx - 1.5f) * 18f)
             particles.add(p)
-            launch {
-                delay(1_700L)
-                particles.remove(p)
-            }
             delay(110L)
         }
     }
@@ -150,19 +146,26 @@ fun TogetherFloatingReactionBurst(
         contentAlignment = Alignment.BottomEnd
     ) {
         particles.forEach { p ->
-            RisingEmojiParticle(particle = p)
+            RisingEmojiParticle(
+                particle = p,
+                onFinished = { particles.remove(p) }
+            )
         }
     }
 }
 
 @Composable
-private fun RisingEmojiParticle(particle: FloatingParticle) {
+private fun RisingEmojiParticle(
+    particle: FloatingParticle,
+    onFinished: () -> Unit
+) {
     val progress = remember(particle.id) { Animatable(0f) }
     LaunchedEffect(particle.id) {
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = 1_550, easing = FastOutSlowInEasing)
         )
+        onFinished()
     }
     val p = progress.value
     val yOffsetPx = (-p * 420f).roundToInt()

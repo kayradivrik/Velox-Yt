@@ -686,10 +686,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
 
         // Watch Together Auto-Open: when partner starts a synced YouTube video in the room, open Video Player!
         var openedVideoFromWatchTogether by remember { mutableStateOf(false) }
+        var dismissedWatchTogetherVideoId by remember { mutableStateOf("") }
         LaunchedEffect(remoteVideoSync, together.isInRoom) {
             val pair = remoteVideoSync
             if (together.isInRoom && pair != null && pair.first.isVideoMode && pair.first.videoId.length == 11) {
                 val (remote, offsetMs) = pair
+                if (remote.videoId == dismissedWatchTogetherVideoId) return@LaunchedEffect
                 val expectedPos = com.velox.studio.player.TogetherSyncClient.computeExpectedPositionMs(
                     basePosMs = remote.positionMs,
                     isPlaying = remote.isPlaying,
@@ -709,9 +711,12 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                         resumeAudioOnClose = false
                     )
                 }
-            } else if (openedVideoFromWatchTogether && pair == null && activeVideoRequest != null) {
-                openedVideoFromWatchTogether = false
-                activeVideoRequest = null
+            } else {
+                dismissedWatchTogetherVideoId = ""
+                if (openedVideoFromWatchTogether && pair == null && activeVideoRequest != null) {
+                    openedVideoFromWatchTogether = false
+                    activeVideoRequest = null
+                }
             }
         }
 
@@ -1025,6 +1030,10 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 },
                 onClose = { lastPos, wasPlaying ->
                     val shouldResumeAudio = vidReq.resumeAudioOnClose
+                    if (openedVideoFromWatchTogether) {
+                        dismissedWatchTogetherVideoId = vidReq.videoId
+                        openedVideoFromWatchTogether = false
+                    }
                     activeVideoRequest = null
                     if (shouldResumeAudio) {
                         viewModel.playerController.resumeAtPosition(lastPos, shouldPlay = wasPlaying)

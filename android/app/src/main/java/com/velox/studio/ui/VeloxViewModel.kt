@@ -989,6 +989,11 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playSharedQueueItem(item: com.velox.studio.player.TogetherQueueItem) {
+        if (togetherClient.state.value.isLockedByHostOnly) {
+            val isEn = libraryStore.settings.value.language == "en"
+            showBanner(if (isEn) "Host controls playback in this Jam" else "Bu Jam oturumunu Host yönetiyor")
+            return
+        }
         togetherClient.removeFromSharedQueue(item.videoId)
         val offline = libraryStore.findDownloadedAudio(item.videoId)
         val track = offline ?: LibraryTrack(

@@ -235,12 +235,14 @@ class VeloxPlaybackService : MediaLibraryService() {
             }
         })
 
+        val launchIntent = (packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, MainActivity::class.java)).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         val sessionActivityIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
+            launchIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -274,17 +276,17 @@ class VeloxPlaybackService : MediaLibraryService() {
 
             override fun addListener(listener: Player.Listener) {
                 val outerPlayer: Player = this
-                val proxy = object : Player.Listener by listener {
-                    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
-                        listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
-                    }
+                val proxy = synchronized(listenerLock) {
+                    if (wrappedListeners.containsKey(listener)) return
+                    object : Player.Listener by listener {
+                        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                            listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
+                        }
 
-                    override fun onEvents(player: Player, events: Player.Events) {
-                        listener.onEvents(outerPlayer, events)
-                    }
-                }
-                synchronized(listenerLock) {
-                    wrappedListeners[listener] = proxy
+                        override fun onEvents(player: Player, events: Player.Events) {
+                            listener.onEvents(outerPlayer, events)
+                        }
+                    }.also { wrappedListeners[listener] = it }
                 }
                 super.addListener(proxy)
             }
@@ -297,10 +299,6 @@ class VeloxPlaybackService : MediaLibraryService() {
             override fun hasNextMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasNextMediaItem()
 
             override fun hasPreviousMediaItem(): Boolean = exo.mediaItemCount > 0 || super.hasPreviousMediaItem()
-
-            override fun getNextMediaItemIndex(): Int = if (exo.mediaItemCount > 0) 0 else C.INDEX_UNSET
-
-            override fun getPreviousMediaItemIndex(): Int = if (exo.mediaItemCount > 0) 0 else C.INDEX_UNSET
 
             override fun seekToNext() {
                 val ctrl = (application as? VeloxApp)?.playerController
@@ -323,9 +321,22 @@ class VeloxPlaybackService : MediaLibraryService() {
             }
         }
 
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this).build()
-        )
+        val notifProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId("velox_media_playback")
+            .setChannelName(com.velox.studio.R.string.app_name)
+            .build()
+        notifProvider.setSmallIcon(com.velox.studio.R.drawable.ic_widget_play)
+        setMediaNotificationProvider(notifProvider)
+
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                com.velox.studio.core.VeloxLog.warn(
+                    "Service",
+                    "Foreground media notification blocked by OS background policy",
+                    "FGS_BLOCKED"
+                )
+            }
+        })
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, VeloxAutoLibraryCallback())
             .setSessionActivity(sessionActivityIntent)

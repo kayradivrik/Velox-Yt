@@ -328,17 +328,24 @@ fun VeloxVideoPlayerScreen(
         }
     }
 
-    androidx.compose.runtime.DisposableEffect(request.videoId) {
+    val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(positionMs)
+    val latestDurationMs by androidx.compose.runtime.rememberUpdatedState(durationMs)
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
-            if (viewModel.togetherClient.state.value.canControlPlayback && request.videoId.length == 11) {
+            // Never touch exoPlayer here (LIFO disposal releases exoPlayer first); only notify exit if not resuming audio!
+            if (!request.resumeAudioOnClose &&
+                viewModel.togetherClient.state.value.canControlPlayback &&
+                request.videoId.length == 11
+            ) {
                 viewModel.togetherClient.broadcastPlaybackState(
                     videoId = request.videoId,
                     title = request.title,
                     artist = request.artist,
-                    durationSeconds = (durationMs / 1000L).coerceAtLeast(0L),
+                    durationSeconds = (latestDurationMs / 1000L).coerceAtLeast(0L),
                     thumbnailUrl = request.thumbnailUrl,
                     isPlaying = false,
-                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    positionMs = latestPositionMs.coerceAtLeast(0L),
                     isHeartbeat = false,
                     isVideoMode = false
                 )
