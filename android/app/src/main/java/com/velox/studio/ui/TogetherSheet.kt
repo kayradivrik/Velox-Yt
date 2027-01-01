@@ -1172,8 +1172,39 @@ fun TogetherSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val pin = user.pinnedTrack
+                                if (pin != null && pin.title.isNotBlank() && user.trackTitle.isBlank()) {
+                                    Text(
+                                        text = "♪ ${pin.title}",
+                                        color = pal.accentBg,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable {
+                                            VeloxHaptics.tick(view)
+                                            viewModel.playPinnedTrack(pin)
+                                        }
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(8.dp))
+                            if (!friendNickMap.containsKey(user.veloxId) && user.veloxId.isNotBlank() && user.veloxId != settings.myVeloxId) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(pal.bgSurfaceElevated)
+                                        .clickable {
+                                            VeloxHaptics.confirm(view)
+                                            viewModel.addVeloxFriend(user.veloxId, shownName)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
                             if (sameRoom) {
                                 Text(
                                     text = if (isTr) "Odadasın" else "In Room",
@@ -1270,6 +1301,24 @@ fun TogetherSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (together.isOnline) {
+                                Text(
+                                    text = strings.inviteFriendBtn,
+                                    color = pal.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(pal.bgSurfaceElevated)
+                                        .clickable {
+                                            VeloxHaptics.confirm(view)
+                                            viewModel.inviteFriendToListen(friend.veloxId)
+                                            activeTab = 0
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                             }
                             IconButton(
                                 onClick = {
