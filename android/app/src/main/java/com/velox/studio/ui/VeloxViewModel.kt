@@ -204,6 +204,16 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoadingLyrics = MutableStateFlow(false)
     val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
 
+    private val _floatingChatMessage = MutableStateFlow<com.velox.studio.player.TogetherChatMessage?>(null)
+    val floatingChatMessage: StateFlow<com.velox.studio.player.TogetherChatMessage?> = _floatingChatMessage.asStateFlow()
+
+    private val _floatingReactionEvent = MutableStateFlow<Pair<Long, String>?>(null)
+    val floatingReactionEvent: StateFlow<Pair<Long, String>?> = _floatingReactionEvent.asStateFlow()
+
+    private val _remoteVideoSyncState = MutableStateFlow<Pair<com.velox.studio.player.RemoteSyncState, Long>?>(null)
+    val remoteVideoSyncState: StateFlow<Pair<com.velox.studio.player.RemoteSyncState, Long>?> = _remoteVideoSyncState.asStateFlow()
+
+    private var floatingChatClearJob: Job? = null
     private var lastLyricsVideoId: String = ""
     private var lyricsJob: Job? = null
     private var discoverRefreshNonce: Int = 0
@@ -212,17 +222,74 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var userManuallyDisconnectedTogether: Boolean = false
 
+    fun dismissFloatingChat() {
+        floatingChatClearJob?.cancel()
+        _floatingChatMessage.value = null
+    }
+
+    fun triggerLocalReaction(emoji: String) {
+        togetherClient.sendReaction(emoji)
+        _floatingReactionEvent.value = System.currentTimeMillis() to emoji
+    }
+
     init {
         _lastCrashReport.value = app.readLastCrashReport()
         registerConnectivityMonitor()
         loadDiscoverFeed("for_you")
         togetherClient.onReactionReceived = { label ->
+            val emoji = label.substringBefore(" ").ifBlank { "♥" }
+            _floatingReactionEvent.value = System.currentTimeMillis() to emoji
             showBanner(label)
+        }
+        togetherClient.onChatMessageReceived = { msg ->
+            val myId = togetherClient.state.value.myClientId
+            if (msg.senderId.isNotBlank() && msg.senderId != myId) {
+                if (!com.velox.studio.VeloxApp.isAppInForeground) {
+                    com.velox.studio.core.TogetherNotifier.notifyChatMessage(app, msg.senderName, msg.text)
+                } else {
+                    _floatingChatMessage.value = msg
+                    floatingChatClearJob?.cancel()
+                    floatingChatClearJob = viewModelScope.launch {
+                        delay(3_800L)
+                        if (_floatingChatMessage.value?.id == msg.id) {
+                            _floatingChatMessage.value = null
+                        }
+                    }
+                }
+            }
+        }
+        togetherClient.onInviteReceived = { inv ->
+            if (!com.velox.studio.VeloxApp.isAppInForeground) {
+                com.velox.studio.core.TogetherNotifier.notifyRoomInvite(
+                    app,
+                    inv.fromName,
+                    inv.trackTitle,
+                    inv.roomCode
+                )
+            }
+        }
+        playerController.onRemoteVideoSync = { remote, offsetMs ->
+            _remoteVideoSyncState.value = if (remote.isVideoMode) {
+                remote to offsetMs
+            } else {
+                null
+            }
         }
         togetherClient.onInfoBanner = { msg ->
             showBanner(msg)
         }
         autoConnectTogetherIfConfigured()
+    }
+
+    private fun currentPinnedTrackInfo(): com.velox.studio.player.PinnedTrackInfo? {
+        val s = libraryStore.settings.value
+        if (s.profilePinnedTrackId.isBlank() || s.profilePinnedTrackTitle.isBlank()) return null
+        return com.velox.studio.player.PinnedTrackInfo(
+            videoId = s.profilePinnedTrackId,
+            title = s.profilePinnedTrackTitle,
+            artist = s.profilePinnedTrackArtist,
+            thumbnailUrl = s.profilePinnedTrackThumb
+        )
     }
 
     fun autoConnectTogetherIfConfigured() {
@@ -242,7 +309,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             bio = s.profileBio,
             statusBadge = s.profileStatusBadge,
             avatarRingHex = s.profileAvatarRingHex,
-            avatarB64 = libraryStore.loadMiniAvatarBase64()
+            avatarB64 = libraryStore.loadMiniAvatarBase64(),
+            pinnedTrack = currentPinnedTrackInfo()
         )
     }
 
@@ -660,6 +728,16 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         libraryStore.updateSettings { it.copy(theme = theme) }
     }
 
+    fun setAppIcon(icon: com.velox.studio.data.AppIconId) {
+        val ok = com.velox.studio.core.AppIconManager.applyAppIcon(app, icon)
+        if (ok) {
+            libraryStore.updateSettings { it.copy(appIcon = icon) }
+            val isEn = libraryStore.settings.value.language == "en"
+            val name = if (isEn) icon.displayNameEn else icon.displayNameTr
+            showBanner(if (isEn) "App icon -> $name" else "Uygulama logosu -> $name")
+        }
+    }
+
     fun setLanguage(lang: String) {
         libraryStore.updateSettings { it.copy(language = lang) }
         loadDiscoverFeed(_selectedMoodId.value)
@@ -832,7 +910,8 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
             bio = s.profileBio,
             statusBadge = s.profileStatusBadge,
             avatarRingHex = s.profileAvatarRingHex,
-            avatarB64 = libraryStore.loadMiniAvatarBase64()
+            avatarB64 = libraryStore.loadMiniAvatarBase64(),
+            pinnedTrack = currentPinnedTrackInfo()
         )
     }
 
@@ -848,7 +927,7 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64())
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64(), currentPinnedTrackInfo())
         togetherClient.createRoom(serverUrl, cleanName, accessKey, s.myVeloxId, friendIds, hostOnlyControl)
         viewModelScope.launch {
             delay(800L)
@@ -868,8 +947,118 @@ class VeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val s = libraryStore.settings.value
         val friendIds = libraryStore.friends.value.map { it.veloxId }
-        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64())
+        togetherClient.updateProfile(cleanName, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64(), currentPinnedTrackInfo())
         togetherClient.joinRoom(serverUrl, roomCode, cleanName, accessKey, s.myVeloxId, friendIds)
+    }
+
+    fun pinCurrentTrackToProfile() {
+        val cur = playerController.state.value.currentTrack ?: run {
+            showBanner(if (libraryStore.settings.value.language == "en") "Play a song first to pin it" else "Sabitlemek için önce bir şarkı aç")
+            return
+        }
+        val (cleanTitle, cleanArtist) = com.velox.studio.core.LyricsEngine.cleanDisplayMetadata(cur.title, cur.artist)
+        libraryStore.setPinnedTrack(cur.videoId, cleanTitle, cleanArtist, cur.thumbnailUrl)
+        val s = libraryStore.settings.value
+        val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64(), currentPinnedTrackInfo())
+        showBanner(if (s.language == "en") "Pinned: $cleanTitle" else "Sabitlendi: $cleanTitle")
+    }
+
+    fun clearPinnedTrackFromProfile() {
+        libraryStore.clearPinnedTrack()
+        val s = libraryStore.settings.value
+        val display = s.profileName.ifBlank { s.togetherDisplayName.ifBlank { "VELOX" } }
+        togetherClient.updateProfile(display, s.profileBio, s.profileStatusBadge, s.profileAvatarRingHex, libraryStore.loadMiniAvatarBase64(), null)
+    }
+
+    fun playPinnedTrack(pin: com.velox.studio.player.PinnedTrackInfo) {
+        val offline = libraryStore.findDownloadedAudio(pin.videoId)
+        val track = offline ?: LibraryTrack(
+            id = "pin_${pin.videoId}",
+            videoId = pin.videoId,
+            title = pin.title,
+            artist = pin.artist,
+            durationSeconds = 0L,
+            thumbnailUrl = pin.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${pin.videoId}/hqdefault.jpg" }
+        )
+        playerController.playSingleTrack(track, listOf(track))
+    }
+
+    fun playSharedQueueItem(item: com.velox.studio.player.TogetherQueueItem) {
+        togetherClient.removeFromSharedQueue(item.videoId)
+        val offline = libraryStore.findDownloadedAudio(item.videoId)
+        val track = offline ?: LibraryTrack(
+            id = "shared_${item.videoId}",
+            videoId = item.videoId,
+            title = item.title,
+            artist = item.artist,
+            durationSeconds = item.durationSeconds,
+            thumbnailUrl = item.thumbnailUrl
+        )
+        playerController.playSingleTrack(track, listOf(track))
+    }
+
+    fun sharePlaylistToRoom(playlistId: String) {
+        val pl = libraryStore.playlists.value.firstOrNull { it.id == playlistId } ?: return
+        val byId = libraryStore.tracks.value.associateBy { it.id }
+        val items = pl.trackIds.mapNotNull { id -> byId[id] }.map { t ->
+            com.velox.studio.player.TogetherQueueItem(
+                videoId = t.videoId,
+                title = t.title,
+                artist = t.artist,
+                durationSeconds = t.durationSeconds,
+                thumbnailUrl = t.thumbnailUrl
+            )
+        }
+        if (items.isEmpty()) {
+            showBanner(if (libraryStore.settings.value.language == "en") "Playlist is empty" else "Playlist boş")
+            return
+        }
+        togetherClient.addBatchToSharedQueue(items)
+        showBanner(
+            if (libraryStore.settings.value.language == "en") "Shared '${pl.name}' (${items.size} tracks)"
+            else "'${pl.name}' odaya eklendi (${items.size} şarkı)"
+        )
+    }
+
+    fun saveSharedQueueAsPlaylist(customName: String = "") {
+        val q = togetherClient.state.value.sharedQueue
+        val cur = playerController.state.value.currentTrack
+        val allTracks = buildList {
+            if (cur != null) add(cur)
+            q.forEach { item ->
+                if (none { it.videoId == item.videoId }) {
+                    add(
+                        libraryStore.findDownloadedAudio(item.videoId) ?: LibraryTrack(
+                            id = "shared_${item.videoId}",
+                            videoId = item.videoId,
+                            title = item.title,
+                            artist = item.artist,
+                            durationSeconds = item.durationSeconds,
+                            thumbnailUrl = item.thumbnailUrl
+                        )
+                    )
+                }
+            }
+        }
+        if (allTracks.isEmpty()) {
+            showBanner(if (libraryStore.settings.value.language == "en") "Shared queue is empty" else "Ortak sıra henüz boş")
+            return
+        }
+        val roomCode = togetherClient.state.value.roomCode.ifBlank { "Jam" }
+        val isEn = libraryStore.settings.value.language == "en"
+        val plName = customName.trim().ifBlank {
+            if (isEn) "Shared Playlist · #$roomCode" else "Ortak Liste · #$roomCode"
+        }
+        val pl = libraryStore.createPlaylist(plName)
+        allTracks.forEach { t ->
+            libraryStore.upsertTrack(t)
+            libraryStore.addTrackToPlaylist(pl.id, t.id)
+        }
+        showBanner(
+            if (isEn) "Saved '$plName' (${allTracks.size} tracks)"
+            else "'$plName' kaydedildi (${allTracks.size} şarkı)"
+        )
     }
 
     fun addVeloxFriend(rawCode: String, nickname: String) {

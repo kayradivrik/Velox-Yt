@@ -155,6 +155,9 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
     val lyrics by viewModel.lyrics.collectAsState()
     val isLoadingLyrics by viewModel.isLoadingLyrics.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
+    val floatingChatMessage by viewModel.floatingChatMessage.collectAsState()
+    val floatingReactionEvent by viewModel.floatingReactionEvent.collectAsState()
+    val remoteVideoSync by viewModel.remoteVideoSyncState.collectAsState()
     val isOnline by viewModel.isOnline.collectAsState()
     val pendingUndoDelete by viewModel.pendingUndoDelete.collectAsState()
     val dynamicAccentArgb by viewModel.dynamicAccentArgb.collectAsState()
@@ -673,9 +676,40 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                     isTurkish = !isEnglish,
                     members = together.members,
                     onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
-                    onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                    onSendReaction = { viewModel.triggerLocalReaction(it) },
                     onMarkRead = { viewModel.togetherClient.markChatRead() }
                 )
+            }
+        }
+
+        // Watch Together Auto-Open: when partner starts a synced YouTube video in the room, open Video Player!
+        var openedVideoFromWatchTogether by remember { mutableStateOf(false) }
+        LaunchedEffect(remoteVideoSync, together.isInRoom) {
+            val pair = remoteVideoSync
+            if (together.isInRoom && pair != null && pair.first.isVideoMode && pair.first.videoId.length == 11) {
+                val (remote, offsetMs) = pair
+                val expectedPos = com.velox.studio.player.TogetherSyncClient.computeExpectedPositionMs(
+                    basePosMs = remote.positionMs,
+                    isPlaying = remote.isPlaying,
+                    updatedAtServerTimeMs = remote.updatedAtServerTimeMs,
+                    localNowMs = System.currentTimeMillis(),
+                    clockOffsetMs = offsetMs
+                )
+                if (activeVideoRequest?.videoId != remote.videoId) {
+                    showNowPlaying = false
+                    openedVideoFromWatchTogether = true
+                    activeVideoRequest = VideoPlayerRequest(
+                        videoId = remote.videoId,
+                        title = remote.title,
+                        artist = remote.artist,
+                        thumbnailUrl = remote.thumbnailUrl,
+                        initialPositionMs = expectedPos,
+                        resumeAudioOnClose = false
+                    )
+                }
+            } else if (openedVideoFromWatchTogether && pair == null && activeVideoRequest != null) {
+                openedVideoFromWatchTogether = false
+                activeVideoRequest = null
             }
         }
 
@@ -1009,6 +1043,22 @@ fun VeloxRootScreen(viewModel: VeloxViewModel) {
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp)
+        )
+
+        // Floating Room Chat Pill + Rising Reaction Particles (always visible above Music & Video!)
+        TogetherFloatingChatToast(
+            message = floatingChatMessage,
+            members = together.members,
+            visible = together.isInRoom && !showTogetherChatSheet,
+            onTapOpenChat = {
+                viewModel.dismissFloatingChat()
+                showTogetherChatSheet = true
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        TogetherFloatingReactionBurst(
+            reactionEvent = floatingReactionEvent,
+            modifier = Modifier.align(Alignment.BottomEnd)
         )
 
         // Precision VELOX Launch Intro Animation (runs once per cold launch while Home pre-fetches)

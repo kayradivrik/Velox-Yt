@@ -115,6 +115,8 @@ class PlayerController(
     private var lastLocalTrackChangeAtMs: Long = 0L
     @Volatile
     private var lastLocalCommandVideoId: String = ""
+    @Volatile
+    var onRemoteVideoSync: ((RemoteSyncState, Long) -> Unit)? = null
     private var accumulatedListenMs: Long = 0L
     private var lastTickMs: Long = 0L
     private var consecutiveFailures: Int = 0
@@ -694,6 +696,20 @@ class PlayerController(
     }
 
     fun addToQueue(track: LibraryTrack) {
+        if (togetherClient?.state?.value?.isInRoom == true) {
+            togetherClient.addToSharedQueue(
+                videoId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationSeconds = track.durationSeconds,
+                thumbnailUrl = track.thumbnailUrl,
+                playNext = false
+            )
+            if (isGuestLockedByHost()) {
+                VeloxLog.info("Player", "Added '${track.title}' to shared room queue", "QUEUE_SHARED_ADD")
+                return
+            }
+        }
         val s = _state.value
         if (s.queue.isEmpty() || s.currentTrack == null) {
             playSingleTrack(track, listOf(track))
@@ -710,6 +726,20 @@ class PlayerController(
     }
 
     fun playNext(track: LibraryTrack) {
+        if (togetherClient?.state?.value?.isInRoom == true) {
+            togetherClient.addToSharedQueue(
+                videoId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationSeconds = track.durationSeconds,
+                thumbnailUrl = track.thumbnailUrl,
+                playNext = true
+            )
+            if (isGuestLockedByHost()) {
+                VeloxLog.info("Player", "Added '${track.title}' as Play Next in shared room queue", "QUEUE_SHARED_NEXT")
+                return
+            }
+        }
         val s = _state.value
         if (s.queue.isEmpty() || s.currentTrack == null) {
             playSingleTrack(track, listOf(track))
@@ -724,6 +754,22 @@ class PlayerController(
         }
         broadcastTogetherStateIfAllowed(isHeartbeat = true)
         VeloxLog.info("Player", "Queued '${track.title}' as Play Next", "QUEUE_NEXT")
+    }
+
+    private fun consumeNextSharedQueueTrack(): LibraryTrack? {
+        val tc = togetherClient ?: return null
+        val st = tc.state.value
+        if (!st.isInRoom || st.sharedQueue.isEmpty()) return null
+        val next = st.sharedQueue.first()
+        tc.removeFromSharedQueue(next.videoId)
+        return libraryStore.findDownloadedAudio(next.videoId) ?: LibraryTrack(
+            id = "shared_${next.videoId}",
+            videoId = next.videoId,
+            title = next.title,
+            artist = next.artist,
+            durationSeconds = next.durationSeconds,
+            thumbnailUrl = next.thumbnailUrl
+        )
     }
 
     fun removeFromQueue(index: Int) {
@@ -1142,6 +1188,18 @@ class PlayerController(
 
         suppressSyncBroadcastUntilMs = nowMs + 900L
 
+        // Watch Together routing: if partner is watching a synced video, pause audio and delegate to Video Player!
+        if (remote.isVideoMode && remote.videoId.length == 11) {
+            pendingSyncTarget = null
+            if (controller?.isPlaying == true) {
+                controller?.pause()
+            }
+            onRemoteVideoSync?.invoke(remote, clockOffsetMs)
+            return
+        } else {
+            onRemoteVideoSync?.invoke(remote, clockOffsetMs)
+        }
+
         // Queue-Ahead Prefetch: silently pre-warm Host's NEXT track in RAM for <200ms switches!
         if (remote.nextVideoId.length == 11 && remote.nextVideoId != lastPrefetchedSyncNextId) {
             lastPrefetchedSyncNextId = remote.nextVideoId
@@ -1342,6 +1400,10 @@ class PlayerController(
         if (s.queue.isEmpty()) return
         consecutiveFailures = 0
         pendingAutoPlayAfterLoad = true
+        consumeNextSharedQueueTrack()?.let { nextShared ->
+            playSingleTrack(nextShared, listOf(nextShared))
+            return
+        }
         if (!s.shuffleEnabled && s.currentIndex + 1 >= s.queue.size &&
             s.repeatMode == Player.REPEAT_MODE_OFF &&
             libraryStore.settings.value.autoplayRadioEnabled
@@ -1401,6 +1463,10 @@ class PlayerController(
             }
             Player.REPEAT_MODE_ALL -> skipNext()
             else -> {
+                consumeNextSharedQueueTrack()?.let { nextShared ->
+                    playSingleTrack(nextShared, listOf(nextShared))
+                    return
+                }
                 if (s.shuffleEnabled && s.queue.size > 1) {
                     val candidates = s.queue.indices.filter { it != s.currentIndex && !s.queue[it].isMissing }
                     val pick = candidates.randomOrNull()

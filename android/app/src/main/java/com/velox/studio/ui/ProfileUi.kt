@@ -1053,6 +1053,82 @@ fun ProfileEditSheet(
 
         Spacer(Modifier.height(14.dp))
 
+        // Pinned Song ("Sabitlenen Şarkı") — shown on your Room Profile Card so partner can 1-tap play!
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(pal.bgCanvas)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isTr) "Sabitlenen Şarkı" else "Pinned Song",
+                    color = pal.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (settings.profilePinnedTrackId.isNotBlank()) {
+                    Text(
+                        text = if (isTr) "Kaldır" else "Clear",
+                        color = pal.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                VeloxHaptics.tick(view)
+                                viewModel.clearPinnedTrackFromProfile()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (settings.profilePinnedTrackTitle.isNotBlank()) {
+                Text(
+                    text = "♪ ${settings.profilePinnedTrackTitle}" +
+                        if (settings.profilePinnedTrackArtist.isNotBlank()) " — ${settings.profilePinnedTrackArtist}" else "",
+                    color = pal.accentBg,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = if (isTr) "Profilinde görünecek favori şarkını sabitle" else "Pin your favorite song to your profile card",
+                    color = pal.textMuted,
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.bgSurfaceElevated)
+                    .clickable {
+                        VeloxHaptics.confirm(view)
+                        viewModel.pinCurrentTrackToProfile()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isTr) "Şu An Çalanı Sabitle" else "Pin Currently Playing",
+                    color = pal.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
         Text(
             text = strings.profileLocalPrivacyNote,
             color = pal.textMuted.copy(alpha = 0.75f),

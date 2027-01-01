@@ -6,12 +6,34 @@ import kotlinx.serialization.Serializable
 enum class ThemeId(val displayName: String) {
     OBSIDIAN("Obsidian"),
     CRIMSON("Crimson"),
-    GRAPHITE("Graphite"),
-    ALABASTER("Alabaster"),
+    CAPTAIN("Kaptan"),
+    IRON("Stark"),
+    GOTHAM("Gotham"),
+    SPIDER("Spider"),
     MIDNIGHT("Midnight"),
     EMERALD("Emerald"),
     AMETHYST("Amethyst"),
-    AMBER("Amber")
+    SAKURA("Sakura"),
+    AMBER("Amber"),
+    CYBER("Matrix"),
+    FOREST("Nordic"),
+    GRAPHITE("Graphite"),
+    ARCTIC("Arctic"),
+    ALABASTER("Alabaster")
+}
+
+@Serializable
+enum class AppIconId(
+    val displayNameTr: String,
+    val displayNameEn: String,
+    val aliasClassName: String
+) {
+    CLASSIC("Klasik", "Classic", "com.velox.studio.LauncherClassic"),
+    CAPTAIN("Kaptan", "Captain", "com.velox.studio.LauncherCaptain"),
+    STEALTH("Stealth", "Stealth", "com.velox.studio.LauncherStealth"),
+    ROYAL("Altın", "Royal Gold", "com.velox.studio.LauncherRoyal"),
+    EMERALD("Zümrüt", "Emerald", "com.velox.studio.LauncherEmerald"),
+    SAKURA("Sakura", "Sakura", "com.velox.studio.LauncherSakura")
 }
 
 @Serializable
@@ -40,6 +62,7 @@ enum class AudioMoodPreset(
 @Serializable
 data class AppSettings(
     val theme: ThemeId = ThemeId.OBSIDIAN,
+    val appIcon: AppIconId = AppIconId.CLASSIC,
     val language: String = "tr", // "tr" or "en"
     val defaultQuality: String = "1080p", // "1080p", "best", "720p", "audio"
     val preferredAudioOnly: Boolean = true,
@@ -63,6 +86,10 @@ data class AppSettings(
     val profileStatusBadge: String = "",
     val profileAvatarRingHex: String = "",
     val profileAvatarPath: String = "",
+    val profilePinnedTrackId: String = "",
+    val profilePinnedTrackTitle: String = "",
+    val profilePinnedTrackArtist: String = "",
+    val profilePinnedTrackThumb: String = "",
     val profileCompleted: Boolean = false,
     val lastConnectPcIp: String = "",
     val lastConnectPcPort: Int = 48721,

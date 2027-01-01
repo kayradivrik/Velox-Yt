@@ -251,7 +251,100 @@ fun VeloxVideoPlayerScreen(
     var sponsorSkipToast by remember { mutableStateOf("") }
     val settings by viewModel.libraryStore.settings.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
+    val remoteVideoSync by viewModel.remoteVideoSyncState.collectAsState()
     val isTr = settings.language != "en"
+    var lastVideoHardSeekAtMs by remember { mutableLongStateOf(0L) }
+    var lastVideoHeartbeatAtMs by remember { mutableLongStateOf(0L) }
+    var suppressVideoSyncBroadcastUntilMs by remember { mutableLongStateOf(0L) }
+
+    // Watch Together: sync incoming remote video play/pause & position smoothly (with 4.5s seek cooldown!)
+    LaunchedEffect(remoteVideoSync, request.videoId) {
+        val pair = remoteVideoSync ?: return@LaunchedEffect
+        val (remote, offsetMs) = pair
+        if (!remote.isVideoMode || remote.videoId != request.videoId) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        suppressVideoSyncBroadcastUntilMs = now + 1_200L
+        val expectedPos = com.velox.studio.player.TogetherSyncClient.computeExpectedPositionMs(
+            basePosMs = remote.positionMs,
+            isPlaying = remote.isPlaying,
+            updatedAtServerTimeMs = remote.updatedAtServerTimeMs,
+            localNowMs = now,
+            clockOffsetMs = offsetMs
+        )
+        if (remote.isPlaying && !exoPlayer.playWhenReady) {
+            exoPlayer.play()
+        } else if (!remote.isPlaying && exoPlayer.playWhenReady) {
+            exoPlayer.pause()
+        }
+        val localPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val drift = expectedPos - localPos
+        val absDrift = kotlin.math.abs(drift)
+        val threshold = if (remote.isHeartbeat) {
+            if (drift >= 0L) 1_800L else 2_500L
+        } else {
+            650L
+        }
+        val cooldownOk = !remote.isHeartbeat || (now - lastVideoHardSeekAtMs) >= 4_500L
+        if (absDrift > threshold && cooldownOk) {
+            lastVideoHardSeekAtMs = now
+            exoPlayer.seekTo(expectedPos)
+        }
+    }
+
+    // Watch Together: Host/controller broadcasts video state & 2.5s heartbeats while watching
+    LaunchedEffect(request.videoId, isPlaying, together.isInRoom, together.canControlPlayback) {
+        if (!together.isInRoom || !together.canControlPlayback || request.videoId.length != 11) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now >= suppressVideoSyncBroadcastUntilMs) {
+            viewModel.togetherClient.broadcastPlaybackState(
+                videoId = request.videoId,
+                title = request.title,
+                artist = request.artist,
+                durationSeconds = (durationMs / 1000L).coerceAtLeast(0L),
+                thumbnailUrl = request.thumbnailUrl,
+                isPlaying = isPlaying,
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                isHeartbeat = false,
+                isVideoMode = true
+            )
+        }
+        while (true) {
+            delay(2_500L)
+            val tickNow = System.currentTimeMillis()
+            if (together.canSendHeartbeat && tickNow >= suppressVideoSyncBroadcastUntilMs && tickNow - lastVideoHeartbeatAtMs >= 2_400L) {
+                lastVideoHeartbeatAtMs = tickNow
+                viewModel.togetherClient.broadcastPlaybackState(
+                    videoId = request.videoId,
+                    title = request.title,
+                    artist = request.artist,
+                    durationSeconds = (durationMs / 1000L).coerceAtLeast(0L),
+                    thumbnailUrl = request.thumbnailUrl,
+                    isPlaying = exoPlayer.isPlaying,
+                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    isHeartbeat = true,
+                    isVideoMode = true
+                )
+            }
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(request.videoId) {
+        onDispose {
+            if (viewModel.togetherClient.state.value.canControlPlayback && request.videoId.length == 11) {
+                viewModel.togetherClient.broadcastPlaybackState(
+                    videoId = request.videoId,
+                    title = request.title,
+                    artist = request.artist,
+                    durationSeconds = (durationMs / 1000L).coerceAtLeast(0L),
+                    thumbnailUrl = request.thumbnailUrl,
+                    isPlaying = false,
+                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    isHeartbeat = false,
+                    isVideoMode = false
+                )
+            }
+        }
+    }
     val chapters = extractedMedia?.chapters.orEmpty()
     val activeChapter = remember(chapters, positionMs / 1000L) {
         VideoChaptersAndSponsor.activeChapterAt(chapters, positionMs)
@@ -1177,7 +1270,7 @@ fun VeloxVideoPlayerScreen(
                             initiallyExpanded = true,
                             listMaxHeight = 165.dp,
                             onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
-                            onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                            onSendReaction = { viewModel.triggerLocalReaction(it) },
                             onMarkRead = { viewModel.togetherClient.markChatRead() },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )

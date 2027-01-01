@@ -75,7 +75,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        VeloxApp.isAppInForeground = true
         viewModel.onAppForegrounded()
+    }
+
+    override fun onPause() {
+        VeloxApp.isAppInForeground = false
+        super.onPause()
     }
 
     override fun onUserLeaveHint() {

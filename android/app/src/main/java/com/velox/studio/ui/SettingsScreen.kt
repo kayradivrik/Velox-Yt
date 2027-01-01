@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Devices
@@ -51,13 +55,19 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiLock
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.res.painterResource
+import com.velox.studio.R
+import com.velox.studio.data.AppIconId
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,6 +98,7 @@ import com.velox.studio.data.ThemeId
  * Zero chunky boxed blocks, zero ALL-CAPS monospace headers, clean inset dividers,
  * 8-theme visual preview carousel, and progressive disclosure for diagnostics.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: VeloxViewModel,
@@ -188,75 +199,198 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(22.dp))
 
-        // 1. APPEARANCE — 8 Curated Themes Visual Carousel + Language Row
-        SettingsSectionTitle(if (isTr) "Görünüm" else "Appearance")
+        // 1. APPEARANCE — 16 Curated Themes Visual Carousel + "Show All" 3-Column Grid + App Icon Switcher
+        var showAllThemesSheet by remember { mutableStateOf(false) }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = (if (isTr) "Görünüm" else "Appearance").uppercase(),
+                color = pal.textMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.9.sp
+            )
+            Text(
+                text = if (isTr) "Tümünü Göster (${ThemeId.entries.size})" else "Show All (${ThemeId.entries.size})",
+                color = pal.accentBg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        VeloxHaptics.tick(view)
+                        showAllThemesSheet = true
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(ThemeId.entries) { tid ->
-                val active = settings.theme == tid
-                val previewPal = paletteFor(tid)
+                ThemePreviewTile(
+                    themeId = tid,
+                    active = settings.theme == tid,
+                    activeBorderColor = pal.accentBg,
+                    activeTextColor = pal.textPrimary,
+                    inactiveTextColor = pal.textMuted,
+                    modifier = Modifier.width(82.dp),
+                    onClick = {
+                        VeloxHaptics.tick(view)
+                        viewModel.setTheme(tid)
+                    }
+                )
+            }
+        }
+
+        if (showAllThemesSheet) {
+            val themeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showAllThemesSheet = false },
+                sheetState = themeSheetState,
+                containerColor = pal.bgSurface
+            ) {
                 Column(
                     modifier = Modifier
-                        .width(78.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = if (isTr) "Tüm Temalar" else "All Themes",
+                                color = pal.textPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isTr) "${ThemeId.entries.size} özel tasarım tema" else "${ThemeId.entries.size} curated themes",
+                                color = pal.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { showAllThemesSheet = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.textSecondary)
+                        }
+                    }
+
+                    ThemeId.entries.chunked(3).forEach { rowThemes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowThemes.forEach { tid ->
+                                ThemePreviewTile(
+                                    themeId = tid,
+                                    active = settings.theme == tid,
+                                    activeBorderColor = pal.accentBg,
+                                    activeTextColor = pal.textPrimary,
+                                    inactiveTextColor = pal.textMuted,
+                                    cardHeight = 68.dp,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        VeloxHaptics.confirm(view)
+                                        viewModel.setTheme(tid)
+                                        showAllThemesSheet = false
+                                    }
+                                )
+                            }
+                            repeat(3 - rowThemes.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // App Launcher Icon Picker ("Uygulama Logosu")
+        SettingsSectionTitle(if (isTr) "Uygulama Logosu" else "App Icon")
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(AppIconId.entries) { iconId ->
+                val selected = settings.appIcon == iconId
+                val drawableRes = when (iconId) {
+                    AppIconId.CLASSIC -> R.drawable.ic_launcher_foreground
+                    AppIconId.CAPTAIN -> R.drawable.ic_launcher_captain_fg
+                    AppIconId.STEALTH -> R.drawable.ic_launcher_stealth_fg
+                    AppIconId.ROYAL -> R.drawable.ic_launcher_royal_fg
+                    AppIconId.EMERALD -> R.drawable.ic_launcher_emerald_fg
+                    AppIconId.SAKURA -> R.drawable.ic_launcher_sakura_fg
+                }
+                val iconBg = when (iconId) {
+                    AppIconId.CAPTAIN -> Color(0xFF08142C)
+                    AppIconId.ROYAL -> Color(0xFF0D0A06)
+                    AppIconId.EMERALD -> Color(0xFF05130D)
+                    AppIconId.SAKURA -> Color(0xFF140910)
+                    else -> Color(0xFF0A0A0D)
+                }
+                Column(
+                    modifier = Modifier
+                        .width(66.dp)
                         .clickable {
-                            VeloxHaptics.tick(view)
-                            viewModel.setTheme(tid)
+                            VeloxHaptics.confirm(view)
+                            viewModel.setAppIcon(iconId)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Mini visual theme card preview (actual canvas + surface + accent dot)
                     Box(
                         modifier = Modifier
-                            .size(width = 78.dp, height = 56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(previewPal.bgCanvas)
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(iconBg)
                             .border(
-                                width = if (active) 2.dp else 1.dp,
-                                color = if (active) pal.accentBg else previewPal.border,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .padding(8.dp)
+                                width = if (selected) 2.2.dp else 1.dp,
+                                color = if (selected) pal.accentBg else pal.border,
+                                shape = RoundedCornerShape(16.dp)
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 26.dp, height = 5.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(previewPal.textPrimary.copy(alpha = 0.75f))
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(previewPal.accentBg)
-                                )
-                            }
+                        Image(
+                            painter = painterResource(drawableRes),
+                            contentDescription = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (selected) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(14.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(previewPal.bgSurfaceElevated)
-                            )
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.accentBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Check, null, tint = pal.accentFg, modifier = Modifier.size(11.dp))
+                            }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        text = tid.displayName,
-                        color = if (active) pal.textPrimary else pal.textMuted,
+                        text = if (isTr) iconId.displayNameTr else iconId.displayNameEn,
+                        color = if (selected) pal.textPrimary else pal.textMuted,
                         fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1
                     )
                 }
@@ -1104,5 +1238,110 @@ private fun <T> CompactSegmentPicker(
                     .padding(horizontal = 9.dp, vertical = 5.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun ThemePreviewTile(
+    themeId: ThemeId,
+    active: Boolean,
+    activeBorderColor: Color,
+    activeTextColor: Color,
+    inactiveTextColor: Color,
+    cardHeight: androidx.compose.ui.unit.Dp = 58.dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val previewPal = paletteFor(themeId)
+    Column(
+        modifier = modifier.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight)
+                .clip(RoundedCornerShape(14.dp))
+                .background(previewPal.bgCanvas)
+                .border(
+                    width = if (active) 2.2.dp else 1.dp,
+                    color = if (active) activeBorderColor else previewPal.border,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 28.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(previewPal.textPrimary.copy(alpha = 0.78f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(previewPal.accentBg)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(previewPal.bgSurfaceElevated)
+                        .padding(horizontal = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 20.dp, height = 3.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(previewPal.textSecondary.copy(alpha = 0.65f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 10.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(2.5.dp))
+                            .background(previewPal.badgeBg)
+                    )
+                }
+            }
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(15.dp)
+                        .clip(CircleShape)
+                        .background(activeBorderColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = previewPal.accentFg,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = themeId.displayName,
+            color = if (active) activeTextColor else inactiveTextColor,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

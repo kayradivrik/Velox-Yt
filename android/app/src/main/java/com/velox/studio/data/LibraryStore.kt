@@ -649,6 +649,23 @@ class LibraryStore(private val baseDir: File) {
     }
 
     @Synchronized
+    fun setPinnedTrack(videoId: String, title: String, artist: String, thumbnailUrl: String) {
+        updateSettings { cur ->
+            cur.copy(
+                profilePinnedTrackId = videoId.trim().take(64),
+                profilePinnedTrackTitle = title.trim().take(140),
+                profilePinnedTrackArtist = artist.trim().take(100),
+                profilePinnedTrackThumb = thumbnailUrl.trim().take(260)
+            )
+        }
+    }
+
+    @Synchronized
+    fun clearPinnedTrack() {
+        setPinnedTrack("", "", "", "")
+    }
+
+    @Synchronized
     fun clearProfileAvatar() {
         val prev = _settings.value.profileAvatarPath
         if (prev.isNotBlank()) {
@@ -665,6 +682,32 @@ class LibraryStore(private val baseDir: File) {
      */
     fun saveProfileAvatarFromUri(context: Context, uri: Uri): Result<String> {
         return try {
+            // Preserve animated GIFs directly so Discord-Nitro-style animated PPs work!
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+            if (mime == "image/gif" || uri.toString().lowercase().endsWith(".gif")) {
+                val rawGif = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: return Result.failure(IllegalStateException("Cannot read GIF"))
+                if (rawGif.size in 64..(4 * 1024 * 1024)) {
+                    profileDir.mkdirs()
+                    val target = File(profileDir, "avatar_${System.currentTimeMillis()}.gif")
+                    val part = File(profileDir, "${target.name}.part")
+                    part.outputStream().use { fos ->
+                        fos.write(rawGif)
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                    AtomicFiles.promoteFileAtomic(part, target)
+                    profileDir.listFiles()?.forEach { f ->
+                        if (f.name.startsWith("avatar_") && f.absolutePath != target.absolutePath) {
+                            runCatching { f.delete() }
+                        }
+                    }
+                    updateSettings { it.copy(profileAvatarPath = target.absolutePath) }
+                    VeloxLog.info("Profile", "Saved animated GIF avatar (${target.length() / 1024} KB)", "PROFILE_AVATAR_GIF")
+                    return Result.success(target.absolutePath)
+                }
+            }
+
             val decoded: Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(context.contentResolver, uri)
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -773,6 +816,15 @@ class LibraryStore(private val baseDir: File) {
             return cachedMiniAvatarB64
         }
         return runCatching {
+            // If avatar is an animated GIF <= 160 KB, share the raw animated GIF bytes directly!
+            if (f.name.endsWith(".gif", ignoreCase = true) && f.length() <= 160L * 1024L) {
+                val encodedGif = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                if (encodedGif.length <= 218_000) {
+                    cachedMiniAvatarKey = key
+                    cachedMiniAvatarB64 = encodedGif
+                    return encodedGif
+                }
+            }
             val src = BitmapFactory.decodeFile(f.absolutePath) ?: return ""
             val mini = Bitmap.createScaledBitmap(src, 128, 128, true)
             if (mini !== src) src.recycle()

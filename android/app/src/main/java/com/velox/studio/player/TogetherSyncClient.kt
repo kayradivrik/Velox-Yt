@@ -39,6 +39,23 @@ enum class TogetherConnectionState {
     IN_ROOM
 }
 
+data class PinnedTrackInfo(
+    val videoId: String,
+    val title: String,
+    val artist: String = "",
+    val thumbnailUrl: String = ""
+)
+
+data class TogetherQueueItem(
+    val videoId: String,
+    val title: String,
+    val artist: String = "",
+    val durationSeconds: Long = 0L,
+    val thumbnailUrl: String = "",
+    val addedById: String = "",
+    val addedByName: String = ""
+)
+
 data class TogetherMember(
     val id: String,
     val veloxId: String = "",
@@ -47,6 +64,7 @@ data class TogetherMember(
     val statusBadge: String = "",
     val avatarRingHex: String = "",
     val avatarB64: String = "",
+    val pinnedTrack: PinnedTrackInfo? = null,
     val isHost: Boolean
 )
 
@@ -57,6 +75,7 @@ data class FriendPresence(
     val statusBadge: String = "",
     val avatarRingHex: String = "",
     val avatarB64: String = "",
+    val pinnedTrack: PinnedTrackInfo? = null,
     val online: Boolean = false,
     val roomCode: String = "",
     val trackTitle: String = "",
@@ -84,7 +103,8 @@ data class RemoteSyncState(
     val positionMs: Long,
     val updatedAtServerTimeMs: Long,
     val isHeartbeat: Boolean,
-    val stateSeq: Long = 0L
+    val stateSeq: Long = 0L,
+    val isVideoMode: Boolean = false
 )
 
 data class JamInviteTarget(
@@ -120,6 +140,7 @@ data class TogetherUiState(
     val pendingInvite: PendingInvite? = null,
     val chatMessages: List<TogetherChatMessage> = emptyList(),
     val unreadChatCount: Int = 0,
+    val sharedQueue: List<TogetherQueueItem> = emptyList(),
     val rttMs: Long = 0L,
     val clockOffsetMs: Long = 0L,
     val syncDriftMs: Long = 0L,
@@ -184,6 +205,8 @@ class TogetherSyncClient(
     @Volatile
     private var activeAvatarB64: String = ""
     @Volatile
+    private var activePinnedTrack: PinnedTrackInfo? = null
+    @Volatile
     private var activeFriendIds: List<String> = emptyList()
 
     @Volatile
@@ -220,6 +243,12 @@ class TogetherSyncClient(
 
     @Volatile
     var onReactionReceived: ((String) -> Unit)? = null
+
+    @Volatile
+    var onChatMessageReceived: ((TogetherChatMessage) -> Unit)? = null
+
+    @Volatile
+    var onInviteReceived: ((PendingInvite) -> Unit)? = null
 
     @Volatile
     var onInfoBanner: ((String) -> Unit)? = null
@@ -394,7 +423,8 @@ class TogetherSyncClient(
         bio: String = activeBio,
         statusBadge: String = activeStatusBadge,
         avatarRingHex: String = activeAvatarRingHex,
-        avatarB64: String = activeAvatarB64
+        avatarB64: String = activeAvatarB64,
+        pinnedTrack: PinnedTrackInfo? = activePinnedTrack
     ) {
         val norm = normalizeServerUrl(serverUrl)
         if (norm.isBlank()) {
@@ -411,11 +441,12 @@ class TogetherSyncClient(
         activeBio = bio.trim().take(48)
         activeStatusBadge = statusBadge.trim().take(28)
         activeAvatarRingHex = avatarRingHex.trim().uppercase()
-        activeAvatarB64 = avatarB64.trim().take(18_000)
+        activeAvatarB64 = avatarB64.trim().take(220_000)
+        activePinnedTrack = pinnedTrack
         activeFriendIds = friendIds
         // Already online on the same server with same credentials? Just push profile update!
         if (sameServerAndKey) {
-            updateProfile(activeDisplayName, activeBio, activeStatusBadge, activeAvatarRingHex, activeAvatarB64)
+            updateProfile(activeDisplayName, activeBio, activeStatusBadge, activeAvatarRingHex, activeAvatarB64, activePinnedTrack)
             return
         }
         pendingAfterAuthAction = ""
@@ -428,13 +459,15 @@ class TogetherSyncClient(
         bio: String,
         statusBadge: String,
         avatarRingHex: String,
-        avatarB64: String = activeAvatarB64
+        avatarB64: String = activeAvatarB64,
+        pinnedTrack: PinnedTrackInfo? = activePinnedTrack
     ) {
         activeDisplayName = displayName.trim().ifBlank { activeDisplayName }
         activeBio = bio.trim().take(48)
         activeStatusBadge = statusBadge.trim().take(28)
         activeAvatarRingHex = avatarRingHex.trim().uppercase()
-        activeAvatarB64 = avatarB64.trim().take(18_000)
+        activeAvatarB64 = avatarB64.trim().take(220_000)
+        activePinnedTrack = pinnedTrack
         if (!_state.value.isOnline) return
         sendJson(buildJsonObject {
             put("type", "UPDATE_PROFILE")
@@ -443,6 +476,16 @@ class TogetherSyncClient(
             put("statusBadge", activeStatusBadge)
             put("avatarRingHex", activeAvatarRingHex)
             put("avatarB64", activeAvatarB64)
+            if (pinnedTrack != null && pinnedTrack.videoId.isNotBlank()) {
+                put("pinnedTrack", buildJsonObject {
+                    put("videoId", pinnedTrack.videoId)
+                    put("title", pinnedTrack.title)
+                    put("artist", pinnedTrack.artist)
+                    put("thumbnailUrl", pinnedTrack.thumbnailUrl)
+                })
+            } else {
+                put("pinnedTrack", kotlinx.serialization.json.JsonNull)
+            }
         }.toString())
     }
 
@@ -586,6 +629,59 @@ class TogetherSyncClient(
         }
     }
 
+    fun addToSharedQueue(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSeconds: Long,
+        thumbnailUrl: String,
+        playNext: Boolean = false
+    ) {
+        if (!_state.value.isInRoom || videoId.isBlank()) return
+        sendJson(buildJsonObject {
+            put("type", "QUEUE_ADD")
+            put("playNext", playNext)
+            put("item", buildJsonObject {
+                put("videoId", videoId)
+                put("title", title.take(160))
+                put("artist", artist.take(120))
+                put("durationSeconds", durationSeconds)
+                put("thumbnailUrl", thumbnailUrl.take(260))
+            })
+        }.toString())
+    }
+
+    fun addBatchToSharedQueue(items: List<TogetherQueueItem>) {
+        if (!_state.value.isInRoom || items.isEmpty()) return
+        sendJson(buildJsonObject {
+            put("type", "QUEUE_ADD_BATCH")
+            putJsonArray("items") {
+                items.take(40).forEach { it ->
+                    add(buildJsonObject {
+                        put("videoId", it.videoId)
+                        put("title", it.title.take(160))
+                        put("artist", it.artist.take(120))
+                        put("durationSeconds", it.durationSeconds)
+                        put("thumbnailUrl", it.thumbnailUrl.take(260))
+                    })
+                }
+            }
+        }.toString())
+    }
+
+    fun removeFromSharedQueue(videoId: String) {
+        if (!_state.value.isInRoom || videoId.isBlank()) return
+        sendJson(buildJsonObject {
+            put("type", "QUEUE_REMOVE")
+            put("videoId", videoId)
+        }.toString())
+    }
+
+    fun clearSharedQueue() {
+        if (!_state.value.isInRoom) return
+        sendJson("""{"type":"QUEUE_CLEAR"}""")
+    }
+
     fun reportSyncDrift(absDriftMs: Long) {
         val clamped = absDriftMs.coerceAtLeast(0L)
         val locked = clamped <= PLL_DEADZONE_MS + 25L
@@ -604,7 +700,8 @@ class TogetherSyncClient(
         isPlaying: Boolean,
         positionMs: Long,
         isHeartbeat: Boolean = false,
-        nextVideoId: String = ""
+        nextVideoId: String = "",
+        isVideoMode: Boolean = false
     ) {
         val st = _state.value
         if (videoId.isBlank()) return
@@ -621,6 +718,7 @@ class TogetherSyncClient(
             put("durationSeconds", durationSeconds)
             put("thumbnailUrl", thumbnailUrl)
             put("isPlaying", isPlaying)
+            put("isVideoMode", isVideoMode)
             put("positionMs", positionMs.coerceAtLeast(0L))
             if (hasClock) put("sampledAtServerTimeMs", sampledAtServerMs)
         }.toString())
@@ -646,6 +744,7 @@ class TogetherSyncClient(
                     members = emptyList(),
                     chatMessages = emptyList(),
                     unreadChatCount = 0,
+                    sharedQueue = emptyList(),
                     syncDriftMs = 0L,
                     isSyncLocked = false,
                     errorMessage = ""
@@ -822,6 +921,14 @@ class TogetherSyncClient(
                         if (activeStatusBadge.isNotBlank()) put("statusBadge", activeStatusBadge)
                         if (activeAvatarRingHex.isNotBlank()) put("avatarRingHex", activeAvatarRingHex)
                         if (activeAvatarB64.isNotBlank()) put("avatarB64", activeAvatarB64)
+                        activePinnedTrack?.takeIf { it.videoId.isNotBlank() }?.let { pt ->
+                            put("pinnedTrack", buildJsonObject {
+                                put("videoId", pt.videoId)
+                                put("title", pt.title)
+                                put("artist", pt.artist)
+                                put("thumbnailUrl", pt.thumbnailUrl)
+                            })
+                        }
                         putJsonArray("friendIds") {
                             activeFriendIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
                         }
@@ -1059,11 +1166,18 @@ class TogetherSyncClient(
                     )
                     if (inv.roomCode.length == 6) {
                         _state.update { it.copy(pendingInvite = inv) }
+                        onInviteReceived?.invoke(inv)
                     }
                 }
                 "INVITE_SENT" -> {
                     val toName = root["toName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    onInfoBanner?.invoke("Davet gönderildi -> $toName")
+                    val offlineQueued = root["offlineQueued"]?.jsonPrimitive?.booleanOrNull == true
+                    val msg = if (offlineQueued) {
+                        "Davet sıraya alındı ($toName) · açınca anında görünecek"
+                    } else {
+                        "Davet gönderildi -> $toName"
+                    }
+                    onInfoBanner?.invoke(msg)
                 }
                 "ROOM_JOINED" -> {
                     val code = root["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -1072,6 +1186,7 @@ class TogetherSyncClient(
                     val hostOnly = root["hostOnlyControl"]?.jsonPrimitive?.booleanOrNull ?: true
                     val members = parseMembers(root["members"] as? JsonArray)
                     val initialChat = parseChatList(root["chat"] as? JsonArray)
+                    val initialQueue = parseQueueList(root["queue"] as? JsonArray)
                     val amHost = myId.isNotBlank() && myId == hostId
                     pendingRoomCode = code
                     wasHostInRoom = amHost
@@ -1086,6 +1201,7 @@ class TogetherSyncClient(
                             hostOnlyControl = hostOnly,
                             members = members,
                             chatMessages = if (initialChat.isNotEmpty()) initialChat else cur.chatMessages,
+                            sharedQueue = initialQueue,
                             pendingInvite = null,
                             errorMessage = ""
                         )
@@ -1145,10 +1261,12 @@ class TogetherSyncClient(
                 "CHAT" -> {
                     val msgObj = root["message"] as? JsonObject ?: return
                     val chatMsg = parseChatMessage(msgObj) ?: return
+                    var addedNew = false
                     _state.update { cur ->
                         if (cur.chatMessages.any { it.id == chatMsg.id }) {
                             cur
                         } else {
+                            addedNew = true
                             val nextList = (cur.chatMessages + chatMsg).takeLast(50)
                             val fromOther = chatMsg.senderId.isNotBlank() && chatMsg.senderId != cur.myClientId
                             cur.copy(
@@ -1157,6 +1275,13 @@ class TogetherSyncClient(
                             )
                         }
                     }
+                    if (addedNew) {
+                        onChatMessageReceived?.invoke(chatMsg)
+                    }
+                }
+                "ROOM_QUEUE" -> {
+                    val q = parseQueueList(root["queue"] as? JsonArray)
+                    _state.update { it.copy(sharedQueue = q) }
                 }
                 "ERROR" -> {
                     val msg = root["message"]?.jsonPrimitive?.contentOrNull ?: "Sync error"
@@ -1189,6 +1314,39 @@ class TogetherSyncClient(
         }
     }
 
+    private fun parsePinnedTrack(o: JsonObject?): PinnedTrackInfo? {
+        if (o == null) return null
+        val vid = o["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (vid.isBlank() || title.isBlank()) return null
+        return PinnedTrackInfo(
+            videoId = vid,
+            title = title,
+            artist = o["artist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            thumbnailUrl = o["thumbnailUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        )
+    }
+
+    private fun parseQueueList(arr: JsonArray?): List<TogetherQueueItem> {
+        if (arr == null) return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val vid = o["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (vid.isBlank() || title.isBlank()) return@mapNotNull null
+            TogetherQueueItem(
+                videoId = vid,
+                title = title,
+                artist = o["artist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                durationSeconds = o["durationSeconds"]?.jsonPrimitive?.longOrNull ?: 0L,
+                thumbnailUrl = o["thumbnailUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" },
+                addedById = o["addedById"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                addedByName = o["addedByName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            )
+        }.take(50)
+    }
+
     private fun parseFriendPresence(o: JsonObject?): FriendPresence? {
         if (o == null) return null
         val vid = o["veloxId"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -1200,6 +1358,7 @@ class TogetherSyncClient(
             statusBadge = o["statusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             avatarRingHex = o["avatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             avatarB64 = o["avatarB64"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            pinnedTrack = parsePinnedTrack(o["pinnedTrack"] as? JsonObject),
             online = o["online"]?.jsonPrimitive?.booleanOrNull ?: false,
             roomCode = o["roomCode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             trackTitle = o["trackTitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1220,6 +1379,7 @@ class TogetherSyncClient(
                 statusBadge = o["statusBadge"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 avatarRingHex = o["avatarRingHex"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 avatarB64 = o["avatarB64"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                pinnedTrack = parsePinnedTrack(o["pinnedTrack"] as? JsonObject),
                 isHost = o["isHost"]?.jsonPrimitive?.booleanOrNull ?: false
             )
         }
@@ -1258,7 +1418,8 @@ class TogetherSyncClient(
             positionMs = o["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L,
             updatedAtServerTimeMs = o["updatedAtServerTimeMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis(),
             isHeartbeat = o["isHeartbeat"]?.jsonPrimitive?.booleanOrNull ?: false,
-            stateSeq = o["stateSeq"]?.jsonPrimitive?.longOrNull ?: 0L
+            stateSeq = o["stateSeq"]?.jsonPrimitive?.longOrNull ?: 0L,
+            isVideoMode = o["isVideoMode"]?.jsonPrimitive?.booleanOrNull ?: false
         )
     }
 

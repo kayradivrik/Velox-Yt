@@ -63,6 +63,7 @@ process.on('unhandledRejection', (reason) => {
 // Ephemeral in-memory state ONLY — ZERO disk writes, ZERO media files, ZERO DB.
 const rooms = new Map();           // roomCode -> { code, hostId, hostOnlyControl, members: Map, state, seq, updatedAt, waiters: Set }
 const onlineByVeloxId = new Map(); // veloxId -> client
+const pendingInvitesByVeloxId = new Map(); // veloxId -> { fromName, fromVeloxId, fromStatusBadge, fromAvatarRingHex, roomCode, trackTitle, expiresAtMs }
 const httpClients = new Map();     // clientId -> client (for C++20 Desktop HTTP long-poll clients)
 const ipHits = new Map();          // ip -> { count, windowStart }
 const ipBans = new Map();          // ip -> { fails, bannedUntil }
@@ -168,6 +169,7 @@ function memberList(room) {
       statusBadge: m.statusBadge || '',
       avatarRingHex: m.avatarRingHex || '',
       avatarB64: m.avatarB64 || '',
+      pinnedTrack: m.pinnedTrack || null,
       isHost: m.id === room.hostId
     });
   }
@@ -183,6 +185,7 @@ function roomSnapshotPayload(room, clientId = '') {
     members: memberList(room),
     state: room.state,
     chat: room.chat || [],
+    queue: room.queue || [],
     seq: room.seq,
     lastReaction: room.lastReaction || '',
     serverTimeMs: nowMs()
@@ -219,8 +222,37 @@ function sanitizeHexColor(raw) {
 
 function sanitizeAvatarB64(raw) {
   const clean = String(raw || '').trim();
-  if (!clean || clean.length > 18_000) return '';
+  if (!clean || clean.length > 220_000) return '';
   return /^[A-Za-z0-9+/=]+$/.test(clean) ? clean : '';
+}
+
+function sanitizePinnedTrack(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const videoId = String(raw.videoId || '').trim().slice(0, 64);
+  const title = String(raw.title || '').trim().slice(0, 140);
+  if (!videoId || !title) return null;
+  return {
+    videoId,
+    title,
+    artist: String(raw.artist || '').trim().slice(0, 100),
+    thumbnailUrl: String(raw.thumbnailUrl || '').trim().slice(0, 260)
+  };
+}
+
+function sanitizeQueueItem(raw, addedById, addedByName) {
+  if (!raw || typeof raw !== 'object') return null;
+  const videoId = String(raw.videoId || '').trim().slice(0, 64);
+  const title = String(raw.title || '').trim().slice(0, 160);
+  if (!videoId || !title) return null;
+  return {
+    videoId,
+    title,
+    artist: String(raw.artist || '').trim().slice(0, 120),
+    durationSeconds: Math.max(0, Number(raw.durationSeconds || 0)),
+    thumbnailUrl: String(raw.thumbnailUrl || '').trim().slice(0, 260),
+    addedById: String(addedById || ''),
+    addedByName: String(addedByName || 'Listener').slice(0, 24)
+  };
 }
 
 function presencePayloadFor(c) {
@@ -231,6 +263,7 @@ function presencePayloadFor(c) {
     statusBadge: c.statusBadge || '',
     avatarRingHex: c.avatarRingHex || '',
     avatarB64: c.avatarB64 || '',
+    pinnedTrack: c.pinnedTrack || null,
     online: true,
     roomCode: c.roomCode || '',
     trackTitle: c.nowPlayingTitle || '',
@@ -422,6 +455,7 @@ function createRoomFor(client, displayName, hostOnlyControl, requestedCode = '')
     members: new Map([[client.id, client]]),
     state: null,
     chat: [],
+    queue: [],
     seq: 1,
     stateSeq: 0,
     lastExplicitStateAtMs: 0,
@@ -551,6 +585,7 @@ function updateRoomStateFrom(client, msg, isHeartbeat) {
     durationSeconds: Math.max(0, Number(msg.durationSeconds || 0)),
     thumbnailUrl: String(msg.thumbnailUrl || '').slice(0, 260),
     isPlaying: Boolean(msg.isPlaying),
+    isVideoMode: Boolean(msg.isVideoMode),
     positionMs: Math.max(0, Number(msg.positionMs || 0)),
     updatedAtServerTimeMs: effectiveTimestamp,
     senderId: client.id,
@@ -905,7 +940,7 @@ const httpServer = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({
   server: httpServer,
-  maxPayload: 32 * 1024 // 32 KiB cap (supports compact 128x128 base64 profile avatars)
+  maxPayload: 256 * 1024 // 256 KiB cap (supports compact animated GIF/JPEG base64 avatars & batch queue)
 });
 
 wss.on('connection', (ws, req) => {
@@ -932,6 +967,7 @@ wss.on('connection', (ws, req) => {
     statusBadge: '',
     avatarRingHex: '',
     avatarB64: '',
+    pinnedTrack: null,
     authenticated: false,
     roomCode: null,
     nowPlayingTitle: '',
@@ -979,6 +1015,7 @@ wss.on('connection', (ws, req) => {
     if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
     if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
     if (typeof msg.avatarB64 === 'string') client.avatarB64 = sanitizeAvatarB64(msg.avatarB64);
+    if (msg.pinnedTrack !== undefined) client.pinnedTrack = sanitizePinnedTrack(msg.pinnedTrack);
     if (Array.isArray(msg.friendIds)) {
       client.watchList.clear();
       for (const rawId of msg.friendIds.slice(0, 32)) {
@@ -1035,6 +1072,23 @@ wss.on('connection', (ws, req) => {
       sendWatchSnapshotTo(client);
       sendOnlineDirectoryTo(client);
       notifyWatchersOf(client, true);
+      // Deliver any queued offline invite if the room is still active!
+      if (client.veloxId && pendingInvitesByVeloxId.has(client.veloxId)) {
+        const queued = pendingInvitesByVeloxId.get(client.veloxId);
+        pendingInvitesByVeloxId.delete(client.veloxId);
+        if (queued && nowMs() < queued.expiresAtMs && rooms.has(queued.roomCode)) {
+          safeSend(ws, {
+            type: 'ROOM_INVITE',
+            fromName: queued.fromName,
+            fromVeloxId: queued.fromVeloxId,
+            fromStatusBadge: queued.fromStatusBadge || '',
+            fromAvatarRingHex: queued.fromAvatarRingHex || '',
+            roomCode: queued.roomCode,
+            trackTitle: queued.trackTitle || '',
+            serverTimeMs: nowMs()
+          });
+        }
+      }
       return;
     }
 
@@ -1067,6 +1121,7 @@ wss.on('connection', (ws, req) => {
       if (typeof msg.statusBadge === 'string') client.statusBadge = msg.statusBadge.trim().slice(0, 28);
       if (typeof msg.avatarRingHex === 'string') client.avatarRingHex = sanitizeHexColor(msg.avatarRingHex);
       if (typeof msg.avatarB64 === 'string') client.avatarB64 = sanitizeAvatarB64(msg.avatarB64);
+      if (msg.pinnedTrack !== undefined) client.pinnedTrack = sanitizePinnedTrack(msg.pinnedTrack);
       notifyWatchersOf(client, true);
       if (client.roomCode && rooms.has(client.roomCode)) {
         const activeRoom = rooms.get(client.roomCode);
@@ -1131,11 +1186,11 @@ wss.on('connection', (ws, req) => {
 
     if (type === 'INVITE_FRIEND') {
       const targetVeloxId = sanitizeVeloxId(msg.targetVeloxId);
-      const target = targetVeloxId ? onlineByVeloxId.get(targetVeloxId) : null;
-      if (!target) {
-        safeSend(ws, { type: 'ERROR', message: 'Friend is currently offline' });
+      if (!targetVeloxId) {
+        safeSend(ws, { type: 'ERROR', message: 'Invalid friend code' });
         return;
       }
+      const target = onlineByVeloxId.get(targetVeloxId) || null;
       let code = client.roomCode;
       if (!code || !rooms.has(code)) {
         const out = createRoomFor(client, client.name, msg.hostOnlyControl !== false);
@@ -1147,7 +1202,7 @@ wss.on('connection', (ws, req) => {
         safeSend(ws, { type: 'ROOM_JOINED', ...roomSnapshotPayload(out.room, client.id) });
       }
 
-      safeSend(target.ws, {
+      const invitePayload = {
         type: 'ROOM_INVITE',
         fromName: client.name,
         fromVeloxId: client.veloxId,
@@ -1156,13 +1211,31 @@ wss.on('connection', (ws, req) => {
         roomCode: code,
         trackTitle: String(msg.trackTitle || client.nowPlayingTitle || '').slice(0, 120),
         serverTimeMs: nowMs()
-      });
-      safeSend(ws, {
-        type: 'INVITE_SENT',
-        toName: target.name,
-        roomCode: code,
-        serverTimeMs: nowMs()
-      });
+      };
+
+      if (target && target.ws && target.ws.readyState === WebSocket.OPEN) {
+        safeSend(target.ws, invitePayload);
+        safeSend(ws, {
+          type: 'INVITE_SENT',
+          toName: target.name,
+          roomCode: code,
+          offlineQueued: false,
+          serverTimeMs: nowMs()
+        });
+      } else {
+        // Queue invite for 15 minutes so friend gets it the instant they open VELOX!
+        pendingInvitesByVeloxId.set(targetVeloxId, {
+          ...invitePayload,
+          expiresAtMs: nowMs() + 15 * 60 * 1000
+        });
+        safeSend(ws, {
+          type: 'INVITE_SENT',
+          toName: targetVeloxId,
+          roomCode: code,
+          offlineQueued: true,
+          serverTimeMs: nowMs()
+        });
+      }
       return;
     }
 
@@ -1225,6 +1298,72 @@ wss.on('connection', (ws, req) => {
       broadcastRoom(room, {
         type: 'CHAT',
         message: chatMsg,
+        serverTimeMs: nowMs()
+      });
+      return;
+    }
+
+    if (type === 'QUEUE_ADD') {
+      const item = sanitizeQueueItem(msg.item, client.id, client.name);
+      if (!item) return;
+      if (!Array.isArray(room.queue)) room.queue = [];
+      const existingIdx = room.queue.findIndex(q => q.videoId === item.videoId);
+      if (existingIdx >= 0) room.queue.splice(existingIdx, 1);
+      if (msg.playNext) room.queue.unshift(item);
+      else room.queue.push(item);
+      if (room.queue.length > 50) room.queue.length = 50;
+      broadcastRoom(room, {
+        type: 'ROOM_QUEUE',
+        queue: room.queue,
+        serverTimeMs: nowMs()
+      });
+      return;
+    }
+
+    if (type === 'QUEUE_ADD_BATCH') {
+      const rawItems = Array.isArray(msg.items) ? msg.items.slice(0, 40) : [];
+      if (!Array.isArray(room.queue)) room.queue = [];
+      let added = 0;
+      for (const r of rawItems) {
+        if (room.queue.length >= 50) break;
+        const item = sanitizeQueueItem(r, client.id, client.name);
+        if (!item) continue;
+        if (!room.queue.some(q => q.videoId === item.videoId)) {
+          room.queue.push(item);
+          added++;
+        }
+      }
+      if (added > 0) {
+        broadcastRoom(room, {
+          type: 'ROOM_QUEUE',
+          queue: room.queue,
+          serverTimeMs: nowMs()
+        });
+      }
+      return;
+    }
+
+    if (type === 'QUEUE_REMOVE') {
+      const vid = String(msg.videoId || '').trim();
+      if (!vid || !Array.isArray(room.queue)) return;
+      const before = room.queue.length;
+      room.queue = room.queue.filter(q => q.videoId !== vid);
+      if (room.queue.length !== before) {
+        broadcastRoom(room, {
+          type: 'ROOM_QUEUE',
+          queue: room.queue,
+          serverTimeMs: nowMs()
+        });
+      }
+      return;
+    }
+
+    if (type === 'QUEUE_CLEAR') {
+      if (room.hostOnlyControl && room.hostId !== client.id) return;
+      room.queue = [];
+      broadcastRoom(room, {
+        type: 'ROOM_QUEUE',
+        queue: room.queue,
         serverTimeMs: nowMs()
       });
     }

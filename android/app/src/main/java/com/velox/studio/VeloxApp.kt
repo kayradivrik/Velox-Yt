@@ -5,6 +5,10 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import com.velox.studio.core.LyricsEngine
 import com.velox.studio.core.MediaDownloadEngine
 import com.velox.studio.core.UniversalMediaExtractor
@@ -23,7 +27,25 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class VeloxApp : Application() {
+class VeloxApp : Application(), ImageLoaderFactory {
+
+    companion object {
+        @Volatile
+        var isAppInForeground: Boolean = false
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+            }
+            .crossfade(true)
+            .build()
+    }
 
     lateinit var httpClient: OkHttpClient
         private set

@@ -89,7 +89,9 @@ fun TogetherSheet(
     val view = LocalView.current
     val settings by viewModel.libraryStore.settings.collectAsState()
     val friends by viewModel.libraryStore.friends.collectAsState()
+    val playlists by viewModel.libraryStore.playlists.collectAsState()
     val together by viewModel.togetherClient.state.collectAsState()
+    var showSharePlaylistPicker by remember { mutableStateOf(false) }
     val pendingJamCode by viewModel.pendingJamJoinCode.collectAsState()
     val isTr = settings.language != "en"
 
@@ -554,6 +556,24 @@ fun TogetherSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    val pin = m.pinnedTrack
+                                    if (pin != null && pin.title.isNotBlank()) {
+                                        Text(
+                                            text = "♪ ${pin.title}",
+                                            color = pal.accentBg,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    VeloxHaptics.tick(view)
+                                                    viewModel.playPinnedTrack(pin)
+                                                }
+                                                .padding(vertical = 2.dp)
+                                        )
+                                    }
                                 }
                                 if (canAddFriend) {
                                     Spacer(Modifier.width(8.dp))
@@ -619,7 +639,7 @@ fun TogetherSheet(
                                 .background(pal.accentBg)
                                 .clickable {
                                     VeloxHaptics.confirm(view)
-                                    viewModel.togetherClient.sendReaction("♥")
+                                    viewModel.triggerLocalReaction("♥")
                                 },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -650,9 +670,138 @@ fun TogetherSheet(
                         initiallyExpanded = true,
                         listMaxHeight = 180.dp,
                         onSendMessage = { viewModel.togetherClient.sendChatMessage(it) },
-                        onSendReaction = { viewModel.togetherClient.sendReaction(it) },
+                        onSendReaction = { viewModel.triggerLocalReaction(it) },
                         onMarkRead = { viewModel.togetherClient.markChatRead() }
                     )
+
+                    // Shared Room Queue & Collaborative Playlist ("Ortak Sıra & Ortak Liste")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pal.bgCanvas)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isTr) "Ortak Sıra (${together.sharedQueue.size})" else "Shared Queue (${together.sharedQueue.size})",
+                                color = pal.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (playlists.isNotEmpty()) {
+                                    Text(
+                                        text = if (isTr) "+ Liste" else "+ Playlist",
+                                        color = pal.textPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(pal.bgSurfaceElevated)
+                                            .clickable {
+                                                VeloxHaptics.tick(view)
+                                                showSharePlaylistPicker = !showSharePlaylistPicker
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isTr) "Kaydet" else "Save",
+                                    color = pal.accentFg,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pal.accentBg)
+                                        .clickable {
+                                            VeloxHaptics.confirm(view)
+                                            viewModel.saveSharedQueueAsPlaylist()
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showSharePlaylistPicker && playlists.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(playlists, key = { it.id }) { pl ->
+                                    Text(
+                                        text = "${pl.name} (${pl.trackIds.size})",
+                                        color = pal.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(pal.bgSurfaceElevated)
+                                            .clickable {
+                                                VeloxHaptics.confirm(view)
+                                                viewModel.sharePlaylistToRoom(pl.id)
+                                                showSharePlaylistPicker = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (together.sharedQueue.isEmpty()) {
+                            Text(
+                                text = if (isTr) "Herhangi bir şarkıda 'Sıraya Ekle' de veya yukarıdan liste paylaş" else "Tap 'Add to Queue' on any song or share a playlist above",
+                                color = pal.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        } else {
+                            together.sharedQueue.take(8).forEachIndexed { qIdx, qItem ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            VeloxHaptics.tick(view)
+                                            viewModel.playSharedQueueItem(qItem)
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = qItem.title,
+                                            color = pal.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val addedTag = if (qItem.addedByName.isNotBlank()) {
+                                            if (isTr) "${qItem.addedByName} ekledi" else "Added by ${qItem.addedByName}"
+                                        } else qItem.artist
+                                        Text(
+                                            text = addedTag,
+                                            color = pal.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.togetherClient.removeFromSharedQueue(qItem.videoId) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, null, tint = pal.textMuted, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                                if (qIdx < minOf(together.sharedQueue.lastIndex, 7)) {
+                                    HorizontalDivider(color = pal.border.copy(alpha = 0.35f), thickness = 0.5.dp)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 TogetherConnectionState.ONLINE, TogetherConnectionState.DISCONNECTED -> {
