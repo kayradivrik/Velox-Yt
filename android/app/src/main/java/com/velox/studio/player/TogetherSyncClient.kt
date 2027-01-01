@@ -1040,13 +1040,35 @@ class TogetherSyncClient(
             return
         }
         val existingRoom = _state.value.roomCode.ifBlank { pendingRoomCode }
-        if (existingRoom.length == 6) {
+        val inRoom = existingRoom.length == 6
+        if (inRoom) {
             pendingAfterAuthAction = "REJOIN"
             pendingRoomCode = existingRoom
         }
+        // Battery & Log Guard: if app is in background AND not inside an active Jam room,
+        // stop hammering DNS/network while Android Doze restricts background sockets.
+        // onAppForegrounded() / onNetworkAvailable() will reconnect instantly in <200ms!
+        if (!com.velox.studio.VeloxApp.isAppInForeground && !inRoom) {
+            reconnectJob?.cancel()
+            _state.update {
+                it.copy(
+                    connectionState = TogetherConnectionState.DISCONNECTED,
+                    isReconnecting = false,
+                    errorMessage = ""
+                )
+            }
+            return
+        }
         reconnectAttempts++
-        val waitMs = computeReconnectDelayMs(reconnectAttempts)
-        val keepRoom = existingRoom.length == 6
+        val isDnsOffline = reason.contains("Unable to resolve host", ignoreCase = true) ||
+            reason.contains("UnknownHostException", ignoreCase = true)
+        val baseDelay = computeReconnectDelayMs(reconnectAttempts)
+        val waitMs = if (isDnsOffline && !com.velox.studio.VeloxApp.isAppInForeground) {
+            maxOf(baseDelay * 3L, 30_000L).coerceAtMost(60_000L)
+        } else {
+            baseDelay
+        }
+        val keepRoom = inRoom
         _state.update {
             it.copy(
                 connectionState = if (keepRoom) TogetherConnectionState.IN_ROOM else TogetherConnectionState.CONNECTING,

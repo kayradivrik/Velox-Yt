@@ -82,6 +82,7 @@ class PlayerController(
     private var streamRefreshRetryTrackId: String = ""
     private var sleepTimerJob: Job? = null
     private var relatedJob: Job? = null
+    private var lastRelatedVideoId: String = ""
     private var persistDebounceJob: Job? = null
     private var fadeInJob: Job? = null
     private var crossfadeTriggeredForTrackId: String = ""
@@ -1091,6 +1092,8 @@ class PlayerController(
 
     private fun refreshRecommendationsForTrack(track: LibraryTrack) {
         if (track.videoId.length != 11) return
+        if (lastRelatedVideoId == track.videoId && _state.value.recommendedTracks.isNotEmpty()) return
+        lastRelatedVideoId = track.videoId
         relatedJob?.cancel()
         _state.value = _state.value.copy(isLoadingRecommendations = true)
         relatedJob = scope.launch {

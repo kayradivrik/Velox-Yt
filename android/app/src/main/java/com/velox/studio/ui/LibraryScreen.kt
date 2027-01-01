@@ -139,6 +139,7 @@ fun LibraryScreen(
     var playlistPendingDelete by remember { mutableStateOf<com.velox.studio.data.UserPlaylist?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     var filterQuery by remember { mutableStateOf("") }
+    var showSearchBar by remember { mutableStateOf(false) }
     val textImportState by viewModel.textImportState.collectAsState()
     val libContext = LocalContext.current
 
@@ -191,12 +192,12 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(pal.bgCanvas)
     ) {
-        // Header + Sub-tabs
+        // Spotify-grade Clean Flat Header + Toggleable Search + Sub-tabs
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(pal.bgHeader)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .background(pal.bgCanvas)
+                .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -206,53 +207,59 @@ fun LibraryScreen(
                 Text(
                     text = strings.navLibrary,
                     color = pal.textPrimary,
-                    fontSize = 23.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(pal.bgSurfaceElevated)
-                            .clickable { onOpenStats() }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    if (subTab != 2) {
+                        IconButton(
+                            onClick = {
+                                VeloxHaptics.tick(view)
+                                showSearchBar = !showSearchBar
+                                if (!showSearchBar) filterQuery = ""
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = if (showSearchBar) pal.accentBg else pal.textPrimary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            VeloxHaptics.tick(view)
+                            onOpenStats()
+                        },
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Rounded.BarChart, null, tint = pal.accentBg, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Wrapped", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.BarChart, contentDescription = "Wrapped", tint = pal.textPrimary, modifier = Modifier.size(21.dp))
                     }
                     if (subTab == 2) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(pal.bgSurfaceElevated)
-                                .clickable {
-                                    viewModel.resetTextPlaylistImport()
-                                    showImportPlaylist = true
-                                }
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        IconButton(
+                            onClick = {
+                                VeloxHaptics.tick(view)
+                                viewModel.resetTextPlaylistImport()
+                                showImportPlaylist = true
+                            },
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Rounded.FileUpload, null, tint = pal.textPrimary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isEnglish) "Import" else "Aktar", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = pal.textPrimary, modifier = Modifier.size(20.dp))
                         }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(pal.accentBg)
-                                .clickable { showCreatePlaylist = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        IconButton(
+                            onClick = {
+                                VeloxHaptics.tick(view)
+                                showCreatePlaylist = true
+                            },
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Rounded.Add, null, tint = pal.accentFg, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.newPlaylist, color = pal.accentFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.Add, contentDescription = strings.newPlaylist, tint = pal.accentBg, modifier = Modifier.size(24.dp))
                         }
                     }
                 }
@@ -264,7 +271,7 @@ fun LibraryScreen(
                     val active = subTab == idx
                     Text(
                         text = label,
-                        color = if (active) pal.accentFg else pal.textSecondary,
+                        color = if (active) pal.accentFg else pal.textPrimary.copy(alpha = 0.85f),
                         fontSize = 13.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
@@ -273,19 +280,20 @@ fun LibraryScreen(
                             .clip(RoundedCornerShape(20.dp))
                             .background(if (active) pal.accentBg else pal.bgSurfaceElevated)
                             .clickable {
+                                VeloxHaptics.tick(view)
                                 subTab = idx
                                 selectedPlaylistId = null
                             }
-                            .padding(horizontal = 15.dp, vertical = 8.dp)
+                            .padding(horizontal = 15.dp, vertical = 7.dp)
                     )
                 }
             }
-            if (subTab != 2) {
+            if (subTab != 2 && showSearchBar) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 12.sp) },
+                    placeholder = { Text(strings.filterLibraryHint, color = pal.textMuted, fontSize = 13.sp) },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
@@ -306,10 +314,12 @@ fun LibraryScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+            if (subTab != 2) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val sortOptions = listOf(
